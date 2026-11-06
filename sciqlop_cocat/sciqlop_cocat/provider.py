@@ -6,15 +6,17 @@ Remote changes are applied by ``remote.RoomListener`` inside :meth:`remote_chang
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import contextmanager
-
+from pathlib import Path
 from typing import Any
 
+import cocat_rs
 from PySide6.QtCore import QObject, QTimer
 
-from SciQLop.components.catalogs import Capability, Catalog, CatalogEvent, CatalogProvider
-from SciQLop.components.catalogs.backend.provider import _SENTINEL
+from SciQLop.components.catalogs import Capability, Catalog, CatalogEvent, CatalogProvider, ProviderAction
+from SciQLop.components.catalogs.backend.provider import _SENTINEL, NodeType
 from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
@@ -32,6 +34,10 @@ log = getLogger(__name__)
 
 PROVIDER_NAME = "Shared (cocat-rs)"
 RANGE_DEBOUNCE_MS = 100
+PERSONAL_ROOM = "Personal"
+
+open_room = cocat_rs.Room.open  # module-level so tests can keep rooms off the network
+
 CAPABILITIES = frozenset({
     Capability.EDIT_EVENTS,
     Capability.CREATE_EVENTS,
@@ -64,9 +70,19 @@ def _catalogue_rows(room, cocat_cat):
             return event_rows(arrays, [room.event(u).attributes for u in arrays["uuid"]])
 
 
+def _is_personal(info) -> bool:
+    return info.role == "owner" and info.name == PERSONAL_ROOM
+
+
 class CocatRsProvider(CatalogProvider):
-    def __init__(self, author: str = "SciQLop", parent: QObject | None = None):
+    def __init__(self, author: str = "SciQLop", session=None, cache_dir: Path | None = None,
+                 parent: QObject | None = None):
         self._author = author
+        self._session = session
+        self._cache_dir = cache_dir
+        self._room_infos: dict = {}            # room id -> cocat_rs.RoomInfo, Personal first
+        self._connected = False
+        self._relogin: asyncio.Future | None = None
         self._rooms: dict = {}                 # room id -> cocat_rs.Room
         self._catalogs: dict[str, Catalog] = {}
         # simplify: an event leaves this map only when deleted or when its room is left, even if
@@ -115,6 +131,89 @@ class CocatRsProvider(CatalogProvider):
     def room_status_changed(self, room_id: str, value: str) -> None:
         self._status[room_id] = value
         self.status_changed.emit()
+        if value == "unauthorized" and self._relogin is None:
+            self._relogin = asyncio.ensure_future(self._relogin_rooms())
+
+    async def _relogin_rooms(self) -> None:
+        try:
+            if await self._session.login():
+                for room in self._rooms.values():
+                    room.set_cookie(self._session.cookie)
+            else:
+                self.error_occurred.emit("CoCat session expired and logging in again failed")
+        finally:
+            self._relogin = None
+
+    # ---- server connection ----
+
+    async def connect(self) -> bool:
+        if not await self._session.login():
+            self.error_occurred.emit(f"Cannot log in to CoCat at {self._session.url}")
+            return False
+        infos = sorted(await self._session.rooms(), key=lambda i: not _is_personal(i))
+        self._room_infos = {info.id: info for info in infos}
+        self._default_room_id = next((i.id for i in infos if _is_personal(i)), None)
+        self._connected = True
+        for room_id in self._room_infos:
+            self.folder_added.emit([room_id])
+        self.status_changed.emit()
+        return True
+
+    def disconnect(self) -> None:
+        for room_id in list(self._rooms):
+            self.leave_room(room_id)
+        for room_id in self._room_infos:
+            self.folder_removed.emit([room_id])
+        self._room_infos = {}
+        self._default_room_id = None
+        self._connected = False
+        self.status_changed.emit()
+
+    async def join_room(self, room_id: str) -> None:
+        if room_id in self._rooms:
+            return
+        room = open_room(str(self._cache_dir), room_id)
+        self.attach_room(room_id, room)
+        self.listen_room(room_id)
+        room.connect(self._session.url, self._session.cookie)
+
+    def leave_room(self, room_id: str) -> None:
+        room = self.detach_room(room_id)
+        if room is not None:
+            room.close()
+
+    async def close(self) -> None:
+        for room_id in list(self._rooms):
+            self.leave_room(room_id)
+
+    # ---- tree decorations and actions ----
+
+    def actions(self, catalog: Catalog | None = None) -> list[ProviderAction]:
+        if catalog is not None:
+            return []
+        if self._connected:
+            return [ProviderAction(name="Disconnect", callback=lambda _: self.disconnect())]
+        return [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect()))]
+
+    def folder_actions(self, path: list[str]) -> list[ProviderAction]:
+        if len(path) != 1 or path[0] not in self._room_infos:
+            return []
+        if path[0] in self._rooms:
+            return [ProviderAction(name="Leave", callback=lambda p: self.leave_room(p[0]))]
+        return [ProviderAction(name="Join", callback=lambda p: asyncio.ensure_future(self.join_room(p[0])))]
+
+    def folder_display_name(self, path: list[str]) -> str | None:
+        info = self._room_infos.get(path[0]) if len(path) == 1 else None
+        if info is None:
+            return None
+        return f"{info.name} (default)" if info.id == self._default_room_id else info.name
+
+    def node_icon(self, node_type, path=None):
+        if node_type != NodeType.PROVIDER:
+            return None
+        from SciQLop.components.theming import get_icon
+        synced = any(status == "synced" for status in self._status.values())
+        return get_icon("link" if synced else "link_off")
 
     @contextmanager
     def remote_changes(self):

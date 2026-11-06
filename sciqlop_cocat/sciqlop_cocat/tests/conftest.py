@@ -1,6 +1,15 @@
 import os
 import sys
 import atexit
+import tempfile
+
+# ConfigEntry resolves its YAML folder at import time: redirect before any SciQLop import so the
+# tests never read or write the developer's settings.
+_sandbox = tempfile.mkdtemp(prefix="sciqlop-cocat-tests-")
+os.environ["XDG_CONFIG_HOME"] = os.path.join(_sandbox, "config")
+os.environ["XDG_DATA_HOME"] = os.path.join(_sandbox, "data")
+for _folder in ("config", "data"):
+    os.makedirs(os.path.join(_sandbox, _folder))
 
 # Importing SciQLop initializes Speasy's data providers, which check that each server is up.
 # These tests use no data provider.

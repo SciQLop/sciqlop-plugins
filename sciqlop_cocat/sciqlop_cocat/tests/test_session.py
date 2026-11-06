@@ -1,0 +1,45 @@
+import asyncio
+import threading
+
+from sciqlop_cocat import session as session_module
+from sciqlop_cocat.session import Session
+
+
+def test_login_runs_off_thread_and_stores_cookie(monkeypatch):
+    seen = {}
+
+    def login(url, user, password):
+        seen.update(url=url, user=user, thread=threading.current_thread())
+        return "c"
+
+    monkeypatch.setattr(session_module.cocat_rs, "login", login)
+    s = Session("https://h/cocat/", lambda: ("u", "p"))
+    assert asyncio.run(s.login()) is True
+    assert s.cookie == "c"
+    assert seen["url"] == "https://h/cocat" and seen["user"] == "u"
+    assert seen["thread"] is not threading.main_thread()
+
+
+def test_login_without_credentials_is_false_and_does_not_call_server(monkeypatch):
+    def login(*_):
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr(session_module.cocat_rs, "login", login)
+    assert asyncio.run(Session("https://h", lambda: ("", "")).login()) is False
+
+
+def test_login_network_error_is_false(monkeypatch):
+    def login(*_):
+        raise ValueError("connection refused")
+
+    monkeypatch.setattr(session_module.cocat_rs, "login", login)
+    s = Session("https://h", lambda: ("u", "p"))
+    assert asyncio.run(s.login()) is False and s.cookie is None
+
+
+def test_rooms_failure_is_empty(monkeypatch):
+    def rooms(*_):
+        raise ValueError("401")
+
+    monkeypatch.setattr(session_module.cocat_rs, "rooms", rooms)
+    assert asyncio.run(Session("https://h", lambda: ("u", "p")).rooms()) == []
