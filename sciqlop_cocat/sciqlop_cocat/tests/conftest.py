@@ -44,3 +44,24 @@ def room(tmp_path):
     r = cocat_rs.Room.open(tmp_path / "cache", "r")
     yield r
     r.close()
+
+
+@pytest.fixture
+def provider(qapp):
+    from SciQLop.components.catalogs import CatalogRegistry
+    from sciqlop_cocat.provider import CocatRsProvider
+    p = CocatRsProvider(author="me")
+    yield p
+    CatalogRegistry.instance()._forget_for_tests(p)
+
+
+@pytest.fixture
+def attached(provider, room):
+    """A provider with the offline test room attached as room id "r"."""
+    provider.attach_room("r", room)
+    return provider
+
+
+def only(provider):
+    [catalog] = provider.catalogs()
+    return catalog
