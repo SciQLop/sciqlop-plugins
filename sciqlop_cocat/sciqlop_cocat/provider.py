@@ -75,6 +75,8 @@ class CocatRsProvider(CatalogProvider):
         self._default_room_id: str | None = None
         self._remote_depth = 0
         self._pending_ranges: dict[tuple[str, str], CocatRsEvent] = {}  # (room id, uuid) -> event
+        self._listen_handles: dict = {}        # room id -> cocat_rs ListenHandle
+        self._status: dict[str, str] = {}      # room id -> cocat_rs room status
         super().__init__(name=PROVIDER_NAME, parent=parent,
                          description="Catalogs edited live with collaborators, through cocat-rs.")
         self._range_timer = QTimer(self)
@@ -91,12 +93,28 @@ class CocatRsProvider(CatalogProvider):
             self._wrap_catalogue(room_id, cocat_cat)
         self.folder_added.emit([room_id])
 
+    def listen_room(self, room_id: str) -> None:
+        """Must run on the qasync loop: cocat-rs calls the listener back on the loop running now."""
+        from .remote import RoomListener
+        self._listen_handles[room_id] = self._rooms[room_id].listen(RoomListener(self, room_id))
+
     def detach_room(self, room_id: str):
         self.flush_ranges()
+        handle = self._listen_handles.pop(room_id, None)
+        if handle is not None:
+            handle.close()
         for catalog in self._catalogs_of(room_id):
             self._forget_catalog(catalog)
         self._wrappers.pop(room_id, None)
+        self._status.pop(room_id, None)
         return self._rooms.pop(room_id, None)
+
+    def room_status(self, room_id: str) -> str:
+        return self._status.get(room_id, "offline")
+
+    def room_status_changed(self, room_id: str, value: str) -> None:
+        self._status[room_id] = value
+        self.status_changed.emit()
 
     @contextmanager
     def remote_changes(self):
