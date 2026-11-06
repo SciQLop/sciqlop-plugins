@@ -65,3 +65,10 @@ def test_close_leaves_joined_rooms(loaded, room):
     plugin.provider.attach_room("r", room)
     asyncio.run(plugin.close())
     assert plugin.provider.catalogs() == [] and plugin.provider._rooms == {}
+
+
+def test_credentials_typed_after_load_are_used(loaded, monkeypatch):
+    plugin = loaded(False)
+    monkeypatch.setattr(plugin_module, "CocatRsSettings",
+                        lambda: SimpleNamespace(server_url="https://h/", username="new", password="pw"))
+    assert plugin.provider._session._credentials() == ("new", "pw")

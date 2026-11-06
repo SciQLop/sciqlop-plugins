@@ -37,9 +37,9 @@ def test_login_network_error_is_false(monkeypatch):
     assert asyncio.run(s.login()) is False and s.cookie is None
 
 
-def test_rooms_failure_is_empty(monkeypatch):
+def test_rooms_failure_is_none(monkeypatch):
     def rooms(*_):
         raise ValueError("401")
 
     monkeypatch.setattr(session_module.cocat_rs, "rooms", rooms)
-    assert asyncio.run(Session("https://h", lambda: ("u", "p")).rooms()) == []
+    assert asyncio.run(Session("https://h", lambda: ("u", "p")).rooms()) is None

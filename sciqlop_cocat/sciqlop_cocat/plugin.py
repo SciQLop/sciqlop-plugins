@@ -20,11 +20,17 @@ def builtin_plugin_enabled(settings) -> bool:
     return entry is not None and entry.enabled
 
 
+def _credentials() -> tuple[str, str]:
+    """Read at each login: credentials typed in Settings after startup must work without a restart."""
+    settings = CocatRsSettings()
+    return settings.username, settings.password
+
+
 class Plugin(QObject):
     def __init__(self, main_window):
         super().__init__(main_window)
         settings = CocatRsSettings()
-        session = Session(settings.server_url, lambda: (settings.username, settings.password))
+        session = Session(settings.server_url, _credentials)
         self.provider = CocatRsProvider(author=settings.username or "SciQLop", session=session,
                                         cache_dir=user_data_dir("cocat_rs"), parent=self)
         if builtin_plugin_enabled(SciQLopPluginsSettings()):

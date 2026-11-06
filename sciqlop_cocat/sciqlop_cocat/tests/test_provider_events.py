@@ -102,3 +102,13 @@ def test_detach_flushes_pending_ranges(attached, room):
     wrapper.stop = T0 + 7 * HOUR
     attached.detach_room("r")
     assert room.event(wrapper.uuid).stop == T0 + 7 * HOUR
+
+
+def test_edits_on_an_event_deleted_remotely_do_not_raise(attached, room):
+    c, wrapper = _catalog_with_event(attached)
+    room.event(wrapper.uuid).delete()  # a remote delete whose listener call has not run yet
+    attached.set_event_meta(c, wrapper, "k", 1)
+    assert "k" not in wrapper.meta
+    attached.remove_event_meta(c, wrapper, "k")
+    attached.remove_event(c, wrapper)
+    assert attached.events(c) == []

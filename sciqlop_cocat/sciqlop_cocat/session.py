@@ -29,9 +29,9 @@ class Session:
             return False
         return True
 
-    async def rooms(self) -> list:
+    async def rooms(self) -> list | None:
         try:
             return await asyncio.to_thread(cocat_rs.rooms, self.url, self.cookie)
         except Exception as error:
             log.error("Cannot list CoCat rooms at %s: %s", self.url, error)
-            return []
+            return None

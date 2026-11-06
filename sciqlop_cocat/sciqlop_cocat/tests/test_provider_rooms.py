@@ -177,3 +177,42 @@ def test_disconnect_leaves_rooms_and_folders(make_provider, opened):
     p.disconnect()
     assert p.catalogs() == [] and sorted(removed) == [["a"], ["b"]]
     assert [a.name for a in p.actions()] == ["Connect"]
+
+
+def test_rooms_listing_failure_is_a_connect_failure(make_provider):
+    session = FakeSession(rooms=ROOMS)
+
+    async def broken():
+        return None
+    session.rooms = broken
+    p = make_provider(session)
+    errors = []
+    p.error_occurred.connect(errors.append)
+    assert run(p.connect()) is False
+    assert len(errors) == 1 and [a.name for a in p.actions()] == ["Connect"]
+
+
+def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, monkeypatch):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    errors = []
+    p.error_occurred.connect(errors.append)
+
+    async def go():
+        await p.connect()
+        monkeypatch.setattr(RecordingRoom, "connect", lambda self, url, cookie: (_ for _ in ()).throw(RuntimeError("bad url")))
+        await p.join_room("a")
+    run(go())
+    assert len(errors) == 1
+    assert p._rooms == {} and p._listen_handles == {}
+    assert [a.name for a in p.folder_actions(["a"])] == ["Join"]
+
+
+def test_join_records_the_room_status_it_starts_with(make_provider, opened, monkeypatch):
+    monkeypatch.setattr(RecordingRoom, "status", "connecting", raising=False)
+    p = make_provider(FakeSession(rooms=ROOMS))
+
+    async def go():
+        await p.connect()
+        await p.join_room("a")
+    run(go())
+    assert p.room_status("a") == "connecting"

@@ -70,6 +70,15 @@ def _catalogue_rows(room, cocat_cat):
             return event_rows(arrays, [room.event(u).attributes for u in arrays["uuid"]])
 
 
+def _stored_event(room, uuid: str):
+    """The room's event, or None when another client deleted it and its removal is still queued."""
+    try:
+        return room.event(uuid)
+    except RuntimeError:
+        log.debug("Event %s is gone from the room; edit dropped", uuid)
+        return None
+
+
 def _is_personal(info) -> bool:
     return info.role == "owner" and info.name == PERSONAL_ROOM
 
@@ -150,7 +159,11 @@ class CocatRsProvider(CatalogProvider):
         if not await self._session.login():
             self.error_occurred.emit(f"Cannot log in to CoCat at {self._session.url}")
             return False
-        infos = sorted(await self._session.rooms(), key=lambda i: not _is_personal(i))
+        infos = await self._session.rooms()
+        if infos is None:
+            self.error_occurred.emit(f"Cannot list CoCat rooms at {self._session.url}")
+            return False
+        infos = sorted(infos, key=lambda i: not _is_personal(i))
         self._room_infos = {info.id: info for info in infos}
         self._default_room_id = next((i.id for i in infos if _is_personal(i)), None)
         self._connected = True
@@ -172,10 +185,21 @@ class CocatRsProvider(CatalogProvider):
     async def join_room(self, room_id: str) -> None:
         if room_id in self._rooms:
             return
-        room = open_room(str(self._cache_dir), room_id)
-        self.attach_room(room_id, room)
-        self.listen_room(room_id)
-        room.connect(self._session.url, self._session.cookie)
+        try:
+            room = open_room(str(self._cache_dir), room_id)
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot open room '{room_id}': {error}")
+            return
+        try:
+            self.attach_room(room_id, room)
+            self.listen_room(room_id)
+            room.connect(self._session.url, self._session.cookie)
+        except Exception as error:
+            self.detach_room(room_id)
+            room.close()
+            self.error_occurred.emit(f"Cannot join room '{room_id}': {error}")
+            return
+        self.room_status_changed(room_id, room.status)
 
     def leave_room(self, room_id: str) -> None:
         room = self.detach_room(room_id)
@@ -363,8 +387,9 @@ class CocatRsProvider(CatalogProvider):
         self._remove_event(catalog, event)
         with room.transaction():
             cocat_cat.remove_events([event.uuid])
-            if not self._held_elsewhere(room_id, event.uuid, catalog):
-                room.event(event.uuid).delete()
+            stored = _stored_event(room, event.uuid)
+            if stored is not None and not self._held_elsewhere(room_id, event.uuid, catalog):
+                stored.delete()
                 self._wrappers[room_id].pop(event.uuid, None)
                 self._pending_ranges.pop((room_id, event.uuid), None)
 
@@ -372,20 +397,22 @@ class CocatRsProvider(CatalogProvider):
         room = self._room_of(catalog)
         if room is None:
             return self._warn_unavailable("edit an event", catalog)
-        if event.meta.get(key, _SENTINEL) == value:
+        stored = _stored_event(room, event.uuid)
+        if stored is None or event.meta.get(key, _SENTINEL) == value:
             return
+        stored.set_attributes(**{key: value})
         event.set_meta(key, value)
-        room.event(event.uuid).set_attributes(**{key: value})
         self.event_meta_changed.emit(catalog, event, key)
 
     def remove_event_meta(self, catalog: Catalog, event: CatalogEvent, key: str) -> None:
         room = self._room_of(catalog)
         if room is None:
             return self._warn_unavailable("edit an event", catalog)
-        if key not in event.meta:
+        stored = _stored_event(room, event.uuid)
+        if stored is None or key not in event.meta:
             return
+        stored.remove_attributes([key])
         event.remove_meta(key)
-        room.event(event.uuid).remove_attributes([key])
         self.event_meta_changed.emit(catalog, event, key)
 
     def set_events_meta(self, catalog: Catalog, events: list[CatalogEvent], key: str, value: Any) -> None:
@@ -416,7 +443,6 @@ class CocatRsProvider(CatalogProvider):
 
     @staticmethod
     def _write_range(room, event: CatalogEvent) -> None:
-        try:
-            room.event(event.uuid).range = (event.start, event.stop)
-        except RuntimeError:
-            log.debug("Range edit of a deleted event %s dropped", event.uuid)
+        stored = _stored_event(room, event.uuid)
+        if stored is not None:
+            stored.range = (event.start, event.stop)
