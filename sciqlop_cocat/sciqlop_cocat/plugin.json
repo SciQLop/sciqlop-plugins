@@ -1,0 +1,16 @@
+{
+  "name": "Shared Catalogs (cocat-rs)",
+  "version": "0.1.0",
+  "description": "Catalogs edited live with collaborators on a CoCat server, through the Rust cocat-rs client",
+  "authors": [
+    {
+      "name": "Alexis Jeandet",
+      "email": "alexis.jeandet@member.fsf.org",
+      "organization": "LPP"
+    }
+  ],
+  "license": "MIT",
+  "python_dependencies": ["cocat-rs>=0.1,<0.2", "numpy", "SciQLop>=0.13.1,<0.15.0"],
+  "dependencies": [],
+  "disabled": false
+}

@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sciqlop-cocat"
+version = "0.1.0"
+description = "Shared SciQLop catalogues synced live through the cocat-rs client"
+requires-python = ">=3.10"
+dependencies = [
+    "cocat-rs>=0.1,<0.2",
+    "numpy",
+    "SciQLop>=0.13.1,<0.15.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "pytest-qt"]
+
+[project.entry-points."sciqlop.plugins"]
+sciqlop_cocat = "sciqlop_cocat"
+
+[tool.setuptools.packages.find]
+include = ["sciqlop_cocat*"]
+
+[tool.setuptools.package-data]
+sciqlop_cocat = ["plugin.json"]
+
+[tool.pytest.ini_options]
+markers = ["live: tests that run a local cocat-server (needs COCAT_SERVER; skipped by default)"]
+addopts = "-m 'not live'"
