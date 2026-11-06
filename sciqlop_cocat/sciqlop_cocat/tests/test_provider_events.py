@@ -1,0 +1,104 @@
+import uuid as _uuid
+
+from SciQLop.components.catalogs import CatalogEvent
+
+from sciqlop_cocat.tests.conftest import HOUR, T0
+
+
+def _new_event(**meta):
+    return CatalogEvent(uuid=str(_uuid.uuid4()), start=T0, stop=T0 + HOUR, meta=meta)
+
+
+def _catalog_with_event(provider, **meta):
+    c = provider.create_catalog("c", ["r"])
+    ev = _new_event(**meta)
+    provider.add_event(c, ev)
+    return c, provider.events(c)[0]
+
+
+def test_add_event_keeps_typed_fields_and_attributes(attached, room):
+    c, wrapper = _catalog_with_event(attached, tags=["a"], rating=3, note="n")
+    stored = room.event(wrapper.uuid)
+    assert (stored.tags, stored.rating, stored.attributes) == ({"a"}, 3, {"note": "n"})
+    assert stored.author == "me"
+    assert room.catalogue(c.uuid).event_arrays()["uuid"] == [wrapper.uuid]
+    assert (wrapper.start, wrapper.stop) == (T0, T0 + HOUR)
+
+
+def test_adding_an_event_already_in_the_room_links_it(attached, room):
+    a, wrapper = _catalog_with_event(attached)
+    b = attached.create_catalog("b", ["r"])
+    attached.add_event(b, CatalogEvent(uuid=wrapper.uuid, start=T0, stop=T0 + HOUR))
+    assert room.catalogue(b.uuid).event_arrays()["uuid"] == [wrapper.uuid]
+    assert attached.events(b)[0] is wrapper
+
+
+def test_remove_event_deletes_from_room(attached, room):
+    c, wrapper = _catalog_with_event(attached)
+    attached.remove_event(c, wrapper)
+    assert attached.events(c) == []
+    assert room.catalogue(c.uuid).event_arrays()["uuid"] == []
+    try:
+        room.event(wrapper.uuid)
+        assert False, "event should be deleted"
+    except RuntimeError:
+        pass
+
+
+def test_remove_event_keeps_it_when_another_catalogue_holds_it(attached, room):
+    a, wrapper = _catalog_with_event(attached)
+    b = attached.create_catalog("b", ["r"])
+    attached.add_event(b, CatalogEvent(uuid=wrapper.uuid, start=T0, stop=T0 + HOUR))
+    attached.remove_event(a, wrapper)
+    assert room.event(wrapper.uuid).uuid == wrapper.uuid
+    assert room.catalogue(b.uuid).event_arrays()["uuid"] == [wrapper.uuid]
+
+
+def test_set_event_meta_updates_wrapper_and_room(attached, room, qtbot):
+    c, wrapper = _catalog_with_event(attached)
+    with qtbot.waitSignal(attached.event_meta_changed):
+        attached.set_event_meta(c, wrapper, "k", 1)
+    assert wrapper.meta["k"] == 1 and room.event(wrapper.uuid).attributes["k"] == 1
+    attached.remove_event_meta(c, wrapper, "k")
+    assert "k" not in wrapper.meta and "k" not in room.event(wrapper.uuid).attributes
+
+
+def test_set_events_meta_writes_every_event(attached, room):
+    c = attached.create_catalog("c", ["r"])
+    for _ in range(3):
+        attached.add_event(c, _new_event())
+    attached.set_events_meta(c, attached.events(c), "k", 2)
+    assert all(room.event(e.uuid).attributes["k"] == 2 for e in attached.events(c))
+
+
+def test_range_edits_are_debounced_into_one_write(attached, room, qtbot):
+    c, wrapper = _catalog_with_event(attached)
+    for hours in (2, 3, 4):
+        wrapper.stop = T0 + hours * HOUR
+    assert room.event(wrapper.uuid).stop == T0 + HOUR
+    qtbot.waitUntil(lambda: room.event(wrapper.uuid).stop == T0 + 4 * HOUR, timeout=2000)
+
+
+def test_flush_ranges_writes_every_pending_event(attached, room):
+    c = attached.create_catalog("c", ["r"])
+    attached.add_event(c, _new_event())
+    attached.add_event(c, _new_event())
+    for e in attached.events(c):
+        e.start = T0 - HOUR
+    attached.flush_ranges()
+    assert all(room.event(e.uuid).start == T0 - HOUR for e in attached.events(c))
+
+
+def test_range_change_inside_remote_changes_is_not_queued(attached):
+    c, wrapper = _catalog_with_event(attached)
+    with attached.remote_changes():
+        wrapper.apply_remote_range(T0, T0 + 5 * HOUR)
+    assert wrapper.stop == T0 + 5 * HOUR
+    assert attached._pending_ranges == {}
+
+
+def test_detach_flushes_pending_ranges(attached, room):
+    c, wrapper = _catalog_with_event(attached)
+    wrapper.stop = T0 + 7 * HOUR
+    attached.detach_room("r")
+    assert room.event(wrapper.uuid).stop == T0 + 7 * HOUR

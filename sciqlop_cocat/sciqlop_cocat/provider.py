@@ -9,9 +9,12 @@ from __future__ import annotations
 import json
 from contextlib import contextmanager
 
-from PySide6.QtCore import QObject
+from typing import Any
+
+from PySide6.QtCore import QObject, QTimer
 
 from SciQLop.components.catalogs import Capability, Catalog, CatalogEvent, CatalogProvider
+from SciQLop.components.catalogs.backend.provider import _SENTINEL
 from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
@@ -22,11 +25,13 @@ from .convert import (
     encode_subpath,
     event_rows,
     schema_specs,
+    split_typed_meta,
 )
 
 log = getLogger(__name__)
 
 PROVIDER_NAME = "Shared (cocat-rs)"
+RANGE_DEBOUNCE_MS = 100
 CAPABILITIES = frozenset({
     Capability.EDIT_EVENTS,
     Capability.CREATE_EVENTS,
@@ -69,8 +74,13 @@ class CocatRsProvider(CatalogProvider):
         self._wrappers: dict[str, dict[str, CocatRsEvent]] = {}  # room id -> uuid -> event
         self._default_room_id: str | None = None
         self._remote_depth = 0
+        self._pending_ranges: dict[tuple[str, str], CocatRsEvent] = {}  # (room id, uuid) -> event
         super().__init__(name=PROVIDER_NAME, parent=parent,
                          description="Catalogs edited live with collaborators, through cocat-rs.")
+        self._range_timer = QTimer(self)
+        self._range_timer.setSingleShot(True)
+        self._range_timer.setInterval(RANGE_DEBOUNCE_MS)
+        self._range_timer.timeout.connect(self.flush_ranges)
 
     # ---- rooms ----
 
@@ -82,6 +92,7 @@ class CocatRsProvider(CatalogProvider):
         self.folder_added.emit([room_id])
 
     def detach_room(self, room_id: str):
+        self.flush_ranges()
         for catalog in self._catalogs_of(room_id):
             self._forget_catalog(catalog)
         self._wrappers.pop(room_id, None)
@@ -206,3 +217,89 @@ class CocatRsProvider(CatalogProvider):
         cocat_cat = self._cocat_catalogue(catalog)
         if cocat_cat is not None:
             cocat_cat.remove_attributes([SCHEMA_ATTR_PREFIX + key])
+
+    # ---- CatalogProvider: events ----
+
+    def _held_elsewhere(self, room_id: str, uuid: str, catalog: Catalog) -> bool:
+        return any(e.uuid == uuid for c in self._catalogs_of(room_id) if c is not catalog
+                   for e in self._events.get(c.uuid, []))
+
+    def add_event(self, catalog: Catalog, event: CatalogEvent) -> None:
+        room, cocat_cat = self._room_of(catalog), self._cocat_catalogue(catalog)
+        if cocat_cat is None:
+            return self._warn_unavailable("add an event", catalog)
+        room_id = catalog.path[0]
+        typed, attributes = split_typed_meta(event.meta)
+        known = event.uuid in self._wrappers[room_id]
+        with room.transaction():
+            if not known:
+                room.create_event(start=event.start, stop=event.stop, author=self._author,
+                                  uuid=event.uuid, attributes=attributes or None, **typed)
+            cocat_cat.add_events([event.uuid])
+        self._add_event(catalog, self._wrapper(room_id, event.uuid, event.start, event.stop, attributes))
+
+    def remove_event(self, catalog: Catalog, event: CatalogEvent) -> None:
+        room, cocat_cat = self._room_of(catalog), self._cocat_catalogue(catalog)
+        if cocat_cat is None:
+            return self._warn_unavailable("remove an event", catalog)
+        room_id = catalog.path[0]
+        self._remove_event(catalog, event)
+        with room.transaction():
+            cocat_cat.remove_events([event.uuid])
+            if not self._held_elsewhere(room_id, event.uuid, catalog):
+                room.event(event.uuid).delete()
+                self._wrappers[room_id].pop(event.uuid, None)
+                self._pending_ranges.pop((room_id, event.uuid), None)
+
+    def set_event_meta(self, catalog: Catalog, event: CatalogEvent, key: str, value: Any) -> None:
+        room = self._room_of(catalog)
+        if room is None:
+            return self._warn_unavailable("edit an event", catalog)
+        if event.meta.get(key, _SENTINEL) == value:
+            return
+        event.set_meta(key, value)
+        room.event(event.uuid).set_attributes(**{key: value})
+        self.event_meta_changed.emit(catalog, event, key)
+
+    def remove_event_meta(self, catalog: Catalog, event: CatalogEvent, key: str) -> None:
+        room = self._room_of(catalog)
+        if room is None:
+            return self._warn_unavailable("edit an event", catalog)
+        if key not in event.meta:
+            return
+        event.remove_meta(key)
+        room.event(event.uuid).remove_attributes([key])
+        self.event_meta_changed.emit(catalog, event, key)
+
+    def set_events_meta(self, catalog: Catalog, events: list[CatalogEvent], key: str, value: Any) -> None:
+        room = self._room_of(catalog)
+        if room is None:
+            return self._warn_unavailable("edit events", catalog)
+        with room.transaction():
+            super().set_events_meta(catalog, events, key, value)
+
+    def _on_event_range_changed(self, event: CatalogEvent, catalog: Catalog) -> None:
+        super()._on_event_range_changed(event, catalog)
+        if self._remote_depth or not catalog.path:
+            return
+        self._pending_ranges[(catalog.path[0], event.uuid)] = event
+        self._range_timer.start()
+
+    def flush_ranges(self) -> None:
+        self._range_timer.stop()
+        pending, self._pending_ranges = self._pending_ranges, {}
+        for room_id in {room_id for room_id, _ in pending}:
+            room = self._rooms.get(room_id)
+            if room is None:
+                continue
+            with room.transaction():
+                for (rid, uuid), event in pending.items():
+                    if rid == room_id:
+                        self._write_range(room, event)
+
+    @staticmethod
+    def _write_range(room, event: CatalogEvent) -> None:
+        try:
+            room.event(event.uuid).range = (event.start, event.stop)
+        except RuntimeError:
+            log.debug("Range edit of a deleted event %s dropped", event.uuid)
