@@ -17,11 +17,17 @@ class Session:
         self._credentials = credentials
         self.cookie: str | None = None
 
-    async def login(self) -> bool:
+    def credentials(self) -> tuple[str, str] | None:
+        """Read fresh each time, so a changed password is picked up without restarting."""
         user, password = self._credentials()
-        if not user or not password:
+        return (user, password) if user and password else None
+
+    async def login(self) -> bool:
+        credentials = self.credentials()
+        if credentials is None:
             log.info("No CoCat credentials configured for %s", self.url)
             return False
+        user, password = credentials
         try:
             self.cookie = await asyncio.to_thread(cocat_rs.login, self.url, user, password)
         except Exception as error:

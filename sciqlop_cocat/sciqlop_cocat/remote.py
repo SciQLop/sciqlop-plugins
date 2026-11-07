@@ -6,9 +6,11 @@ already gone.
 """
 from __future__ import annotations
 
+import cocat_rs
+
 from SciQLop.components.sciqlop_logging import getLogger
 
-from .convert import SUBPATH_ATTR, decode_subpath, schema_key, schema_specs
+from .convert import SUBPATH_ATTR, decode_subpath, rows_of, schema_key, schema_specs
 
 log = getLogger(__name__)
 
@@ -36,13 +38,10 @@ class RoomListener:
         return [c for c in self._provider._catalogs_of(self._room_id)
                 if wrapper in self._provider._events.get(c.uuid, [])]
 
-    def _read_event(self, uuid: str):
-        try:
-            event = self._room.event(uuid)
-        except RuntimeError:
-            log.debug("Remote event %s is gone", uuid)
-            return None
-        return self._provider._wrapper(self._room_id, uuid, event.start, event.stop, event.attributes)
+    def _read_events(self, uuids: list[str]):
+        """Unknown uuids are left out: those events are already gone."""
+        rows = rows_of(self._room.event_arrays(uuids, attributes=True)) if uuids else []
+        return [self._provider._wrapper(self._room_id, r.uuid, r.start, r.stop, r.meta) for r in rows]
 
     # ---- catalogues ----
 
@@ -51,7 +50,7 @@ class RoomListener:
             return
         try:
             cocat_cat = self._room.catalogue(uuid)
-        except RuntimeError:
+        except cocat_rs.NotFound:
             return log.debug("Remote catalogue %s is gone", uuid)
         with self._provider.remote_changes():
             self._provider._wrap_catalogue(self._room_id, cocat_cat)
@@ -98,7 +97,7 @@ class RoomListener:
         if catalog is None:
             return
         held = {e.uuid for e in self._provider._events.get(catalog.uuid, [])}
-        wrappers = [w for w in map(self._read_event, (u for u in uuids if u not in held)) if w]
+        wrappers = self._read_events([u for u in uuids if u not in held])
         with self._provider.remote_changes(), self._provider.batch_events_update(catalog):
             for wrapper in wrappers:
                 self._provider._add_event(catalog, wrapper)

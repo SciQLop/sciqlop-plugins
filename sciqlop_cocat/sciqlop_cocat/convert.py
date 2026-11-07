@@ -73,3 +73,8 @@ def split_typed_meta(meta: dict[str, Any]) -> tuple[dict, dict]:
     typed = {k: v for k, v in meta.items() if k in TYPED_EVENT_FIELDS}
     rest = {k: v for k, v in meta.items() if k not in TYPED_EVENT_FIELDS}
     return typed, rest
+
+
+def rows_of(arrays: dict) -> list[EventRow]:
+    """Rows from cocat-rs ``event_arrays(..., attributes=True)``: one read, already aligned."""
+    return event_rows(arrays, arrays["attributes"])

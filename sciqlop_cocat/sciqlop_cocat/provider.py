@@ -25,7 +25,7 @@ from .convert import (
     SUBPATH_ATTR,
     decode_subpath,
     encode_subpath,
-    event_rows,
+    rows_of,
     schema_specs,
     split_typed_meta,
 )
@@ -58,23 +58,11 @@ class CocatRsEvent(CatalogEvent):
         self.range_changed.emit()
 
 
-def _catalogue_rows(room, cocat_cat):
-    try:
-        arrays = cocat_cat.event_arrays(attributes=True)
-        return event_rows(arrays, arrays["attributes"])
-    except TypeError:  # cocat-rs 0.1.0: two reads, a remote change between them can misalign rows
-        arrays = cocat_cat.event_arrays()
-        try:
-            return event_rows(arrays, cocat_cat.event_attributes())
-        except ValueError:
-            return event_rows(arrays, [room.event(u).attributes for u in arrays["uuid"]])
-
-
 def _stored_event(room, uuid: str):
     """The room's event, or None when another client deleted it and its removal is still queued."""
     try:
         return room.event(uuid)
-    except RuntimeError:
+    except cocat_rs.NotFound:
         log.debug("Event %s is gone from the room; edit dropped", uuid)
         return None
 
@@ -91,7 +79,6 @@ class CocatRsProvider(CatalogProvider):
         self._cache_dir = cache_dir
         self._room_infos: dict = {}            # room id -> cocat_rs.RoomInfo, Personal first
         self._connected = False
-        self._relogin: asyncio.Future | None = None
         self._rooms: dict = {}                 # room id -> cocat_rs.Room
         self._catalogs: dict[str, Catalog] = {}
         # simplify: an event leaves this map only when deleted or when its room is left, even if
@@ -138,20 +125,10 @@ class CocatRsProvider(CatalogProvider):
         return self._status.get(room_id, "offline")
 
     def room_status_changed(self, room_id: str, value: str) -> None:
-        self._status[room_id] = value
+        previous, self._status[room_id] = self._status.get(room_id), value
         self.status_changed.emit()
-        if value == "unauthorized" and self._relogin is None:
-            self._relogin = asyncio.ensure_future(self._relogin_rooms())
-
-    async def _relogin_rooms(self) -> None:
-        try:
-            if await self._session.login():
-                for room in self._rooms.values():
-                    room.set_cookie(self._session.cookie)
-            else:
-                self.error_occurred.emit("CoCat session expired and logging in again failed")
-        finally:
-            self._relogin = None
+        if value == "unauthorized" and previous != value:
+            self.error_occurred.emit(f"CoCat refused the session for room '{room_id}' and logging in again failed")
 
     # ---- server connection ----
 
@@ -193,13 +170,11 @@ class CocatRsProvider(CatalogProvider):
         try:
             self.attach_room(room_id, room)
             self.listen_room(room_id)
-            room.connect(self._session.url, self._session.cookie)
+            room.connect(self._session.url, self._session.cookie, self._session.credentials())
         except Exception as error:
             self.detach_room(room_id)
             room.close()
             self.error_occurred.emit(f"Cannot join room '{room_id}': {error}")
-            return
-        self.room_status_changed(room_id, room.status)
 
     def leave_room(self, room_id: str) -> None:
         room = self.detach_room(room_id)
@@ -261,7 +236,7 @@ class CocatRsProvider(CatalogProvider):
             return None
         try:
             return room.catalogue(catalog.uuid)
-        except RuntimeError:
+        except cocat_rs.NotFound:
             return None
 
     def _wrapper(self, room_id: str, uuid: str, start, stop, meta: dict) -> CocatRsEvent:
@@ -278,9 +253,8 @@ class CocatRsProvider(CatalogProvider):
         specs = schema_specs(attributes)
         if specs:
             self._attribute_specs[catalog.uuid] = specs
-        room = self._rooms[room_id]
         self._set_events(catalog, [self._wrapper(room_id, r.uuid, r.start, r.stop, r.meta)
-                                   for r in _catalogue_rows(room, cocat_cat)])
+                                   for r in rows_of(cocat_cat.event_arrays(attributes=True))])
         self.catalog_added.emit(catalog)
         return catalog
 
@@ -361,10 +335,6 @@ class CocatRsProvider(CatalogProvider):
 
     # ---- CatalogProvider: events ----
 
-    def _held_elsewhere(self, room_id: str, uuid: str, catalog: Catalog) -> bool:
-        return any(e.uuid == uuid for c in self._catalogs_of(room_id) if c is not catalog
-                   for e in self._events.get(c.uuid, []))
-
     def add_event(self, catalog: Catalog, event: CatalogEvent) -> None:
         room, cocat_cat = self._room_of(catalog), self._cocat_catalogue(catalog)
         if cocat_cat is None:
@@ -388,7 +358,7 @@ class CocatRsProvider(CatalogProvider):
         with room.transaction():
             cocat_cat.remove_events([event.uuid])
             stored = _stored_event(room, event.uuid)
-            if stored is not None and not self._held_elsewhere(room_id, event.uuid, catalog):
+            if stored is not None and set(stored.catalogues) <= {catalog.uuid}:
                 stored.delete()
                 self._wrappers[room_id].pop(event.uuid, None)
                 self._pending_ranges.pop((room_id, event.uuid), None)

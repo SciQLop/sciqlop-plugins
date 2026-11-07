@@ -65,6 +65,15 @@ def test_remote_events_added_emits_events_changed_once(attached, room, listener,
     assert len(attached.events(c)) == 40 and len(changes) == 2
 
 
+def test_remote_events_added_keeps_fields_and_skips_gone_events(attached, room, listener):
+    c = attached.create_catalog("n", ["r"])
+    ev = room.create_event(start=T0, stop=T0 + HOUR, author="other", tags={"t"}, attributes={"k": 1})
+    room.catalogue(c.uuid).add_events([ev])
+    listener.events_added(c.uuid, ["gone", ev.uuid])
+    [wrapper] = attached.events(c)
+    assert (wrapper.uuid, wrapper.start, wrapper.stop, wrapper.meta["k"]) == (ev.uuid, T0, T0 + HOUR, 1)
+
+
 def test_remote_event_range_updates_wrapper_and_is_not_echoed(attached, room, listener):
     c = attached.create_catalog("n", ["r"])
     ev = _event(room)

@@ -282,3 +282,14 @@ The server fixture follows cocat-rs `crates/cocat-py/tests/conftest.py`: `create
 - [ ] **Step 5: Commit** `test(sciqlop_cocat): live two-client sync test; README`. Then update project memory. Release (tag `sciqlop_cocat/v0.1.0`, AppStore entry) only when the user asks.
 
 → skipped: reopening previously joined rooms at startup (works offline thanks to the local cache), add when users ask for it.
+
+## Follow-up (2026-11-07): moved to cocat-rs 0.1.1
+
+The client now does several things this plan had the plugin do itself. Tasks 3 to 5 above describe the original design; the code differs as follows.
+
+- Re-login: `room.connect(url, cookie, credentials)` logs in again by itself. The plugin no longer re-logs in; a status of `unauthorized` now means the client's retry failed, and is reported once.
+- Initial status: `room.listen` reports the current status first, so `join_room` no longer seeds it.
+- Loading: `cat.event_arrays(attributes=True)` is one aligned read; the two-read fallback is gone.
+- Remote additions: read in one call with `room.event_arrays(uuids, attributes=True)`; gone events are left out.
+- Removing an event: deleted only when `event.catalogues` (the room's own record) names no other catalogue, so a catalogue not yet announced to this client still keeps it.
+- Unknown uuids raise `cocat_rs.NotFound`, which the plugin catches instead of `RuntimeError`.

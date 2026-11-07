@@ -1,5 +1,8 @@
 import uuid as _uuid
 
+import cocat_rs
+import pytest
+
 from SciQLop.components.catalogs import CatalogEvent
 
 from sciqlop_cocat.tests.conftest import HOUR, T0
@@ -38,11 +41,8 @@ def test_remove_event_deletes_from_room(attached, room):
     attached.remove_event(c, wrapper)
     assert attached.events(c) == []
     assert room.catalogue(c.uuid).event_arrays()["uuid"] == []
-    try:
+    with pytest.raises(cocat_rs.NotFound):
         room.event(wrapper.uuid)
-        assert False, "event should be deleted"
-    except RuntimeError:
-        pass
 
 
 def test_remove_event_keeps_it_when_another_catalogue_holds_it(attached, room):
@@ -52,6 +52,14 @@ def test_remove_event_keeps_it_when_another_catalogue_holds_it(attached, room):
     attached.remove_event(a, wrapper)
     assert room.event(wrapper.uuid).uuid == wrapper.uuid
     assert room.catalogue(b.uuid).event_arrays()["uuid"] == [wrapper.uuid]
+
+
+def test_remove_event_keeps_it_when_a_catalogue_not_yet_loaded_holds_it(attached, room):
+    a, wrapper = _catalog_with_event(attached)
+    unseen = room.create_catalogue(name="remote, not announced yet", author="other")
+    unseen.add_events([wrapper.uuid])
+    attached.remove_event(a, wrapper)
+    assert room.event(wrapper.uuid).catalogues == [unseen.uuid]
 
 
 def test_set_event_meta_updates_wrapper_and_room(attached, room, qtbot):

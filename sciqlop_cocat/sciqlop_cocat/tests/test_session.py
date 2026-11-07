@@ -43,3 +43,10 @@ def test_rooms_failure_is_none(monkeypatch):
 
     monkeypatch.setattr(session_module.cocat_rs, "rooms", rooms)
     assert asyncio.run(Session("https://h", lambda: ("u", "p")).rooms()) is None
+
+
+def test_credentials_are_read_fresh_and_none_when_incomplete():
+    values = [("u", "p"), ("u", "")]
+    session = Session("https://h/", lambda: values.pop(0))
+    assert session.credentials() == ("u", "p")
+    assert session.credentials() is None
