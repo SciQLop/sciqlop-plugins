@@ -66,6 +66,11 @@ class RoomListener:
             catalog.name = name
             self._provider.catalog_renamed.emit(catalog)
 
+    def catalogue_rule(self, uuid):
+        catalog = self._catalog(uuid)
+        if catalog is not None:
+            self._provider.reload_catalog(catalog)
+
     def catalogue_attributes(self, uuid, set, removed):
         catalog = self._catalog(uuid)
         if catalog is None:
@@ -101,6 +106,7 @@ class RoomListener:
         with self._provider.remote_changes(), self._provider.batch_events_update(catalog):
             for wrapper in wrappers:
                 self._provider._add_event(catalog, wrapper)
+        self._provider.mark_smart_dirty(self._room_id)
 
     def events_removed(self, catalogue, uuids):
         catalog = self._catalog(catalogue)
@@ -110,12 +116,14 @@ class RoomListener:
         with self._provider.batch_events_update(catalog):
             for event in [e for e in self._provider._events.get(catalog.uuid, []) if e.uuid in targets]:
                 self._provider._remove_event(catalog, event)
+        self._provider.mark_smart_dirty(self._room_id)
 
     def event_range(self, uuid, start, stop):
         wrapper = self._wrapper(uuid)
         if wrapper is not None:
             with self._provider.remote_changes():
                 wrapper.apply_remote_range(start, stop)
+        self._provider.mark_smart_dirty(self._room_id)
 
     def event_attributes(self, uuid, set, removed):
         wrapper = self._wrapper(uuid)
@@ -128,6 +136,23 @@ class RoomListener:
         for catalog in self._catalogs_holding(wrapper):
             for key in [*set, *removed]:
                 self._provider.event_meta_changed.emit(catalog, wrapper, key)
+        self._provider.mark_smart_dirty(self._room_id)
+
+    def event_fields(self, uuid, set, removed):
+        """Typed fields (tags, status, confidence...). A status of "deleted" is the trash."""
+        if set.get("status") == "deleted":
+            self.event_removed(uuid)
+        elif "status" in set or "status" in removed:
+            self._restore(uuid)
+        self._provider.mark_smart_dirty(self._room_id)
+
+    def _restore(self, uuid):
+        try:
+            catalogues = self._room.event(uuid).catalogues
+        except cocat_rs.NotFound:
+            return
+        for catalogue in catalogues:
+            self.events_added(catalogue, [uuid])
 
     def event_removed(self, uuid):
         wrapper = self._provider._wrappers.get(self._room_id, {}).pop(uuid, None)
@@ -136,6 +161,7 @@ class RoomListener:
         self._provider._pending_ranges.pop((self._room_id, uuid), None)
         for catalog in self._catalogs_holding(wrapper):
             self._provider._remove_event(catalog, wrapper)
+        self._provider.mark_smart_dirty(self._room_id)
 
     # ---- connection ----
 

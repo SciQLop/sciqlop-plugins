@@ -36,9 +36,11 @@ PROVIDER_NAME = "Shared (cocat-rs)"
 RANGE_DEBOUNCE_MS = 100
 PERSONAL_ROOM = "Personal"
 SYNC_STALL_MS = 30_000  # a joined room not synced by then is reported once
+SMART_REFRESH_MS = 200  # smart catalogues are re-read this long after the last edit in their room
 
 open_room = cocat_rs.Room.open  # module-level so tests can keep rooms off the network
 
+EVENT_CAPABILITIES = frozenset({Capability.EDIT_EVENTS, Capability.CREATE_EVENTS, Capability.DELETE_EVENTS})
 CAPABILITIES = frozenset({
     Capability.EDIT_EVENTS,
     Capability.CREATE_EVENTS,
@@ -60,12 +62,15 @@ class CocatRsEvent(CatalogEvent):
 
 
 def _stored_event(room, uuid: str):
-    """The room's event, or None when another client deleted it and its removal is still queued."""
+    """The room's event, or None when it is gone, trashed, or a smart catalogue's derived interval."""
     try:
-        return room.event(uuid)
+        event = room.event(uuid)
     except cocat_rs.NotFound:
-        log.debug("Event %s is gone from the room; edit dropped", uuid)
+        event = None
+    if event is None or event.status == "deleted":
+        log.debug("Event %s is not in the room; edit dropped", uuid)
         return None
+    return event
 
 
 def _is_personal(info) -> bool:
@@ -91,12 +96,18 @@ class CocatRsProvider(CatalogProvider):
         self._listen_handles: dict = {}        # room id -> cocat_rs ListenHandle
         self._status: dict[str, str] = {}      # room id -> cocat_rs room status
         self._stall_timers: dict[str, QTimer] = {}
+        self._smart: set[str] = set()          # uuids of catalogues that have a rule
+        self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
         super().__init__(name=PROVIDER_NAME, parent=parent,
                          description="Catalogs edited live with collaborators, through cocat-rs.")
         self._range_timer = QTimer(self)
         self._range_timer.setSingleShot(True)
         self._range_timer.setInterval(RANGE_DEBOUNCE_MS)
         self._range_timer.timeout.connect(self.flush_ranges)
+        self._smart_timer = QTimer(self)
+        self._smart_timer.setSingleShot(True)
+        self._smart_timer.setInterval(SMART_REFRESH_MS)
+        self._smart_timer.timeout.connect(self.refresh_smart_catalogs)
 
     # ---- rooms ----
 
@@ -124,6 +135,7 @@ class CocatRsProvider(CatalogProvider):
             self._forget_catalog(catalog)
         self._wrappers.pop(room_id, None)
         self._status.pop(room_id, None)
+        self._smart_dirty.discard(room_id)
         return self._rooms.pop(room_id, None)
 
     def _watch_for_stall(self, room_id: str) -> None:
@@ -269,20 +281,61 @@ class CocatRsProvider(CatalogProvider):
             wrappers[uuid] = CocatRsEvent(uuid=uuid, start=start, stop=stop, meta=meta, parent=self)
         return wrappers[uuid]
 
+    def _row_event(self, room_id: str, row) -> CocatRsEvent:
+        if row.derived:
+            return CocatRsEvent(uuid=row.uuid, start=row.start, stop=row.stop, meta=row.meta, parent=self)
+        return self._wrapper(room_id, row.uuid, row.start, row.stop, row.meta)
+
+    def _read_members(self, room_id: str, cocat_cat) -> list[CocatRsEvent]:
+        return [self._row_event(room_id, r) for r in rows_of(cocat_cat.event_arrays(attributes=True))]
+
     def _wrap_catalogue(self, room_id: str, cocat_cat) -> Catalog:
         attributes = cocat_cat.attributes
         catalog = Catalog(uuid=cocat_cat.uuid, name=cocat_cat.name, provider=self,
                           path=[room_id, *decode_subpath(attributes.get(SUBPATH_ATTR))])
         self._catalogs[catalog.uuid] = catalog
+        self._note_rule(catalog, cocat_cat)
         specs = schema_specs(attributes)
         if specs:
             self._attribute_specs[catalog.uuid] = specs
-        self._set_events(catalog, [self._wrapper(room_id, r.uuid, r.start, r.stop, r.meta)
-                                   for r in rows_of(cocat_cat.event_arrays(attributes=True))])
+        self._set_events(catalog, self._read_members(room_id, cocat_cat))
         self.catalog_added.emit(catalog)
         return catalog
 
+    def _note_rule(self, catalog: Catalog, cocat_cat) -> None:
+        if cocat_cat.rule is None:
+            self._smart.discard(catalog.uuid)
+        else:
+            self._smart.add(catalog.uuid)
+
+    def reload_catalog(self, catalog: Catalog) -> None:
+        """Re-read a catalogue's members; signals only when they changed."""
+        cocat_cat = self._cocat_catalogue(catalog)
+        if cocat_cat is None:
+            return
+        self._note_rule(catalog, cocat_cat)
+        members = self._read_members(catalog.path[0], cocat_cat)
+        shown = [(e.uuid, e.start, e.stop) for e in self._events.get(catalog.uuid, [])]
+        if shown != [(e.uuid, e.start, e.stop) for e in members]:
+            with self.remote_changes():
+                self._set_events(catalog, members)
+
+    def mark_smart_dirty(self, room_id: str) -> None:
+        """Any event edit can change a smart catalogue's members; re-read them shortly."""
+        if any(c.uuid in self._smart for c in self._catalogs_of(room_id)):
+            self._smart_dirty.add(room_id)
+            self._smart_timer.start()
+
+    def refresh_smart_catalogs(self) -> None:
+        self._smart_timer.stop()
+        dirty, self._smart_dirty = self._smart_dirty, set()
+        for room_id in dirty:
+            for catalog in self._catalogs_of(room_id):
+                if catalog.uuid in self._smart:
+                    self.reload_catalog(catalog)
+
     def _forget_catalog(self, catalog: Catalog) -> None:
+        self._smart.discard(catalog.uuid)
         self._catalogs.pop(catalog.uuid, None)
         self._attribute_specs.pop(catalog.uuid, None)
         CatalogProvider.remove_catalog(self, catalog)
@@ -296,7 +349,11 @@ class CocatRsProvider(CatalogProvider):
         return list(self._catalogs.values())
 
     def capabilities(self, catalog: Catalog | None = None) -> set[str]:
-        return set(CAPABILITIES) if self._rooms else set()
+        if not self._rooms:
+            return set()
+        if catalog is not None and catalog.uuid in self._smart:
+            return set(CAPABILITIES - EVENT_CAPABILITIES)
+        return set(CAPABILITIES)
 
     def _room_for_new_catalog(self, path: list[str] | None) -> str:
         if path:
@@ -372,6 +429,7 @@ class CocatRsProvider(CatalogProvider):
                                   uuid=event.uuid, attributes=attributes or None, **typed)
             cocat_cat.add_events([event.uuid])
         self._add_event(catalog, self._wrapper(room_id, event.uuid, event.start, event.stop, attributes))
+        self.mark_smart_dirty(room_id)
 
     def remove_event(self, catalog: Catalog, event: CatalogEvent) -> None:
         room, cocat_cat = self._room_of(catalog), self._cocat_catalogue(catalog)
@@ -386,6 +444,7 @@ class CocatRsProvider(CatalogProvider):
                 stored.delete()
                 self._wrappers[room_id].pop(event.uuid, None)
                 self._pending_ranges.pop((room_id, event.uuid), None)
+        self.mark_smart_dirty(room_id)
 
     def set_event_meta(self, catalog: Catalog, event: CatalogEvent, key: str, value: Any) -> None:
         room = self._room_of(catalog)
@@ -397,6 +456,7 @@ class CocatRsProvider(CatalogProvider):
         stored.set_attributes(**{key: value})
         event.set_meta(key, value)
         self.event_meta_changed.emit(catalog, event, key)
+        self.mark_smart_dirty(catalog.path[0])
 
     def remove_event_meta(self, catalog: Catalog, event: CatalogEvent, key: str) -> None:
         room = self._room_of(catalog)
@@ -408,6 +468,7 @@ class CocatRsProvider(CatalogProvider):
         stored.remove_attributes([key])
         event.remove_meta(key)
         self.event_meta_changed.emit(catalog, event, key)
+        self.mark_smart_dirty(catalog.path[0])
 
     def set_events_meta(self, catalog: Catalog, events: list[CatalogEvent], key: str, value: Any) -> None:
         room = self._room_of(catalog)
@@ -434,6 +495,7 @@ class CocatRsProvider(CatalogProvider):
                 for (rid, uuid), event in pending.items():
                     if rid == room_id:
                         self._write_range(room, event)
+            self.mark_smart_dirty(room_id)
 
     @staticmethod
     def _write_range(room, event: CatalogEvent) -> None:

@@ -3,7 +3,7 @@ import uuid as _uuid
 import cocat_rs
 import pytest
 
-from SciQLop.components.catalogs import CatalogEvent
+from SciQLop.components.catalogs import Capability, CatalogEvent
 
 from sciqlop_cocat.tests.conftest import HOUR, T0
 
@@ -22,7 +22,7 @@ def _catalog_with_event(provider, **meta):
 def test_add_event_keeps_typed_fields_and_attributes(attached, room):
     c, wrapper = _catalog_with_event(attached, tags=["a"], rating=3, note="n")
     stored = room.event(wrapper.uuid)
-    assert (stored.tags, stored.rating, stored.attributes) == ({"a"}, 3, {"note": "n"})
+    assert (stored.tags, stored.confidence, stored.attributes) == ({"a"}, 0.3, {"note": "n"})
     assert stored.author == "me"
     assert room.catalogue(c.uuid).event_arrays()["uuid"] == [wrapper.uuid]
     assert (wrapper.start, wrapper.stop) == (T0, T0 + HOUR)
@@ -41,8 +41,8 @@ def test_remove_event_deletes_from_room(attached, room):
     attached.remove_event(c, wrapper)
     assert attached.events(c) == []
     assert room.catalogue(c.uuid).event_arrays()["uuid"] == []
-    with pytest.raises(cocat_rs.NotFound):
-        room.event(wrapper.uuid)
+    assert room.event(wrapper.uuid).status == "deleted"
+    assert [e.uuid for e in room.trash()] == [wrapper.uuid]
 
 
 def test_remove_event_keeps_it_when_another_catalogue_holds_it(attached, room):
@@ -120,3 +120,34 @@ def test_edits_on_an_event_deleted_remotely_do_not_raise(attached, room):
     attached.remove_event_meta(c, wrapper, "k")
     attached.remove_event(c, wrapper)
     assert attached.events(c) == []
+
+
+def _smart(provider, room, name="smart", tag="s"):
+    cocat_cat = room.create_catalogue(name=name, author="other")
+    cocat_cat.rule = {"merge": {"filter": {"all": True}, "where": {"contains": ["tags", tag]}}, "gap": 0}
+    return provider._wrap_catalogue("r", cocat_cat)
+
+
+def test_smart_catalogue_shows_derived_intervals_read_only(attached, room):
+    c = attached.create_catalog("plain", ["r"])
+    attached.add_event(c, _new_event(tags=["s"]))
+    attached.add_event(c, CatalogEvent(uuid=str(_uuid.uuid4()), start=T0 + HOUR / 2, stop=T0 + 2 * HOUR,
+                                       meta={"tags": ["s"]}))
+    smart = _smart(attached, room)
+    [merged] = attached.events(smart)
+    assert (merged.start, merged.stop) == (T0, T0 + 2 * HOUR)
+    assert attached.capabilities(smart) & {Capability.EDIT_EVENTS, Capability.CREATE_EVENTS,
+                                           Capability.DELETE_EVENTS} == set()
+    assert Capability.EDIT_EVENTS in attached.capabilities(c)
+    attached.set_event_meta(smart, merged, "k", 1)
+    merged.stop = T0 + 5 * HOUR
+    attached.flush_ranges()
+    assert "k" not in merged.meta
+
+
+def test_smart_catalogue_follows_local_edits(attached, room, qtbot):
+    smart = _smart(attached, room)
+    assert attached.events(smart) == []
+    c = attached.create_catalog("plain", ["r"])
+    attached.add_event(c, _new_event(tags=["s"]))
+    qtbot.waitUntil(lambda: len(attached.events(smart)) == 1)

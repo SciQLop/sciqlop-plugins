@@ -3,6 +3,8 @@ import json
 
 import pytest
 
+from SciQLop.components.catalogs import Capability
+
 from sciqlop_cocat.remote import RoomListener
 from sciqlop_cocat.tests.conftest import HOUR, T0, only
 
@@ -133,3 +135,26 @@ def test_listen_room_registers_a_listener_and_detach_closes_it(attached):
     assert "r" in attached._listen_handles
     attached.detach_room("r")
     assert attached._listen_handles == {}
+
+
+def test_remote_trash_and_restore_of_an_event(attached, room, listener):
+    a, b = attached.create_catalog("a", ["r"]), attached.create_catalog("b", ["r"])
+    ev = _event(room)
+    for c in (a, b):
+        room.catalogue(c.uuid).add_events([ev])
+        listener.events_added(c.uuid, [ev.uuid])
+    ev.delete()
+    listener.event_fields(ev.uuid, {"status": "deleted"}, [])
+    assert attached.events(a) == [] and attached.events(b) == []
+    ev.restore()
+    listener.event_fields(ev.uuid, {}, ["status"])
+    assert [e.uuid for e in attached.events(a)] == [ev.uuid] == [e.uuid for e in attached.events(b)]
+
+
+def test_remote_rule_change_refreshes_the_catalogue(attached, room, listener):
+    c = attached.create_catalog("n", ["r"])
+    ev = _event(room, tags=["s"])
+    room.catalogue(c.uuid).rule = {"filter": {"all": True}, "where": {"contains": ["tags", "s"]}}
+    listener.catalogue_rule(c.uuid)
+    assert [e.uuid for e in attached.events(c)] == [ev.uuid]
+    assert Capability.EDIT_EVENTS not in attached.capabilities(c)

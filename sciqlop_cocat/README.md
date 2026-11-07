@@ -17,6 +17,16 @@ both are enabled.
 3. Right-click a room > Join. Its catalogues open at once from the local copy
    (`<SciQLop data dir>/data/cocat_rs/`) and sync in the background. Leave closes it.
 
+Needs a CoCat server that speaks the cocat-rs 0.2 protocol (cocat-dev does; the production
+`/cocat/` server does not yet).
+
+- Deleting an event or catalogue moves it to the room's trash; another cocat-rs client can
+  restore it.
+- A SciQLop rating (1 to 10) is stored as the event's confidence (rating / 10).
+- A smart catalogue (one with a rule) is read-only here: its events follow the rule and
+  refresh after any edit in the room. Merged intervals it computes show up as events but are
+  not stored anywhere.
+
 ## Develop
 
 Load from source with `extra_plugins_folders` (see the repo's AGENTS.md). Tests, from the

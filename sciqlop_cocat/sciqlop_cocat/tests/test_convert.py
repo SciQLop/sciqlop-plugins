@@ -9,6 +9,7 @@ from sciqlop_cocat.convert import (
     encode_subpath,
     event_rows,
     schema_specs,
+    rows_of,
     split_typed_meta,
 )
 
@@ -57,4 +58,14 @@ def test_event_rows_rejects_misaligned_attributes():
 
 def test_split_typed_meta():
     assert split_typed_meta({"tags": ["a"], "rating": 3, "note": "n"}) == (
-        {"tags": ["a"], "rating": 3}, {"note": "n"})
+        {"tags": ["a"], "confidence": 0.3}, {"note": "n"})
+
+
+def test_derived_rows_get_a_stable_id_and_are_marked():
+    import numpy as np
+    arrays = {"uuid": ["e1", None], "sources": [[], ["e1", "e2"]], "attributes": [{}, {}],
+              "start": np.array(["2020-01-01T00", "2020-01-01T01"], dtype="datetime64[us]"),
+              "stop": np.array(["2020-01-01T01", "2020-01-01T02"], dtype="datetime64[us]")}
+    real, derived = rows_of(arrays)
+    assert (real.uuid, real.derived) == ("e1", False)
+    assert derived.derived and derived.uuid == rows_of(arrays)[1].uuid and "e1" in derived.uuid

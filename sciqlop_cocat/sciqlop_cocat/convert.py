@@ -8,7 +8,8 @@ from typing import Any
 
 SUBPATH_ATTR = "sciqlop_path"
 SCHEMA_ATTR_PREFIX = "sciqlop_schema__"
-TYPED_EVENT_FIELDS = ("tags", "products", "rating")
+TYPED_EVENT_FIELDS = ("tags", "products")
+RATING_SCALE = 10  # SciQLop rates 1..10; cocat-rs stores a confidence in 0..1, as its tscat import does
 
 
 def encode_subpath(segments: list[str]) -> str:
@@ -54,24 +55,39 @@ class EventRow:
     start: datetime
     stop: datetime
     meta: dict
+    derived: bool = False  # an interval a smart catalogue's rule computed: no room event behind it
 
 
 def _utc(times) -> list[datetime]:
     return [t.replace(tzinfo=timezone.utc) for t in times.astype("datetime64[us]").tolist()]
 
 
+def _derived_id(start: datetime, sources) -> str:
+    """Stable across reads, so the same merged interval keeps one id while the rule holds."""
+    return f"derived:{start.isoformat()}:{','.join(sources or [])}"
+
+
+def _row(uuid, start, stop, meta, sources) -> EventRow:
+    if uuid is None:
+        return EventRow(_derived_id(start, sources), start, stop, dict(meta), derived=True)
+    return EventRow(uuid, start, stop, dict(meta))
+
+
 def event_rows(arrays: dict, attributes: list[dict]) -> list[EventRow]:
     uuids = list(arrays["uuid"])
     if len(attributes) != len(uuids):
         raise ValueError(f"{len(attributes)} attribute rows for {len(uuids)} events")
-    return [EventRow(u, start, stop, dict(meta))
-            for u, start, stop, meta in zip(uuids, _utc(arrays["start"]), _utc(arrays["stop"]),
-                                            attributes)]
+    sources = arrays.get("sources")
+    sources = [None] * len(uuids) if sources is None else sources
+    return [_row(*fields) for fields in zip(uuids, _utc(arrays["start"]), _utc(arrays["stop"]),
+                                            attributes, sources)]
 
 
 def split_typed_meta(meta: dict[str, Any]) -> tuple[dict, dict]:
     typed = {k: v for k, v in meta.items() if k in TYPED_EVENT_FIELDS}
-    rest = {k: v for k, v in meta.items() if k not in TYPED_EVENT_FIELDS}
+    if meta.get("rating") is not None:
+        typed["confidence"] = min(max(float(meta["rating"]) / RATING_SCALE, 0.0), 1.0)
+    rest = {k: v for k, v in meta.items() if k not in TYPED_EVENT_FIELDS and k != "rating"}
     return typed, rest
 
 
