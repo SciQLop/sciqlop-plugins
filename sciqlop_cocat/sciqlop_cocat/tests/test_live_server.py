@@ -111,3 +111,32 @@ def test_two_providers_see_each_other(qapp, server, tmp_path):
     finally:
         for p in providers:
             CatalogRegistry.instance()._forget_for_tests(p)
+
+
+def test_joining_a_room_shows_what_the_server_already_holds(qapp, server, tmp_path):
+    url, room_id = server
+    seed = CocatRsProvider(author=EMAIL, session=Session(url, lambda: (EMAIL, PASSWORD)),
+                           cache_dir=tmp_path / "seed")
+    late = CocatRsProvider(author=EMAIL, session=Session(url, lambda: (EMAIL, PASSWORD)),
+                           cache_dir=tmp_path / "late")
+
+    async def scenario():
+        assert await seed.connect()
+        await seed.join_room(room_id)
+        await _until(lambda: seed.room_status(room_id) == "synced")
+        catalog = seed.create_catalog("already there", [room_id])
+        seed.add_event(catalog, CatalogEvent(uuid=str(uuid.uuid4()), start=T0, stop=T0 + HOUR))
+        await asyncio.sleep(0.5)
+        await seed.close()
+
+        assert await late.connect()
+        await late.join_room(room_id)
+        await _until(lambda: _named(late, "already there") is not None
+                     and len(late.events(_named(late, "already there"))) == 1)
+        await late.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        for p in (seed, late):
+            CatalogRegistry.instance()._forget_for_tests(p)
