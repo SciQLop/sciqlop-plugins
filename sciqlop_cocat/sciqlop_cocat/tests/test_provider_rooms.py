@@ -200,3 +200,36 @@ def test_join_records_the_status_the_listener_reports_first(make_provider, opene
         await asyncio.sleep(0.05)
     run(go())
     assert p.room_status("a") == opened["a"].status
+
+
+def test_a_room_that_never_syncs_is_reported_once(make_provider, opened, monkeypatch, qtbot):
+    monkeypatch.setattr(provider_module, "SYNC_STALL_MS", 50)
+    p = make_provider(FakeSession(rooms=ROOMS))
+    errors = []
+    p.error_occurred.connect(errors.append)
+
+    async def go():
+        await p.connect()
+        await p.join_room("a")
+    run(go())
+    qtbot.waitUntil(lambda: len(errors) == 1)
+    assert "Personal" in errors[0]
+    qtbot.wait(150)
+    assert len(errors) == 1
+
+
+def test_no_stall_report_for_a_room_that_synced_or_was_left(make_provider, opened, monkeypatch, qtbot):
+    monkeypatch.setattr(provider_module, "SYNC_STALL_MS", 50)
+    p = make_provider(FakeSession(rooms=ROOMS))
+    errors = []
+    p.error_occurred.connect(errors.append)
+
+    async def go():
+        await p.connect()
+        await p.join_room("a")
+        await p.join_room("b")
+    run(go())
+    p.room_status_changed("a", "synced")
+    p.leave_room("b")
+    qtbot.wait(150)
+    assert errors == []

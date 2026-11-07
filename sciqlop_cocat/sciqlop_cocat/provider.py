@@ -35,6 +35,7 @@ log = getLogger(__name__)
 PROVIDER_NAME = "Shared (cocat-rs)"
 RANGE_DEBOUNCE_MS = 100
 PERSONAL_ROOM = "Personal"
+SYNC_STALL_MS = 30_000  # a joined room not synced by then is reported once
 
 open_room = cocat_rs.Room.open  # module-level so tests can keep rooms off the network
 
@@ -89,6 +90,7 @@ class CocatRsProvider(CatalogProvider):
         self._pending_ranges: dict[tuple[str, str], CocatRsEvent] = {}  # (room id, uuid) -> event
         self._listen_handles: dict = {}        # room id -> cocat_rs ListenHandle
         self._status: dict[str, str] = {}      # room id -> cocat_rs room status
+        self._stall_timers: dict[str, QTimer] = {}
         super().__init__(name=PROVIDER_NAME, parent=parent,
                          description="Catalogs edited live with collaborators, through cocat-rs.")
         self._range_timer = QTimer(self)
@@ -115,11 +117,31 @@ class CocatRsProvider(CatalogProvider):
         handle = self._listen_handles.pop(room_id, None)
         if handle is not None:
             handle.close()
+        timer = self._stall_timers.pop(room_id, None)
+        if timer is not None:
+            timer.stop()
         for catalog in self._catalogs_of(room_id):
             self._forget_catalog(catalog)
         self._wrappers.pop(room_id, None)
         self._status.pop(room_id, None)
         return self._rooms.pop(room_id, None)
+
+    def _watch_for_stall(self, room_id: str) -> None:
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(SYNC_STALL_MS)
+        timer.timeout.connect(lambda: self._report_stall(room_id))
+        self._stall_timers[room_id] = timer
+        timer.start()
+
+    def _report_stall(self, room_id: str) -> None:
+        self._stall_timers.pop(room_id, None)
+        if room_id not in self._rooms or self.room_status(room_id) == "synced":
+            return
+        info = self._room_infos.get(room_id)
+        self.error_occurred.emit(
+            f"Room '{info.name if info else room_id}' is still not synced after {SYNC_STALL_MS // 1000} s "
+            f"(status: {self.room_status(room_id)}). Check the server URL and your network.")
 
     def room_status(self, room_id: str) -> str:
         return self._status.get(room_id, "offline")
@@ -175,6 +197,8 @@ class CocatRsProvider(CatalogProvider):
             self.detach_room(room_id)
             room.close()
             self.error_occurred.emit(f"Cannot join room '{room_id}': {error}")
+            return
+        self._watch_for_stall(room_id)
 
     def leave_room(self, room_id: str) -> None:
         room = self.detach_room(room_id)

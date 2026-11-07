@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sciqlop-cocat"
-version = "0.1.0"
+version = "0.1.1"
 description = "Shared SciQLop catalogues synced live through the cocat-rs client"
 requires-python = ">=3.10"
 dependencies = [
-    "cocat-rs>=0.1.2,<0.2",
+    "cocat-rs>=0.1.3,<0.2",
     "numpy",
     "SciQLop>=0.13.1,<0.15.0",
 ]
