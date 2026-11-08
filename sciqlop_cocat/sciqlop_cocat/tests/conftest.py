@@ -50,7 +50,7 @@ HOUR = timedelta(hours=1)
 
 @pytest.fixture
 def room(tmp_path):
-    r = cocat_rs.Room.open(tmp_path / "cache", "r")
+    r = cocat_rs.Project.open(tmp_path / "cache", "r")
     yield r
     r.close()
 

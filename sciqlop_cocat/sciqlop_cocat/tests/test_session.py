@@ -1,6 +1,7 @@
 import asyncio
 import threading
 
+import cocat_rs
 from sciqlop_cocat import session as session_module
 from sciqlop_cocat.session import Session
 
@@ -37,12 +38,12 @@ def test_login_network_error_is_false(monkeypatch):
     assert asyncio.run(s.login()) is False and s.cookie is None
 
 
-def test_rooms_failure_is_none(monkeypatch):
-    def rooms(*_):
-        raise ValueError("401")
+def test_projects_failure_is_none(monkeypatch):
+    def projects(*_):
+        raise cocat_rs.Unauthorized("401")
 
-    monkeypatch.setattr(session_module.cocat_rs, "rooms", rooms)
-    assert asyncio.run(Session("https://h", lambda: ("u", "p")).rooms()) is None
+    monkeypatch.setattr(session_module.cocat_rs, "projects", projects)
+    assert asyncio.run(Session("https://h", lambda: ("u", "p")).projects()) is None
 
 
 def test_credentials_are_read_fresh_and_none_when_incomplete():

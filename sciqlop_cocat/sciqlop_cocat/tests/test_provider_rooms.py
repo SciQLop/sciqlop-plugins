@@ -27,7 +27,7 @@ class FakeSession:
         self.cookie = f"cookie{self.login_calls}" if ok else None
         return ok
 
-    async def rooms(self):
+    async def projects(self):
         return self._rooms
 
 
@@ -45,7 +45,8 @@ class RecordingRoom:
         self.connected_with = (url, cookie, credentials)
 
 
-ROOMS = [cocat_rs.RoomInfo("b", "Team", "member"), cocat_rs.RoomInfo("a", "Personal", "owner")]
+ROOMS = [cocat_rs.ProjectInfo("b", "Team", "member"),
+         cocat_rs.ProjectInfo("a", "My catalogues", "owner", personal=True)]
 
 
 @pytest.fixture
@@ -53,7 +54,7 @@ def opened(monkeypatch):
     rooms = {}
 
     def open_room(cache_dir, room_id):
-        rooms[room_id] = RecordingRoom(cocat_rs.Room.open(cache_dir, room_id))
+        rooms[room_id] = RecordingRoom(cocat_rs.Project.open(cache_dir, room_id))
         return rooms[room_id]
 
     monkeypatch.setattr(provider_module, "open_room", open_room)
@@ -86,10 +87,26 @@ def test_connect_lists_rooms_with_personal_first(make_provider):
     p.folder_added.connect(folders.append)
     assert run(p.connect()) is True
     assert folders == [["a"], ["b"]]
-    assert p.folder_display_name(["a"]) == "Personal (default)"
+    assert p.folder_display_name(["a"]) == "My catalogues (default)"
     assert p.folder_display_name(["b"]) == "Team"
     assert [a.name for a in p.actions()] == ["Disconnect"]
     assert [a.name for a in p.folder_actions(["a"])] == ["Join"]
+
+
+def test_the_own_project_is_the_default_whatever_its_name(make_provider):
+    p = make_provider(FakeSession(rooms=[cocat_rs.ProjectInfo("b", "Personal", "owner"),
+                                         cocat_rs.ProjectInfo("a", "Renamed", "owner", personal=True)]))
+    run(p.connect())
+    assert p.folder_display_name(["a"]) == "Renamed (default)"
+    assert p.folder_display_name(["b"]) == "Personal"
+
+
+def test_without_an_own_project_the_first_one_is_the_default(make_provider):
+    p = make_provider(FakeSession(rooms=[cocat_rs.ProjectInfo("b", "Team", "member"),
+                                         cocat_rs.ProjectInfo("c", "Other", "member")]))
+    run(p.connect())
+    assert p.folder_display_name(["b"]) == "Team (default)"
+    assert p.folder_display_name(["c"]) == "Other"
 
 
 def test_connect_failure_emits_one_error_and_stays_disconnected(make_provider):
@@ -101,7 +118,7 @@ def test_connect_failure_emits_one_error_and_stays_disconnected(make_provider):
 
 
 def test_join_room_opens_local_copy_and_connects(make_provider, opened, tmp_path):
-    seed = cocat_rs.Room.open(tmp_path / "cache", "a")
+    seed = cocat_rs.Project.open(tmp_path / "cache", "a")
     seed.create_catalogue(name="kept", author="t")
     seed.close()
     p = make_provider(FakeSession(rooms=ROOMS))
@@ -128,7 +145,7 @@ def test_leave_room_flushes_pending_ranges_first(make_provider, opened, tmp_path
     p.add_event(c, CatalogEvent(uuid="e1", start=T0, stop=T0 + HOUR))
     p.events(c)[0].stop = T0 + 3 * HOUR
     p.leave_room("a")
-    reopened = cocat_rs.Room.open(tmp_path / "cache", "a")
+    reopened = cocat_rs.Project.open(tmp_path / "cache", "a")
     assert reopened.event("e1").stop == T0 + 3 * HOUR
     reopened.close()
     assert p.catalogs() == []
@@ -163,12 +180,12 @@ def test_disconnect_leaves_rooms_and_folders(make_provider, opened):
     assert [a.name for a in p.actions()] == ["Connect"]
 
 
-def test_rooms_listing_failure_is_a_connect_failure(make_provider):
+def test_projects_listing_failure_is_a_connect_failure(make_provider):
     session = FakeSession(rooms=ROOMS)
 
     async def broken():
         return None
-    session.rooms = broken
+    session.projects = broken
     p = make_provider(session)
     errors = []
     p.error_occurred.connect(errors.append)
@@ -213,7 +230,7 @@ def test_a_room_that_never_syncs_is_reported_once(make_provider, opened, monkeyp
         await p.join_room("a")
     run(go())
     qtbot.waitUntil(lambda: len(errors) == 1)
-    assert "Personal" in errors[0]
+    assert "My catalogues" in errors[0]
     qtbot.wait(150)
     assert len(errors) == 1
 

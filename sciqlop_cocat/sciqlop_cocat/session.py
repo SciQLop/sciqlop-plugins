@@ -1,4 +1,4 @@
-"""Logging in and listing rooms. cocat-rs does blocking HTTP, so it runs off the Qt thread."""
+"""Logging in and listing projects. cocat-rs does blocking HTTP, so it runs off the Qt thread."""
 from __future__ import annotations
 
 import asyncio
@@ -35,9 +35,9 @@ class Session:
             return False
         return True
 
-    async def rooms(self) -> list | None:
+    async def projects(self) -> list | None:
         try:
-            return await asyncio.to_thread(cocat_rs.rooms, self.url, self.cookie)
+            return await asyncio.to_thread(cocat_rs.projects, self.url, self.cookie)
         except Exception as error:
-            log.error("Cannot list CoCat rooms at %s: %s", self.url, error)
+            log.error("Cannot list CoCat projects at %s: %s", self.url, error)
             return None

@@ -34,11 +34,10 @@ log = getLogger(__name__)
 
 PROVIDER_NAME = "Shared (cocat-rs)"
 RANGE_DEBOUNCE_MS = 100
-PERSONAL_ROOM = "Personal"
 SYNC_STALL_MS = 30_000  # a joined room not synced by then is reported once
 SMART_REFRESH_MS = 200  # smart catalogues are re-read this long after the last edit in their room
 
-open_room = cocat_rs.Room.open  # module-level so tests can keep rooms off the network
+open_room = cocat_rs.Project.open  # module-level so tests can keep projects off the network
 
 EVENT_CAPABILITIES = frozenset({Capability.EDIT_EVENTS, Capability.CREATE_EVENTS, Capability.DELETE_EVENTS})
 CAPABILITIES = frozenset({
@@ -73,8 +72,9 @@ def _stored_event(room, uuid: str):
     return event
 
 
-def _is_personal(info) -> bool:
-    return info.role == "owner" and info.name == PERSONAL_ROOM
+def _default_project(infos) -> str | None:
+    """The user's own project, else the first one."""
+    return next((i.id for i in infos if i.personal), infos[0].id if infos else None)
 
 
 class CocatRsProvider(CatalogProvider):
@@ -83,9 +83,9 @@ class CocatRsProvider(CatalogProvider):
         self._author = author
         self._session = session
         self._cache_dir = cache_dir
-        self._room_infos: dict = {}            # room id -> cocat_rs.RoomInfo, Personal first
+        self._room_infos: dict = {}            # room id -> cocat_rs.ProjectInfo, the default first
         self._connected = False
-        self._rooms: dict = {}                 # room id -> cocat_rs.Room
+        self._rooms: dict = {}                 # room id -> cocat_rs.Project
         self._catalogs: dict[str, Catalog] = {}
         # simplify: an event leaves this map only when deleted or when its room is left, even if
         # it no longer sits in any loaded catalogue; fine until rooms hold huge orphan sets.
@@ -152,7 +152,7 @@ class CocatRsProvider(CatalogProvider):
             return
         info = self._room_infos.get(room_id)
         self.error_occurred.emit(
-            f"Room '{info.name if info else room_id}' is still not synced after {SYNC_STALL_MS // 1000} s "
+            f"Project '{info.name if info else room_id}' is still not synced after {SYNC_STALL_MS // 1000} s "
             f"(status: {self.room_status(room_id)}). Check the server URL and your network.")
 
     def room_status(self, room_id: str) -> str:
@@ -162,7 +162,7 @@ class CocatRsProvider(CatalogProvider):
         previous, self._status[room_id] = self._status.get(room_id), value
         self.status_changed.emit()
         if value == "unauthorized" and previous != value:
-            self.error_occurred.emit(f"CoCat refused the session for room '{room_id}' and logging in again failed")
+            self.error_occurred.emit(f"CoCat refused the session for project '{room_id}' and logging in again failed")
 
     # ---- server connection ----
 
@@ -170,13 +170,13 @@ class CocatRsProvider(CatalogProvider):
         if not await self._session.login():
             self.error_occurred.emit(f"Cannot log in to CoCat at {self._session.url}")
             return False
-        infos = await self._session.rooms()
+        infos = await self._session.projects()
         if infos is None:
-            self.error_occurred.emit(f"Cannot list CoCat rooms at {self._session.url}")
+            self.error_occurred.emit(f"Cannot list CoCat projects at {self._session.url}")
             return False
-        infos = sorted(infos, key=lambda i: not _is_personal(i))
+        self._default_room_id = _default_project(infos)
+        infos = sorted(infos, key=lambda i: i.id != self._default_room_id)
         self._room_infos = {info.id: info for info in infos}
-        self._default_room_id = next((i.id for i in infos if _is_personal(i)), None)
         self._connected = True
         for room_id in self._room_infos:
             self.folder_added.emit([room_id])
@@ -199,7 +199,7 @@ class CocatRsProvider(CatalogProvider):
         try:
             room = open_room(str(self._cache_dir), room_id)
         except Exception as error:
-            self.error_occurred.emit(f"Cannot open room '{room_id}': {error}")
+            self.error_occurred.emit(f"Cannot open project '{room_id}': {error}")
             return
         try:
             self.attach_room(room_id, room)
@@ -208,7 +208,7 @@ class CocatRsProvider(CatalogProvider):
         except Exception as error:
             self.detach_room(room_id)
             room.close()
-            self.error_occurred.emit(f"Cannot join room '{room_id}': {error}")
+            self.error_occurred.emit(f"Cannot join project '{room_id}': {error}")
             return
         self._watch_for_stall(room_id)
 
@@ -341,7 +341,7 @@ class CocatRsProvider(CatalogProvider):
         CatalogProvider.remove_catalog(self, catalog)
 
     def _warn_unavailable(self, action: str, catalog: Catalog) -> None:
-        log.warning("Cannot %s in catalog '%s': its room is not joined", action, catalog.name)
+        log.warning("Cannot %s in catalog '%s': its project is not joined", action, catalog.name)
 
     # ---- CatalogProvider: catalogues ----
 
@@ -358,12 +358,12 @@ class CocatRsProvider(CatalogProvider):
     def _room_for_new_catalog(self, path: list[str] | None) -> str:
         if path:
             if path[0] not in self._rooms:
-                raise KeyError(f"Room '{path[0]}' is not joined")
+                raise KeyError(f"Project '{path[0]}' is not joined")
             return path[0]
         if self._default_room_id in self._rooms:
             return self._default_room_id
         if not self._rooms:
-            raise RuntimeError("No rooms joined")
+            raise RuntimeError("No projects joined")
         return next(iter(self._rooms))
 
     def create_catalog(self, name: str, path: list[str] | None = None) -> Catalog:
@@ -393,10 +393,10 @@ class CocatRsProvider(CatalogProvider):
         if list(catalog.path) == list(new_path):
             return
         if not new_path or new_path[0] != catalog.path[0]:
-            raise ValueError("Moving catalogs across cocat rooms is not supported")
+            raise ValueError("Moving catalogs across CoCat projects is not supported")
         cocat_cat = self._cocat_catalogue(catalog)
         if cocat_cat is None:
-            raise KeyError(f"Catalog {catalog.name!r} not found in room {new_path[0]!r}")
+            raise KeyError(f"Catalog {catalog.name!r} not found in project {new_path[0]!r}")
         if len(new_path) > 1:
             cocat_cat.set_attributes(**{SUBPATH_ATTR: encode_subpath(list(new_path[1:]))})
         elif SUBPATH_ATTR in cocat_cat.attributes:
