@@ -6,8 +6,11 @@ from sciqlop_cocat.sharing import SharingState
 from sciqlop_cocat.sharing_dialog import SharingDialog
 from sciqlop_cocat.tests.test_sharing import GROUPS, INVITATIONS, MEMBERS
 
-MANAGER = SharingState(members=MEMBERS, invitations=INVITATIONS, groups=GROUPS, can_manage=True)
-READER = SharingState(members=MEMBERS, invitations=[], groups=[], can_manage=False)
+OWNER = SharingState(members=MEMBERS, invitations=INVITATIONS, groups=GROUPS, can_manage=True,
+                     editors_can_share=True)
+MANAGER = SharingState(members=MEMBERS, invitations=INVITATIONS, groups=GROUPS, can_manage=True,
+                       editors_can_share=None)
+READER = SharingState(members=MEMBERS, invitations=[], groups=[], can_manage=False, editors_can_share=None)
 
 
 class FakeSharing:
@@ -39,6 +42,9 @@ class FakeSharing:
 
     async def revoke(self, invitation_id):
         await self._record("revoke", invitation_id)
+
+    async def set_editors_can_share(self, allowed):
+        await self._record("set_editors_can_share", allowed)
 
 
 def make(qtbot, sharing):
@@ -99,3 +105,14 @@ def test_a_refused_change_shows_the_server_reason_and_what_the_server_still_has(
     assert "The caller may not change roles" in dialog.status_text()
     assert sharing.calls == [("load",), ("set_role", "u2", "viewer"), ("load",)]
     assert ("bob@x.org", "editor", True) in dialog.member_rows()
+
+
+def test_only_the_owner_gets_the_editors_can_share_switch(qtbot):
+    assert make(qtbot, FakeSharing(OWNER)).editors_can_share() is True
+    assert make(qtbot, FakeSharing(MANAGER)).editors_can_share() is None
+
+
+def test_the_owner_can_keep_sharing_to_themselves(qtbot):
+    sharing = FakeSharing(OWNER)
+    make(qtbot, sharing).allow_editors_to_share(False)
+    assert sharing.calls == [("load",), ("set_editors_can_share", False), ("load",)]

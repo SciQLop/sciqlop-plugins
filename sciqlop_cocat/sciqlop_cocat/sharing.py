@@ -19,6 +19,7 @@ class SharingState:
     invitations: list[dict]
     groups: list[dict]
     can_manage: bool
+    editors_can_share: bool | None  # None unless the caller owns the project: only the owner may change it
 
 
 class ProjectSharing:
@@ -35,11 +36,17 @@ class ProjectSharing:
         except cocat_rs.Forbidden:
             return None
 
+    async def _editors_can_share(self) -> bool | None:
+        projects = await self._session.call(cocat_rs.projects)
+        info = next((p for p in projects if p.id == self.project_id), None)
+        return info.editors_can_share if info is not None and info.role == "owner" else None
+
     async def load(self) -> SharingState:
-        members, groups, invitations = await asyncio.gather(
-            self._call(cocat_rs.members), self._call(cocat_rs.project_groups), self._invitations())
+        members, groups, invitations, editors_can_share = await asyncio.gather(
+            self._call(cocat_rs.members), self._call(cocat_rs.project_groups), self._invitations(),
+            self._editors_can_share())
         return SharingState(members=members, invitations=invitations or [], groups=groups,
-                            can_manage=invitations is not None)
+                            can_manage=invitations is not None, editors_can_share=editors_can_share)
 
     async def set_role(self, user_id: str, role: str) -> None:
         await self._call(cocat_rs.set_role, user_id, role)
@@ -53,3 +60,6 @@ class ProjectSharing:
 
     async def revoke(self, invitation_id: int) -> None:
         await self._call(cocat_rs.revoke_invitation, invitation_id)
+
+    async def set_editors_can_share(self, allowed: bool) -> None:
+        await self._call(cocat_rs.set_editors_can_share, allowed)

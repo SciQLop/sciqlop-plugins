@@ -19,7 +19,8 @@ both are enabled.
 4. Right-click a project > Sharing… shows who has access: members and their roles, and the
    groups it is shared with. If the server lets you share it, the same window changes roles,
    removes members, invites someone by email or makes an invitation link, and revokes pending
-   invitations. Refusals show the server's reason.
+   invitations. Refusals show the server's reason. Editors can share too, unless the owner
+   unticks "Editors can share this project too" there.
 5. Right-click **Shared (cocat-rs)** > New project… creates a project you own and joins it.
 6. Open in browser (on a project, or on **Shared (cocat-rs)** for the app itself) opens the
    CoCat web app, which also manages groups.

@@ -7,7 +7,7 @@ import asyncio
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -59,7 +59,8 @@ class SharingDialog(QDialog):
     def __init__(self, sharing: ProjectSharing, project_name: str, web_url: str, open_url=None, parent=None):
         super().__init__(parent)
         self._sharing = sharing
-        self._state = SharingState(members=[], invitations=[], groups=[], can_manage=False)
+        self._state = SharingState(members=[], invitations=[], groups=[], can_manage=False,
+                                   editors_can_share=None)
         self.setWindowTitle(f"Sharing: {project_name}")
         self.resize(560, 480)
 
@@ -67,6 +68,8 @@ class SharingDialog(QDialog):
         self._groups = QLabel()
         self._note = QLabel("Only people allowed to share this project can change who has access.")
         self._status = QLabel()
+        self._editors_share = QCheckBox("Editors can share this project too")
+        self._editors_share.toggled.connect(self.allow_editors_to_share)
         for label in (self._groups, self._note, self._status):
             label.setWordWrap(True)
 
@@ -96,7 +99,7 @@ class SharingDialog(QDialog):
         close.rejected.connect(self.reject)
 
         layout = QVBoxLayout(self)
-        for widget in (self._members, self._groups, self._note, self._invite_box, self._invitations_box,
+        for widget in (self._members, self._groups, self._note, self._editors_share, self._invite_box, self._invitations_box,
                        self._status, _row(browser, refresh, close)):
             layout.addWidget(widget)
 
@@ -147,6 +150,9 @@ class SharingDialog(QDialog):
     def revoke_invitation(self, invitation_id: int) -> None:
         self._change(self._sharing.revoke(invitation_id))
 
+    def allow_editors_to_share(self, allowed: bool) -> None:
+        self._change(self._sharing.set_editors_can_share(allowed))
+
     # ---- showing a state ----
 
     def show_state(self, state: SharingState) -> None:
@@ -159,6 +165,13 @@ class SharingDialog(QDialog):
         self._note.setVisible(not state.can_manage)
         self._invite_box.setVisible(state.can_manage)
         self._invitations_box.setVisible(state.can_manage)
+        self._show_editors_can_share(state.editors_can_share)
+
+    def _show_editors_can_share(self, allowed: bool | None) -> None:
+        self._editors_share.setVisible(allowed is not None)
+        self._editors_share.blockSignals(True)
+        self._editors_share.setChecked(bool(allowed))
+        self._editors_share.blockSignals(False)
 
     def _fill_members(self, state: SharingState) -> None:
         self._members.setRowCount(len(state.members))
@@ -210,6 +223,9 @@ class SharingDialog(QDialog):
 
     def invitation_link(self) -> str:
         return self._link.text()
+
+    def editors_can_share(self) -> bool | None:
+        return None if self._editors_share.isHidden() else self._editors_share.isChecked()
 
     def status_text(self) -> str:
         return self._status.text()
