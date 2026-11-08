@@ -16,9 +16,13 @@ both are enabled.
    your own project is the default (the first one if you have none).
 3. Right-click a project > Join. Its catalogues open at once from the local copy
    (`<SciQLop data dir>/data/cocat_rs/`) and sync in the background. Leave closes it.
-4. Right-click a project > Open in browser shows it in the CoCat web app, where you can see
-   who has access and share it. Right-click **Shared (cocat-rs)** > Open CoCat in browser
-   opens the app itself.
+4. Right-click a project > Sharing… shows who has access: members and their roles, and the
+   groups it is shared with. If the server lets you share it, the same window changes roles,
+   removes members, invites someone by email or makes an invitation link, and revokes pending
+   invitations. Refusals show the server's reason.
+5. Right-click **Shared (cocat-rs)** > New project… creates a project you own and joins it.
+6. Open in browser (on a project, or on **Shared (cocat-rs)** for the app itself) opens the
+   CoCat web app, which also manages groups.
 
 Needs a CoCat server that speaks the cocat-rs protocol (cocat-dev does; the production
 `/cocat/` server does not yet).

@@ -30,6 +30,13 @@ class FakeSession:
     async def projects(self):
         return self._rooms
 
+    async def call(self, function, *args):
+        if function is cocat_rs.create_project:
+            if args[0] == "refused":
+                raise cocat_rs.Forbidden("no")
+            return cocat_rs.ProjectInfo("new-id", args[0], "owner")
+        raise AssertionError(f"unexpected server call {function}")
+
 
 class RecordingRoom:
     """A real offline room that records what would have gone to the server."""
@@ -89,8 +96,8 @@ def test_connect_lists_rooms_with_personal_first(make_provider):
     assert folders == [["a"], ["b"]]
     assert p.folder_display_name(["a"]) == "My catalogues (default)"
     assert p.folder_display_name(["b"]) == "Team (read-only)"
-    assert [a.name for a in p.actions()] == ["Disconnect", "Open CoCat in browser"]
-    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Open in browser"]
+    assert [a.name for a in p.actions()] == ["Disconnect", "New project…", "Open CoCat in browser"]
+    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Sharing…", "Open in browser"]
 
 
 def test_the_own_project_is_the_default_whatever_its_name(make_provider):
@@ -129,7 +136,7 @@ def test_join_room_opens_local_copy_and_connects(make_provider, opened, tmp_path
     run(go())
     assert [c.name for c in p.catalogs()] == ["kept"]
     assert opened["a"].connected_with == ("https://h", "cookie1", ("u", "p"))
-    assert [a.name for a in p.folder_actions(["a"])] == ["Leave", "Open in browser"]
+    assert [a.name for a in p.folder_actions(["a"])] == ["Leave", "Sharing…", "Open in browser"]
     assert p.create_catalog("n").path == ["a"]
 
 
@@ -205,7 +212,7 @@ def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, m
     run(go())
     assert len(errors) == 1
     assert p._rooms == {} and p._listen_handles == {}
-    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Open in browser"]
+    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Sharing…", "Open in browser"]
 
 
 def test_join_records_the_status_the_listener_reports_first(make_provider, opened):
@@ -312,3 +319,41 @@ def test_a_project_and_the_web_app_open_in_the_browser(make_provider, monkeypatc
     [home] = [a for a in p.actions() if a.name == "Open CoCat in browser"]
     home.callback(None)
     assert urls == ["https://h/cocat-dev/ui/rooms/Bepi%20MSA/browse", "https://h/cocat-dev/ui/"]
+
+
+def test_sharing_opens_the_dialog_for_that_project(make_provider, monkeypatch):
+    shown = []
+    monkeypatch.setattr(provider_module, "show_sharing_dialog", lambda *args, **kw: shown.append(args))
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    [sharing] = [a for a in p.folder_actions(["b"]) if a.name == "Sharing…"]
+    sharing.callback(["b"])
+    [(session, project_id, name, url, opener, _parent)] = shown
+    assert (project_id, name, url) == ("b", "Team", "https://h/ui/rooms/b/browse#share")
+    assert opener is provider_module.open_url
+
+
+def test_a_new_project_is_listed_and_joined(make_provider, opened):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    folders = []
+    p.folder_added.connect(folders.append)
+
+    async def go():
+        await p.connect()
+        return await p.create_project("Fresh")
+    info = run(go())
+    assert info.id == "new-id" and ["new-id"] in folders
+    assert "new-id" in opened and p.folder_display_name(["new-id"]) == "Fresh"
+    assert p.create_catalog("c", ["new-id"]).path == ["new-id"]
+
+
+def test_a_refused_new_project_is_reported(make_provider, opened):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    errors = []
+    p.error_occurred.connect(errors.append)
+
+    async def go():
+        await p.connect()
+        return await p.create_project("refused")
+    assert run(go()) is None
+    assert len(errors) == 1 and "refused" in errors[0]

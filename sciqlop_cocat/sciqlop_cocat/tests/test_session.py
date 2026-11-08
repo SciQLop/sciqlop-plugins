@@ -2,6 +2,7 @@ import asyncio
 import threading
 
 import cocat_rs
+import pytest
 from sciqlop_cocat import session as session_module
 from sciqlop_cocat.session import Session
 
@@ -51,3 +52,27 @@ def test_credentials_are_read_fresh_and_none_when_incomplete():
     session = Session("https://h/", lambda: values.pop(0))
     assert session.credentials() == ("u", "p")
     assert session.credentials() is None
+
+
+def test_call_logs_in_again_once_when_the_session_expired(monkeypatch):
+    monkeypatch.setattr(session_module.cocat_rs, "login", lambda url, user, password: "fresh")
+    cookies = []
+
+    def server_call(url, cookie, project_id):
+        cookies.append(cookie)
+        if cookie == "stale":
+            raise cocat_rs.Unauthorized("expired")
+        return f"{project_id} ok"
+
+    session = Session("https://h", lambda: ("u", "p"))
+    session.cookie = "stale"
+    assert asyncio.run(session.call(server_call, "p1")) == "p1 ok"
+    assert cookies == ["stale", "fresh"]
+
+
+def test_call_lets_other_refusals_through(monkeypatch):
+    def server_call(url, cookie):
+        raise cocat_rs.Forbidden("no")
+
+    with pytest.raises(cocat_rs.Forbidden):
+        asyncio.run(Session("https://h", lambda: ("u", "p")).call(server_call))

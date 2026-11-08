@@ -140,3 +140,27 @@ def test_joining_a_room_shows_what_the_server_already_holds(qapp, server, tmp_pa
     finally:
         for p in (seed, late):
             CatalogRegistry.instance()._forget_for_tests(p)
+
+
+def test_a_new_project_can_be_shared_by_link(qapp, server, tmp_path):
+    from sciqlop_cocat.sharing import ProjectSharing
+    url, _ = server
+    session = Session(url, lambda: (EMAIL, PASSWORD))
+    provider = CocatRsProvider(author=EMAIL, session=session, cache_dir=tmp_path / "cache")
+
+    async def scenario():
+        assert await provider.connect()
+        info = await provider.create_project("Shared from SciQLop")
+        assert info is not None and info.role == "owner"
+        await _until(lambda: provider.room_status(info.id) == "synced")
+        sharing = ProjectSharing(session, info.id)
+        state = await sharing.load()
+        assert state.can_manage and [(m["email"], m["role"]) for m in state.members] == [(EMAIL, "owner")]
+        created = await sharing.invite("viewer", "")
+        assert "/ui/invitation#" in created["link"]
+        [invitation] = (await sharing.load()).invitations
+        await sharing.revoke(invitation["id"])
+        assert (await sharing.load()).invitations == []
+        await provider.close()
+
+    asyncio.run(scenario())

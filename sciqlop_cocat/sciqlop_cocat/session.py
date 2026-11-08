@@ -41,3 +41,13 @@ class Session:
         except Exception as error:
             log.error("Cannot list CoCat projects at %s: %s", self.url, error)
             return None
+
+    async def call(self, function, *args, **kwargs):
+        """A cocat_rs server call (``function(url, cookie, ...)``) off the Qt thread; logs in again
+        and retries once when the session expired. Other refusals raise cocat_rs.ServerError."""
+        try:
+            return await asyncio.to_thread(function, self.url, self.cookie, *args, **kwargs)
+        except cocat_rs.Unauthorized:
+            if not await self.login():
+                raise
+            return await asyncio.to_thread(function, self.url, self.cookie, *args, **kwargs)

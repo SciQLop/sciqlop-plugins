@@ -11,17 +11,18 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 import cocat_rs
 from PySide6.QtCore import QObject, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QApplication, QInputDialog
 
 from SciQLop.components.catalogs import Capability, Catalog, CatalogEvent, CatalogProvider, ProviderAction
 from SciQLop.components.catalogs.backend.provider import _SENTINEL, NodeType
 from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
+from .sharing_dialog import describe, show_sharing_dialog
 from .convert import (
     SCHEMA_ATTR_PREFIX,
     SUBPATH_ATTR,
@@ -44,6 +45,11 @@ open_room = cocat_rs.Project.open  # module-level so tests can keep projects off
 
 def open_url(url: str) -> None:
     QDesktopServices.openUrl(QUrl(url))
+
+
+def ask_project_name() -> str | None:
+    name, ok = QInputDialog.getText(QApplication.activeWindow(), "New CoCat project", "Project name:")
+    return name.strip() if ok and name.strip() else None
 
 EVENT_CAPABILITIES = frozenset({Capability.EDIT_EVENTS, Capability.CREATE_EVENTS, Capability.DELETE_EVENTS})
 CAPABILITIES = frozenset({
@@ -104,6 +110,7 @@ class CocatRsProvider(CatalogProvider):
         self._listen_handles: dict = {}        # room id -> cocat_rs ListenHandle
         self._status: dict[str, str] = {}      # room id -> cocat_rs room status
         self._roles: dict[str, str] = {}       # room id -> the user's role in it
+        self._sharing_dialogs: dict = {}       # room id -> its open Sharing dialog, kept alive here
         self._stall_timers: dict[str, QTimer] = {}
         self._smart: set[str] = set()          # uuids of catalogues that have a rule
         self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
@@ -234,20 +241,50 @@ class CocatRsProvider(CatalogProvider):
 
     # ---- tree decorations and actions ----
 
-    def _web_page(self, page: str) -> str:
-        # simplify: hand-built; switch to cocat_rs.project_url once cocat-rs 0.3.1 ships it.
-        return f"{self._session.url.rstrip('/')}/ui/{page}"
+    def _app_url(self) -> str:
+        return f"{self._session.url.rstrip('/')}/ui/"
+
+    def _project_url(self, room_id: str, share: bool = False) -> str:
+        return cocat_rs.project_url(self._session.url, room_id, share=share)
+
+    async def create_project(self, name: str):
+        """A new project on the server, owned by the user, listed and joined."""
+        try:
+            info = await self._session.call(cocat_rs.create_project, name)
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot create project '{name}': {describe(error)}")
+            return None
+        self._room_infos[info.id] = info
+        self.folder_added.emit([info.id])
+        await self.join_room(info.id)
+        return info
+
+    def _ask_and_create_project(self) -> None:
+        name = ask_project_name()
+        if name:
+            asyncio.ensure_future(self.create_project(name))
+
+    def _show_sharing(self, room_id: str) -> None:
+        dialog = self._sharing_dialogs.get(room_id)
+        if dialog is not None and dialog.isVisible():
+            dialog.raise_()
+            dialog.activateWindow()
+            return
+        self._sharing_dialogs[room_id] = show_sharing_dialog(
+            self._session, room_id, self._room_infos[room_id].name, self._project_url(room_id, share=True),
+            open_url, QApplication.activeWindow())
 
     def actions(self, catalog: Catalog | None = None) -> list[ProviderAction]:
         if catalog is not None:
             return []
         if self._connected:
-            actions = [ProviderAction(name="Disconnect", callback=lambda _: self.disconnect())]
+            actions = [ProviderAction(name="Disconnect", callback=lambda _: self.disconnect()),
+                       ProviderAction(name="New project…", callback=lambda _: self._ask_and_create_project())]
         else:
             actions = [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect()))]
         if self._session is not None:
             actions.append(ProviderAction(name="Open CoCat in browser",
-                                          callback=lambda _: open_url(self._web_page(""))))
+                                          callback=lambda _: open_url(self._app_url())))
         return actions
 
     def folder_actions(self, path: list[str]) -> list[ProviderAction]:
@@ -257,9 +294,9 @@ class CocatRsProvider(CatalogProvider):
             membership = ProviderAction(name="Leave", callback=lambda p: self.leave_room(p[0]))
         else:
             membership = ProviderAction(name="Join", callback=lambda p: asyncio.ensure_future(self.join_room(p[0])))
-        browse = ProviderAction(name="Open in browser",
-                                callback=lambda p: open_url(self._web_page(f"rooms/{quote(p[0], safe='')}/browse")))
-        return [membership, browse]
+        sharing = ProviderAction(name="Sharing…", callback=lambda p: self._show_sharing(p[0]))
+        browse = ProviderAction(name="Open in browser", callback=lambda p: open_url(self._project_url(p[0])))
+        return [membership, sharing, browse]
 
     def folder_display_name(self, path: list[str]) -> str | None:
         info = self._room_infos.get(path[0]) if len(path) == 1 else None
