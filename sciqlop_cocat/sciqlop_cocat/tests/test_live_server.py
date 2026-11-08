@@ -161,6 +161,9 @@ def test_a_new_project_can_be_shared_by_link(qapp, server, tmp_path):
         [invitation] = (await sharing.load()).invitations
         await sharing.revoke(invitation["id"])
         assert (await sharing.load()).invitations == []
+        assert state.editors_can_share is True
+        await sharing.set_editors_can_share(False)
+        assert (await sharing.load()).editors_can_share is False
         await provider.close()
 
     asyncio.run(scenario())
