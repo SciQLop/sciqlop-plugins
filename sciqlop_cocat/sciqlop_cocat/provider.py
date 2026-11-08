@@ -11,9 +11,11 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import cocat_rs
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 
 from SciQLop.components.catalogs import Capability, Catalog, CatalogEvent, CatalogProvider, ProviderAction
 from SciQLop.components.catalogs.backend.provider import _SENTINEL, NodeType
@@ -38,6 +40,10 @@ SYNC_STALL_MS = 30_000  # a joined room not synced by then is reported once
 SMART_REFRESH_MS = 200  # smart catalogues are re-read this long after the last edit in their room
 
 open_room = cocat_rs.Project.open  # module-level so tests can keep projects off the network
+
+
+def open_url(url: str) -> None:
+    QDesktopServices.openUrl(QUrl(url))
 
 EVENT_CAPABILITIES = frozenset({Capability.EDIT_EVENTS, Capability.CREATE_EVENTS, Capability.DELETE_EVENTS})
 CAPABILITIES = frozenset({
@@ -228,19 +234,32 @@ class CocatRsProvider(CatalogProvider):
 
     # ---- tree decorations and actions ----
 
+    def _web_page(self, page: str) -> str:
+        # simplify: hand-built; switch to cocat_rs.project_url once cocat-rs 0.3.1 ships it.
+        return f"{self._session.url.rstrip('/')}/ui/{page}"
+
     def actions(self, catalog: Catalog | None = None) -> list[ProviderAction]:
         if catalog is not None:
             return []
         if self._connected:
-            return [ProviderAction(name="Disconnect", callback=lambda _: self.disconnect())]
-        return [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect()))]
+            actions = [ProviderAction(name="Disconnect", callback=lambda _: self.disconnect())]
+        else:
+            actions = [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect()))]
+        if self._session is not None:
+            actions.append(ProviderAction(name="Open CoCat in browser",
+                                          callback=lambda _: open_url(self._web_page(""))))
+        return actions
 
     def folder_actions(self, path: list[str]) -> list[ProviderAction]:
         if len(path) != 1 or path[0] not in self._room_infos:
             return []
         if path[0] in self._rooms:
-            return [ProviderAction(name="Leave", callback=lambda p: self.leave_room(p[0]))]
-        return [ProviderAction(name="Join", callback=lambda p: asyncio.ensure_future(self.join_room(p[0])))]
+            membership = ProviderAction(name="Leave", callback=lambda p: self.leave_room(p[0]))
+        else:
+            membership = ProviderAction(name="Join", callback=lambda p: asyncio.ensure_future(self.join_room(p[0])))
+        browse = ProviderAction(name="Open in browser",
+                                callback=lambda p: open_url(self._web_page(f"rooms/{quote(p[0], safe='')}/browse")))
+        return [membership, browse]
 
     def folder_display_name(self, path: list[str]) -> str | None:
         info = self._room_infos.get(path[0]) if len(path) == 1 else None

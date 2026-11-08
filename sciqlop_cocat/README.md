@@ -16,12 +16,17 @@ both are enabled.
    your own project is the default (the first one if you have none).
 3. Right-click a project > Join. Its catalogues open at once from the local copy
    (`<SciQLop data dir>/data/cocat_rs/`) and sync in the background. Leave closes it.
+4. Right-click a project > Open in browser shows it in the CoCat web app, where you can see
+   who has access and share it. Right-click **Shared (cocat-rs)** > Open CoCat in browser
+   opens the app itself.
 
 Needs a CoCat server that speaks the cocat-rs protocol (cocat-dev does; the production
 `/cocat/` server does not yet).
 
 - Deleting an event or catalogue moves it to the project's trash; another cocat-rs client can
   restore it.
+- A project where you are a viewer is read-only, and shows "(read-only)" in the tree. The
+  server ignores a viewer's edits anyway.
 - A SciQLop rating (1 to 10) is stored as the event's confidence (rating / 10).
 - A smart catalogue (one with a rule) is read-only here: its events follow the rule and
   refresh after any edit in the project. Merged intervals it computes show up as events but are

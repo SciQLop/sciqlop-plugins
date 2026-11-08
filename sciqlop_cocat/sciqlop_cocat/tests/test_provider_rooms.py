@@ -89,8 +89,8 @@ def test_connect_lists_rooms_with_personal_first(make_provider):
     assert folders == [["a"], ["b"]]
     assert p.folder_display_name(["a"]) == "My catalogues (default)"
     assert p.folder_display_name(["b"]) == "Team (read-only)"
-    assert [a.name for a in p.actions()] == ["Disconnect"]
-    assert [a.name for a in p.folder_actions(["a"])] == ["Join"]
+    assert [a.name for a in p.actions()] == ["Disconnect", "Open CoCat in browser"]
+    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Open in browser"]
 
 
 def test_the_own_project_is_the_default_whatever_its_name(make_provider):
@@ -114,7 +114,7 @@ def test_connect_failure_emits_one_error_and_stays_disconnected(make_provider):
     errors = []
     p.error_occurred.connect(errors.append)
     assert run(p.connect()) is False
-    assert len(errors) == 1 and [a.name for a in p.actions()] == ["Connect"]
+    assert len(errors) == 1 and [a.name for a in p.actions()] == ["Connect", "Open CoCat in browser"]
 
 
 def test_join_room_opens_local_copy_and_connects(make_provider, opened, tmp_path):
@@ -129,7 +129,7 @@ def test_join_room_opens_local_copy_and_connects(make_provider, opened, tmp_path
     run(go())
     assert [c.name for c in p.catalogs()] == ["kept"]
     assert opened["a"].connected_with == ("https://h", "cookie1", ("u", "p"))
-    assert [a.name for a in p.folder_actions(["a"])] == ["Leave"]
+    assert [a.name for a in p.folder_actions(["a"])] == ["Leave", "Open in browser"]
     assert p.create_catalog("n").path == ["a"]
 
 
@@ -177,7 +177,7 @@ def test_disconnect_leaves_rooms_and_folders(make_provider, opened):
     p.folder_removed.connect(removed.append)
     p.disconnect()
     assert p.catalogs() == [] and sorted(removed) == [["a"], ["b"]]
-    assert [a.name for a in p.actions()] == ["Connect"]
+    assert [a.name for a in p.actions()] == ["Connect", "Open CoCat in browser"]
 
 
 def test_projects_listing_failure_is_a_connect_failure(make_provider):
@@ -190,7 +190,7 @@ def test_projects_listing_failure_is_a_connect_failure(make_provider):
     errors = []
     p.error_occurred.connect(errors.append)
     assert run(p.connect()) is False
-    assert len(errors) == 1 and [a.name for a in p.actions()] == ["Connect"]
+    assert len(errors) == 1 and [a.name for a in p.actions()] == ["Connect", "Open CoCat in browser"]
 
 
 def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, monkeypatch):
@@ -205,7 +205,7 @@ def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, m
     run(go())
     assert len(errors) == 1
     assert p._rooms == {} and p._listen_handles == {}
-    assert [a.name for a in p.folder_actions(["a"])] == ["Join"]
+    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Open in browser"]
 
 
 def test_join_records_the_status_the_listener_reports_first(make_provider, opened):
@@ -298,3 +298,17 @@ def test_a_new_catalogue_skips_a_read_only_default(make_provider, opened):
         await p.join_room("e")
     run(go())
     assert p.create_catalog("n").path == ["e"]
+
+
+def test_a_project_and_the_web_app_open_in_the_browser(make_provider, monkeypatch):
+    urls = []
+    monkeypatch.setattr(provider_module, "open_url", urls.append)
+    session = FakeSession(rooms=[cocat_rs.ProjectInfo("Bepi MSA", "Bepi MSA", "editor")])
+    session.url = "https://h/cocat-dev/"
+    p = make_provider(session)
+    run(p.connect())
+    [project] = [a for a in p.folder_actions(["Bepi MSA"]) if a.name == "Open in browser"]
+    project.callback(["Bepi MSA"])
+    [home] = [a for a in p.actions() if a.name == "Open CoCat in browser"]
+    home.callback(None)
+    assert urls == ["https://h/cocat-dev/ui/rooms/Bepi%20MSA/browse", "https://h/cocat-dev/ui/"]
