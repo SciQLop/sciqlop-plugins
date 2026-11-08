@@ -49,6 +49,8 @@ CAPABILITIES = frozenset({
     Capability.RENAME_CATALOG,
     Capability.MOVE_CATALOG,
 })
+# The server ignores a viewer's writes, so the UI must not offer them.
+WRITE_ROLES = frozenset({"owner", "editor"})
 
 
 class CocatRsEvent(CatalogEvent):
@@ -95,6 +97,7 @@ class CocatRsProvider(CatalogProvider):
         self._pending_ranges: dict[tuple[str, str], CocatRsEvent] = {}  # (room id, uuid) -> event
         self._listen_handles: dict = {}        # room id -> cocat_rs ListenHandle
         self._status: dict[str, str] = {}      # room id -> cocat_rs room status
+        self._roles: dict[str, str] = {}       # room id -> the user's role in it
         self._stall_timers: dict[str, QTimer] = {}
         self._smart: set[str] = set()          # uuids of catalogues that have a rule
         self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
@@ -111,8 +114,9 @@ class CocatRsProvider(CatalogProvider):
 
     # ---- rooms ----
 
-    def attach_room(self, room_id: str, room) -> None:
+    def attach_room(self, room_id: str, room, role: str = "editor") -> None:
         self._rooms[room_id] = room
+        self._roles[room_id] = role
         self._wrappers.setdefault(room_id, {})
         for cocat_cat in room.catalogues():
             self._wrap_catalogue(room_id, cocat_cat)
@@ -125,6 +129,7 @@ class CocatRsProvider(CatalogProvider):
 
     def detach_room(self, room_id: str):
         self.flush_ranges()
+        self._roles.pop(room_id, None)
         handle = self._listen_handles.pop(room_id, None)
         if handle is not None:
             handle.close()
@@ -202,7 +207,7 @@ class CocatRsProvider(CatalogProvider):
             self.error_occurred.emit(f"Cannot open project '{room_id}': {error}")
             return
         try:
-            self.attach_room(room_id, room)
+            self.attach_room(room_id, room, self._room_infos[room_id].role)
             self.listen_room(room_id)
             room.connect(self._session.url, self._session.cookie, self._session.credentials())
         except Exception as error:
@@ -241,6 +246,8 @@ class CocatRsProvider(CatalogProvider):
         info = self._room_infos.get(path[0]) if len(path) == 1 else None
         if info is None:
             return None
+        if info.role not in WRITE_ROLES:
+            return f"{info.name} (read-only)"
         return f"{info.name} (default)" if info.id == self._default_room_id else info.name
 
     def node_icon(self, node_type, path=None):
@@ -348,10 +355,18 @@ class CocatRsProvider(CatalogProvider):
     def catalogs(self) -> list[Catalog]:
         return list(self._catalogs.values())
 
+    def _can_write(self, room_id: str) -> bool:
+        return self._roles.get(room_id) in WRITE_ROLES
+
+    def _writable_rooms(self) -> list[str]:
+        return [room_id for room_id in self._rooms if self._can_write(room_id)]
+
     def capabilities(self, catalog: Catalog | None = None) -> set[str]:
-        if not self._rooms:
+        if catalog is None:
+            return set(CAPABILITIES) if self._writable_rooms() else set()
+        if not catalog.path or not self._can_write(catalog.path[0]):
             return set()
-        if catalog is not None and catalog.uuid in self._smart:
+        if catalog.uuid in self._smart:
             return set(CAPABILITIES - EVENT_CAPABILITIES)
         return set(CAPABILITIES)
 
@@ -359,12 +374,15 @@ class CocatRsProvider(CatalogProvider):
         if path:
             if path[0] not in self._rooms:
                 raise KeyError(f"Project '{path[0]}' is not joined")
+            if not self._can_write(path[0]):
+                raise PermissionError(f"Project '{self.folder_display_name(path[:1])}' is read-only for you")
             return path[0]
-        if self._default_room_id in self._rooms:
-            return self._default_room_id
         if not self._rooms:
             raise RuntimeError("No projects joined")
-        return next(iter(self._rooms))
+        writable = self._writable_rooms()
+        if not writable:
+            raise PermissionError("No project you can edit is joined")
+        return self._default_room_id if self._default_room_id in writable else writable[0]
 
     def create_catalog(self, name: str, path: list[str] | None = None) -> Catalog:
         room_id = self._room_for_new_catalog(path)

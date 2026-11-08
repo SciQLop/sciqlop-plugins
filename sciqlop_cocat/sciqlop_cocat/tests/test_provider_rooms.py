@@ -45,7 +45,7 @@ class RecordingRoom:
         self.connected_with = (url, cookie, credentials)
 
 
-ROOMS = [cocat_rs.ProjectInfo("b", "Team", "member"),
+ROOMS = [cocat_rs.ProjectInfo("b", "Team", "viewer"),
          cocat_rs.ProjectInfo("a", "My catalogues", "owner", personal=True)]
 
 
@@ -88,7 +88,7 @@ def test_connect_lists_rooms_with_personal_first(make_provider):
     assert run(p.connect()) is True
     assert folders == [["a"], ["b"]]
     assert p.folder_display_name(["a"]) == "My catalogues (default)"
-    assert p.folder_display_name(["b"]) == "Team"
+    assert p.folder_display_name(["b"]) == "Team (read-only)"
     assert [a.name for a in p.actions()] == ["Disconnect"]
     assert [a.name for a in p.folder_actions(["a"])] == ["Join"]
 
@@ -102,8 +102,8 @@ def test_the_own_project_is_the_default_whatever_its_name(make_provider):
 
 
 def test_without_an_own_project_the_first_one_is_the_default(make_provider):
-    p = make_provider(FakeSession(rooms=[cocat_rs.ProjectInfo("b", "Team", "member"),
-                                         cocat_rs.ProjectInfo("c", "Other", "member")]))
+    p = make_provider(FakeSession(rooms=[cocat_rs.ProjectInfo("b", "Team", "editor"),
+                                         cocat_rs.ProjectInfo("c", "Other", "editor")]))
     run(p.connect())
     assert p.folder_display_name(["b"]) == "Team (default)"
     assert p.folder_display_name(["c"]) == "Other"
@@ -250,3 +250,51 @@ def test_no_stall_report_for_a_room_that_synced_or_was_left(make_provider, opene
     p.leave_room("b")
     qtbot.wait(150)
     assert errors == []
+
+
+def _joined(make_provider, *room_ids):
+    p = make_provider(FakeSession(rooms=ROOMS))
+
+    async def go():
+        await p.connect()
+        for room_id in room_ids:
+            await p.join_room(room_id)
+    run(go())
+    return p
+
+
+def _seed(tmp_path, room_id, name):
+    seed = cocat_rs.Project.open(tmp_path / "cache", room_id)
+    seed.create_catalogue(name=name, author="t")
+    seed.close()
+
+
+def test_a_viewer_project_is_read_only(make_provider, opened, tmp_path):
+    _seed(tmp_path, "a", "mine")
+    _seed(tmp_path, "b", "shared")
+    p = _joined(make_provider, "a", "b")
+    by_name = {c.name: c for c in p.catalogs()}
+    assert p.capabilities(by_name["shared"]) == set()
+    assert p.capabilities(by_name["mine"]) == set(provider_module.CAPABILITIES)
+    assert p.capabilities() == set(provider_module.CAPABILITIES)
+
+
+def test_no_catalogue_can_be_created_when_only_viewer_projects_are_joined(make_provider, opened):
+    p = _joined(make_provider, "b")
+    assert p.capabilities() == set()
+    with pytest.raises(PermissionError):
+        p.create_catalog("n")
+    with pytest.raises(PermissionError):
+        p.create_catalog("n", ["b"])
+
+
+def test_a_new_catalogue_skips_a_read_only_default(make_provider, opened):
+    p = make_provider(FakeSession(rooms=[cocat_rs.ProjectInfo("v", "Shared", "viewer", personal=True),
+                                         cocat_rs.ProjectInfo("e", "Team", "editor")]))
+
+    async def go():
+        await p.connect()
+        await p.join_room("v")
+        await p.join_room("e")
+    run(go())
+    assert p.create_catalog("n").path == ["e"]
