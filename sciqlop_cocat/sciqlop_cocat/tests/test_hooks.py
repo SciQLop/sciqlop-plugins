@@ -1,0 +1,111 @@
+"""The SciQLop hooks the plugin uses when SciQLop has them: tooltips, capabilities_changed, notice."""
+import cocat_rs
+import pytest
+
+from SciQLop.components.catalogs.backend.provider import NodeType
+from sciqlop_cocat import provider as provider_module
+from sciqlop_cocat.tests.test_provider_rooms import ROOMS, FakeSession, make_provider, opened, run  # noqa: F401
+
+
+@pytest.fixture
+def connected(make_provider):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    return p
+
+
+def tip(p, node_type, path=None, catalog=None):
+    return p.node_tooltip(node_type, path=path, catalog=catalog) or ""
+
+
+def test_projects_say_their_role_state_and_size(connected):
+    p = connected
+    p.create_catalog("shocks", ["a"])
+    p.room_status_changed("a", "synced")
+    mine = tip(p, NodeType.FOLDER, ["a"])
+    assert "Your own project" in mine and "Synced" in mine and "1 catalogue" in mine
+    assert "owner" in mine
+    team = tip(p, NodeType.FOLDER, ["b"])
+    assert "viewer" in team and "read-only" in team
+
+
+def test_a_left_project_says_how_to_join(connected):
+    connected.leave_room("b")
+    assert "Join" in tip(connected, NodeType.FOLDER, ["b"])
+
+
+def test_sub_folders_have_no_tooltip(connected):
+    assert connected.node_tooltip(NodeType.FOLDER, ["a", "MMS"]) is None
+
+
+def test_catalogues_say_their_size_author_and_rule(connected):
+    p = connected
+    catalog = p.create_catalog("shocks", ["a"])
+    text = tip(p, NodeType.CATALOG, catalog=catalog)
+    assert "0 events" in text and "me" in text and "Created" in text
+    assert "rule" not in text
+
+
+def test_the_provider_says_who_is_signed_in(connected, make_provider):
+    assert "Signed in as me@h" in tip(connected, NodeType.PROVIDER)
+    signed_out = make_provider(FakeSession(signed_in=False))
+    assert "Not signed in" in tip(signed_out, NodeType.PROVIDER)
+
+
+def test_actions_carry_a_tooltip(connected):
+    actions = connected.folder_actions(["a"]) + connected.actions()
+    assert all(a.tooltip for a in actions), [a.name for a in actions if not a.tooltip]
+
+
+def test_actions_without_tooltip_support_still_build(connected, monkeypatch):
+    monkeypatch.setattr(provider_module, "ACTIONS_TAKE_TOOLTIPS", False)
+    assert [a.tooltip for a in connected.actions()] == [None] * len(connected.actions())
+
+
+def test_a_role_change_keeps_the_catalogues_and_announces_new_capabilities(make_provider, opened):
+    p = make_provider(FakeSession(rooms=[cocat_rs.ProjectInfo("a", "Mine", "editor", personal=True)]))
+    announced, removed = [], []
+    p.capabilities_changed.connect(announced.append)
+    p.catalog_removed.connect(removed.append)
+    run(p.connect())
+    catalog = p.create_catalog("kept", ["a"])
+    opened["a"].role = "viewer"
+    p.room_status_changed("a", "synced")
+    assert announced == [None] and removed == []
+    assert p.catalogs() == [catalog] and p.capabilities(catalog) == set()
+
+
+def test_without_the_signal_a_role_change_shows_the_catalogues_afresh(make_provider, opened, monkeypatch):
+    monkeypatch.setattr(provider_module, "HAS_CAPABILITIES_SIGNAL", False)
+    p = make_provider(FakeSession(rooms=[cocat_rs.ProjectInfo("a", "Mine", "editor", personal=True)]))
+    removed = []
+    p.catalog_removed.connect(removed.append)
+    run(p.connect())
+    p.create_catalog("kept", ["a"])
+    opened["a"].role = "viewer"
+    p.room_status_changed("a", "synced")
+    assert len(removed) == 1
+
+
+def test_an_unreachable_server_is_a_notice_not_an_error(make_provider):
+    run(make_provider(FakeSession(rooms=ROOMS)).connect())
+    session = FakeSession(rooms=ROOMS)
+    session.reachable = False
+    p = make_provider(session)
+    notices, errors = [], []
+    p.notice.connect(notices.append)
+    p.error_occurred.connect(errors.append)
+    run(p.connect())
+    assert errors == [] and "last session" in notices[0]
+
+
+def test_without_notice_it_falls_back_to_an_error(make_provider, monkeypatch):
+    monkeypatch.setattr(provider_module, "HAS_NOTICE", False)
+    run(make_provider(FakeSession(rooms=ROOMS)).connect())
+    session = FakeSession(rooms=ROOMS)
+    session.reachable = False
+    p = make_provider(session)
+    errors = []
+    p.error_occurred.connect(errors.append)
+    run(p.connect())
+    assert "last session" in errors[0]

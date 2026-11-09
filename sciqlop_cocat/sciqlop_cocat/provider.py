@@ -9,6 +9,7 @@ Remote changes are applied by ``remote.RoomListener`` inside :meth:`remote_chang
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import uuid
 from contextlib import contextmanager
@@ -26,6 +27,7 @@ from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
 from .history import when_text
+from . import tips
 from .history_dialog import ask_text, show_history_dialog
 from . import questions
 from .icons import status_badge
@@ -76,6 +78,19 @@ def show_sign_in_box(sign_in) -> QMessageBox:
 def ask_project_name() -> str | None:
     name, ok = QInputDialog.getText(QApplication.activeWindow(), "New CoCat project", "Project name:")
     return name.strip() if ok and name.strip() else None
+
+# SciQLop hooks newer than the oldest SciQLop the plugin supports: used when there.
+HAS_CAPABILITIES_SIGNAL = hasattr(CatalogProvider, "capabilities_changed")
+HAS_NOTICE = hasattr(CatalogProvider, "notice")
+ACTIONS_TAKE_TOOLTIPS = "tooltip" in {f.name for f in dataclasses.fields(ProviderAction)}
+
+
+def action(name: str, callback, tooltip: str | None = None) -> ProviderAction:
+    tooltip = tooltip or tips.ACTIONS.get(name)
+    if ACTIONS_TAKE_TOOLTIPS:
+        return ProviderAction(name=name, callback=callback, tooltip=tooltip)
+    return ProviderAction(name=name, callback=callback)
+
 
 EVENT_CAPABILITIES = frozenset({Capability.EDIT_EVENTS, Capability.CREATE_EVENTS, Capability.DELETE_EVENTS})
 CAPABILITIES = frozenset({
@@ -240,8 +255,15 @@ class CocatRsProvider(CatalogProvider):
             self._room_infos[room_id] = cocat_rs.ProjectInfo(
                 info.id, info.name, role, personal=info.personal,
                 editors_can_share=info.editors_can_share)
-        self._rewrap_room(room_id)
+        if HAS_CAPABILITIES_SIGNAL:
+            self.capabilities_changed.emit(None)
+        else:  # older SciQLop reads capabilities only when a catalogue appears
+            self._rewrap_room(room_id)
         self.status_changed.emit()
+
+    def _tell(self, text: str) -> None:
+        """Information, not a failure; older SciQLop has only the error channel."""
+        (self.notice if HAS_NOTICE else self.error_occurred).emit(text)
 
     def _rewrap_room(self, room_id: str) -> None:
         """Shows the room afresh: for changes made here in bulk (an import), which cocat-rs does not
@@ -257,7 +279,7 @@ class CocatRsProvider(CatalogProvider):
         self.leave_room(room_id)
         self._room_infos.pop(room_id, None)
         self.folder_removed.emit([room_id])
-        self.error_occurred.emit(f"You no longer have access to the CoCat project {name}")
+        self._tell(f"You no longer have access to the CoCat project {name}")
 
     async def _sign_in_ended(self) -> None:
         self.error_occurred.emit(f"CoCat ended the sign-in to {self._session.url}: "
@@ -345,7 +367,7 @@ class CocatRsProvider(CatalogProvider):
         infos = await self._session.projects()
         self._offline = infos is None and self._session.signed_in and bool(self._remembered.projects)
         if self._offline:
-            self.error_occurred.emit(
+            self._tell(
                 f"CoCat at {self._session.url} cannot be reached: showing your projects from the last "
                 f"session. Your changes are sent once it is back.")
             return self._remembered.projects
@@ -415,8 +437,9 @@ class CocatRsProvider(CatalogProvider):
         deletes it from this computer."""
         target = self._account_project()
         self.flush_ranges()
+        name = self.folder_display_name([room_id])
         try:
-            self._rooms[target].merge(self._rooms[room_id])
+            moved = self._rooms[target].merge(self._rooms[room_id])
         except Exception as error:
             self.error_occurred.emit(f"Cannot move {self.folder_display_name([room_id])} into your "
                                      f"account: {describe(error)}")
@@ -428,6 +451,8 @@ class CocatRsProvider(CatalogProvider):
         self.folder_removed.emit([room_id])
         self._rewrap_room(target)
         self.status_changed.emit()
+        self._tell(f"{name}: {moved['catalogues']} catalogue(s) and {moved['events']} event(s) moved into "
+                   f"{self._room_infos[target].name}")
         return True
 
     def _delete_local(self, room_id: str) -> None:
@@ -618,23 +643,23 @@ class CocatRsProvider(CatalogProvider):
     def actions(self, catalog: Catalog | None = None) -> list[ProviderAction]:
         if catalog is not None:
             return self._catalog_actions(catalog)
-        sign_out = ProviderAction(name="Sign out", callback=lambda _: asyncio.ensure_future(self.sign_out()))
-        reconnect = ProviderAction(name="Reconnect", callback=lambda _: asyncio.ensure_future(self.reconnect()))
+        sign_out = action("Sign out", lambda _: asyncio.ensure_future(self.sign_out()))
+        reconnect = action("Reconnect", lambda _: asyncio.ensure_future(self.reconnect()))
         if self._connected:
             actions = [reconnect] if self._offline else []
             actions += [sign_out,
-                        ProviderAction(name="New project…", callback=lambda _: self._ask_and_create_project())]
+                        action("New project…", lambda _: self._ask_and_create_project())]
             if not self._offline:
-                actions.append(ProviderAction(name="Copy a public catalogue…",
-                                              callback=lambda _: asyncio.ensure_future(self.copy_public_catalogue())))
+                actions.append(action("Copy a public catalogue…",
+                                              lambda _: asyncio.ensure_future(self.copy_public_catalogue())))
         elif self._session is not None and self._session.signed_in:
-            actions = [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect())),
+            actions = [action("Connect", lambda _: asyncio.ensure_future(self.connect())),
                        sign_out]
         else:
-            actions = [ProviderAction(name="Sign in…", callback=lambda _: asyncio.ensure_future(self.sign_in()))]
+            actions = [action("Sign in…", lambda _: asyncio.ensure_future(self.sign_in()))]
         if self._session is not None:
-            actions.append(ProviderAction(name="Open CoCat in browser",
-                                          callback=lambda _: open_url(self._app_url())))
+            actions.append(action("Open CoCat in browser",
+                                          lambda _: open_url(self._app_url())))
         return actions
 
     def folder_actions(self, path: list[str]) -> list[ProviderAction]:
@@ -643,42 +668,43 @@ class CocatRsProvider(CatalogProvider):
         if path[0] in self._local_ids:
             return [*self._move_actions(path[0]), *self._import_actions(path[0])]
         if path[0] in self._rooms:
-            membership = ProviderAction(name="Leave", callback=lambda p: self._choose_to_leave(p[0]))
+            membership = action("Leave", lambda p: self._choose_to_leave(p[0]))
         else:
-            membership = ProviderAction(name="Join",
-                                        callback=lambda p: asyncio.ensure_future(self._choose_to_join(p[0])))
-        browse = ProviderAction(name="Open in browser", callback=lambda p: open_url(self._project_url(p[0])))
+            membership = action("Join",
+                                        lambda p: asyncio.ensure_future(self._choose_to_join(p[0])))
+        browse = action("Open in browser", lambda p: open_url(self._project_url(p[0])))
         if not self._online():
             return [membership, *self._import_actions(path[0]), browse]
-        server = [ProviderAction(name="History…", callback=lambda p: self._show_history(p[0]))]
+        server = [action("History…", lambda p: self._show_history(p[0]))]
         if not self._room_infos[path[0]].personal:  # the server refuses to share it
-            server.append(ProviderAction(name="Sharing…", callback=lambda p: self._show_sharing(p[0])))
+            server.append(action("Sharing…", lambda p: self._show_sharing(p[0])))
         if path[0] in self._rooms and self._can_write(path[0]):
-            server.insert(0, ProviderAction(name="Save version…", callback=lambda p: self._ask_and_save_version(p[0])))
+            server.insert(0, action("Save version…", lambda p: self._ask_and_save_version(p[0])))
         return [membership, *server, *self._import_actions(path[0]), browse]
 
     def _move_actions(self, room_id: str) -> list[ProviderAction]:
         target = self._account_project()
         if target is None or room_id not in self._rooms:
             return []
-        return [ProviderAction(name=f"Move into {self._room_infos[target].name}",
-                               callback=lambda p: self.move_to_account(p[0]))]
+        name = self._room_infos[target].name
+        return [action(f"Move into {name}", lambda p: self.move_to_account(p[0]),
+                       f"Move these catalogues into {name}, saved with your account; the copy here goes")]
 
     def _catalog_actions(self, catalog: Catalog) -> list[ProviderAction]:
         if not catalog.path or catalog.path[0] not in self._rooms:
             return []
-        export = ProviderAction(name="Export…", callback=self._ask_and_export)
+        export = action("Export…", self._ask_and_export)
         if not self._online() or catalog.path[0] in self._local_ids:
             return [export]
-        return [ProviderAction(name="History…", callback=lambda c: self._show_history(c.path[0], c)), export]
+        return [action("History…", lambda c: self._show_history(c.path[0], c)), export]
 
     def _import_actions(self, room_id: str) -> list[ProviderAction]:
         if room_id not in self._rooms or not self._can_write(room_id):
             return []
-        actions = [ProviderAction(name="Import…", callback=lambda p: self._ask_and_import(p[0]))]
+        actions = [action("Import…", lambda p: self._ask_and_import(p[0]))]
         if tscat_available():
-            actions.append(ProviderAction(name="Import tscat catalogues",
-                                          callback=lambda p: self.import_into(p[0], import_tscat_database)))
+            actions.append(action("Import tscat catalogues",
+                                          lambda p: self.import_into(p[0], import_tscat_database)))
         return actions
 
     # ---- import and export ----
@@ -731,6 +757,23 @@ class CocatRsProvider(CatalogProvider):
         if info.role not in WRITE_ROLES:
             return f"{info.name} (read-only)"
         return f"{info.name} (default)" if info.id == self._default_room_id else info.name
+
+    def node_tooltip(self, node_type, path=None, catalog=None) -> str | None:
+        if node_type == NodeType.PROVIDER:
+            signed_in = self._session is not None and self._session.signed_in
+            return tips.provider_tip(self.DESCRIPTION, self._author if signed_in else None, self._offline)
+        if node_type == NodeType.CATALOG and catalog is not None:
+            cocat_cat = self._cocat_catalogue(catalog)
+            return tips.catalogue_tip(cocat_cat, len(self._events.get(catalog.uuid, []))) if cocat_cat else None
+        if node_type == NodeType.FOLDER and path and len(path) == 1 and path[0] in self._room_infos:
+            return self._project_tip(path[0])
+        return None
+
+    def _project_tip(self, room_id: str) -> str:
+        joined = room_id in self._rooms
+        return tips.project_tip(self._room_infos[room_id], state=self.room_status(room_id) if joined else None,
+                                local=room_id in self._local_ids, default=room_id == self._default_room_id,
+                                catalogues=len(self._catalogs_of(room_id)))
 
     def node_icon(self, node_type, path=None):
         if node_type == NodeType.FOLDER:

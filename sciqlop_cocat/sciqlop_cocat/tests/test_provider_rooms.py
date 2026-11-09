@@ -300,9 +300,9 @@ def test_the_listener_passes_a_new_role_on(make_provider, opened):
 def test_a_project_you_were_removed_from_leaves_the_tree(make_provider, opened):
     session = FakeSession(rooms=ROOMS)
     p = make_provider(session)
-    removed, errors = [], []
+    removed, notices = [], []
     p.folder_removed.connect(removed.append)
-    p.error_occurred.connect(errors.append)
+    p.notice.connect(notices.append)
 
     async def go():
         await p.connect()
@@ -310,7 +310,7 @@ def test_a_project_you_were_removed_from_leaves_the_tree(make_provider, opened):
         p.room_status_changed("a", "no_access")
     run(go())
     assert removed == [["a"]] and p.catalogs() == []
-    assert len(errors) == 1 and "no longer" in errors[0]
+    assert len(notices) == 1 and "no longer" in notices[0]
     assert "a" not in p._room_infos and session.sign_outs == 0
 
 
@@ -525,12 +525,12 @@ def test_an_unreachable_server_shows_the_projects_of_the_last_session(make_provi
     session = FakeSession(rooms=ROOMS)
     session.reachable = False
     p = make_provider(session)
-    errors = []
-    p.error_occurred.connect(errors.append)
+    notices = []
+    p.notice.connect(notices.append)
     assert run(p.connect()) is True
     assert sorted(p._rooms) == ["a", "b"]
     assert p.folder_display_name(["b"]) == "Team (read-only)"
-    assert len(errors) == 1 and "last session" in errors[0]
+    assert len(notices) == 1 and "last session" in notices[0]
     assert [a.name for a in p.actions()][0] == "Reconnect"
 
 

@@ -262,8 +262,8 @@ def test_a_member_removed_while_joined_loses_the_project_but_stays_signed_in(qap
     url, room_id = server
     owner = _signed_in(url)
     colleague = CocatRsProvider(session=_signed_in(url, COLLEAGUE), cache_dir=tmp_path / "colleague")
-    errors = []
-    colleague.error_occurred.connect(errors.append)
+    notices = []
+    colleague.notice.connect(notices.append)
 
     async def scenario():
         assert await colleague.connect()
@@ -276,7 +276,7 @@ def test_a_member_removed_while_joined_loses_the_project_but_stays_signed_in(qap
 
         await _until(lambda: room_id not in colleague._room_infos)
         assert colleague._session.signed_in and colleague.catalogs() == []
-        assert any("no longer" in e for e in errors)
+        assert any("no longer" in e for e in notices)
         await colleague.close()
 
     try:

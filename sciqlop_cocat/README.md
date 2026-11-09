@@ -91,5 +91,5 @@ COCAT_SERVER=<path to cocat-server> QT_QPA_PLATFORM=offscreen \
   uv run --project ../SciQLop pytest sciqlop_cocat -m live
 ```
 
-What the plugin still needs from SciQLop itself (tooltips on projects and catalogues, and a few
-small hooks) is listed in [SCIQLOP_CHANGES.md](SCIQLOP_CHANGES.md).
+The SciQLop hooks the plugin uses when present (tooltips, notices, permission changes) are
+listed in [SCIQLOP_CHANGES.md](SCIQLOP_CHANGES.md).

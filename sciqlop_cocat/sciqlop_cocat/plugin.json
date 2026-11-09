@@ -1,6 +1,6 @@
 {
   "name": "Shared Catalogs (cocat-rs)",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Your catalogues, on this computer or with your CoCat account, and catalogues edited live with collaborators, through the Rust cocat-rs client",
   "authors": [
     {

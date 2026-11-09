@@ -1,0 +1,72 @@
+"""What the tree's tooltips say about projects, catalogues and context-menu actions."""
+from __future__ import annotations
+
+STATES = {
+    "synced": "Synced with the server",
+    "connecting": "Connecting…",
+    "offline": "Offline: your changes are sent once the server is back",
+    "unauthorized": "The sign-in ended: sign in again",
+    "no_access": "You no longer have access",
+}
+
+ACTIONS = {
+    "Sign in…": "Sign in through your browser: your catalogues follow you, and you see projects shared with you",
+    "Sign out": "Stop syncing; My catalogues stays usable from this computer",
+    "Connect": "Load your projects from the server",
+    "Reconnect": "Try the server again now",
+    "New project…": "A project of yours, which you can share",
+    "Copy a public catalogue…": "Copy one of the server's public catalogues into a project of yours",
+    "Open CoCat in browser": "The CoCat web app, which also manages groups",
+    "Leave": "Hide this project here; Join brings it back",
+    "Join": "Load this project and keep it in sync",
+    "Save version…": "Name this point of the project's history, to restore or copy it later",
+    "History…": "Who changed what and when; restore, name or copy a version",
+    "Sharing…": "Who has access, with which role; invite people",
+    "Import…": "Add catalogues from a VOTable, tscat JSON or TFCat file",
+    "Import tscat catalogues": "Copy your tscat catalogues here; doing it again updates the same ones",
+    "Open in browser": "This project in the CoCat web app",
+    "Export…": "Write this catalogue as VOTable, tscat JSON or TFCat",
+}
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}{'' if count == 1 else 's'}"
+
+
+def project_tip(info, *, state: str | None, local: bool, default: bool, catalogues: int) -> str:
+    """`state` is the sync state, or None when the project is not joined."""
+    if local:
+        lines = ["Kept on this computer only"]
+    else:
+        access = "read-only" if info.role not in ("owner", "editor") else "you can edit it"
+        lines = [f"You are {info.role}: {access}",
+                 STATES.get(state, state) if state else "Not loaded: right-click > Join to load it"]
+    if info.personal:
+        lines.append("Your own project: only you see it")
+    if default:
+        lines.append("New catalogues go here unless you choose a project")
+    if state or local:
+        lines.append(_plural(catalogues, "catalogue"))
+    return "\n".join(lines)
+
+
+def catalogue_tip(cocat_cat, events: int) -> str:
+    lines = [_plural(events, "event")]
+    if cocat_cat.author:
+        lines.append(f"By {cocat_cat.author}")
+    if cocat_cat.created:
+        lines.append(f"Created {cocat_cat.created:%Y-%m-%d}")
+    if cocat_cat.rule is not None:
+        lines.append("Smart catalogue: its events follow a rule, so they cannot be edited")
+    if cocat_cat.shape_axis:
+        quantity, unit = cocat_cat.shape_axis
+        lines.append(f"Shapes along {quantity} ({unit})")
+    return "\n".join(lines)
+
+
+def provider_tip(description: str, signed_in_as: str | None, offline: bool) -> str:
+    if signed_in_as is None:
+        account = "Not signed in: right-click > Sign in…"
+    else:
+        account = f"Signed in as {signed_in_as}" + (" (server unreachable)" if offline else "")
+    return f"{description}\n{account}"
