@@ -1,11 +1,12 @@
-"""A coloured dot per project: synced, on its way, stopped, or not joined. Drawn here rather than
-taken from SciQLop's theme, which has no status icons."""
+"""A project's folder icon with a coloured badge: synced, on its way, stopped, or not joined.
+SciQLop's theme has no status icons, and a bare dot would look like a catalogue's colour swatch."""
 from __future__ import annotations
 
 from functools import cache
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtWidgets import QApplication
 
 COLOURS = {
     "synced": "#3fa34d",
@@ -16,16 +17,22 @@ COLOURS = {
     "not joined": "#9a9a9a",
 }
 SIZE = 16
+BADGE = 8
+
+
+def status_badge(status: str) -> QIcon:
+    return _badge(status, QApplication.palette().window().color().name())
 
 
 @cache
-def status_dot(status: str) -> QIcon:
-    pixmap = QPixmap(SIZE, SIZE)
-    pixmap.fill(Qt.GlobalColor.transparent)
+def _badge(status: str, background: str) -> QIcon:
+    """Cached per palette too: the folder is drawn in the theme's colours."""
+    from SciQLop.components.theming import get_icon
+    pixmap = get_icon("folder_open").pixmap(SIZE, SIZE)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setPen(QColor(background))
     painter.setBrush(QColor(COLOURS.get(status, COLOURS["offline"])))
-    painter.drawEllipse(3, 3, SIZE - 6, SIZE - 6)
+    painter.drawEllipse(SIZE - BADGE, SIZE - BADGE, BADGE - 1, BADGE - 1)
     painter.end()
     return QIcon(pixmap)

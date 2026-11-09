@@ -542,7 +542,7 @@ def test_start_connects_only_when_signed_in(make_provider, opened):
 
 def _icon_colour(icon):
     image = icon.pixmap(16, 16).toImage()
-    return image.pixelColor(8, 8).name()
+    return image.pixelColor(12, 12).name()  # the badge, bottom right
 
 
 def test_each_project_shows_its_sync_state(make_provider, opened):

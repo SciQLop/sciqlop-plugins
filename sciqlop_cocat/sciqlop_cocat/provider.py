@@ -24,7 +24,7 @@ from speasy.core import make_utc_datetime
 
 from .history_dialog import ask_text, show_history_dialog
 from . import questions
-from .icons import status_dot
+from .icons import status_badge
 from .transfer import NeedsValueRange, export_catalogue, import_file, import_tscat_database, tscat_available
 from .remembered import Remembered
 from .sharing_dialog import describe, show_sharing_dialog
@@ -610,7 +610,7 @@ class CocatRsProvider(CatalogProvider):
     def _project_icon(self, path):
         if not path or len(path) != 1 or path[0] not in self._room_infos:
             return None
-        return status_dot(self.room_status(path[0]) if path[0] in self._rooms else "not joined")
+        return status_badge(self.room_status(path[0]) if path[0] in self._rooms else "not joined")
 
     @contextmanager
     def remote_changes(self):

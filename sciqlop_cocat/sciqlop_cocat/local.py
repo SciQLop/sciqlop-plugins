@@ -56,8 +56,8 @@ class LocalProvider(CocatRsProvider):
     def _online(self) -> bool:
         return False
 
-    def _project_icon(self, path):
-        return None
+    def node_icon(self, node_type, path=None):
+        return None  # SciQLop's own: no connection to show
 
     def actions(self, catalog: Catalog | None = None) -> list[ProviderAction]:
         if catalog is not None:
