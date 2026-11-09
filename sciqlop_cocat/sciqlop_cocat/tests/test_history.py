@@ -4,7 +4,7 @@ import cocat_rs
 
 from sciqlop_cocat.history import ProjectHistory, describe_changes, version_of
 
-ENTRY = {"id": 3, "ended_ms": 1794239566259, "started_ms": 1794239566259, "author_email": "a@x.org", "name": None,
+ENTRY = {"id": 3, "author_color": "#835a3c", "ended_ms": 1794239566259, "started_ms": 1794239566259, "author_email": "a@x.org", "name": None,
          "auto_name": "Tuesday edits", "events_added": 2, "events_changed": 1, "events_removed": 0,
          "rules_changed": [], "catalogues": ["c1"], "restored_from": None}
 
@@ -50,3 +50,10 @@ def test_a_version_still_open_has_no_end_time():
     open_version = version_of({**ENTRY, "ended_ms": None})
     assert open_version.when == version_of(ENTRY).when  # started_ms is the same in ENTRY
     assert version_of({**ENTRY, "ended_ms": None, "started_ms": None}).when is None
+
+
+def test_a_version_knows_whether_a_person_named_it():
+    assert not version_of(ENTRY).named and version_of(ENTRY).colour == "#835a3c"
+    named = version_of({**ENTRY, "name": "first draft"})
+    assert named.named and named.name == "first draft"
+    assert version_of({**ENTRY, "restored_from": 1}).restore

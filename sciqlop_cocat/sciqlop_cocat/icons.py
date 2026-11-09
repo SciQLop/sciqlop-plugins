@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import cache
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QIcon, QPainter
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 COLOURS = {
@@ -34,5 +34,19 @@ def _badge(status: str, background: str) -> QIcon:
     painter.setPen(QColor(background))
     painter.setBrush(QColor(COLOURS.get(status, COLOURS["offline"])))
     painter.drawEllipse(SIZE - BADGE, SIZE - BADGE, BADGE - 1, BADGE - 1)
+    painter.end()
+    return QIcon(pixmap)
+
+
+@cache
+def colour_dot(colour: str) -> QIcon:
+    """An author's colour, as the CoCat web app shows it."""
+    pixmap = QPixmap(SIZE, SIZE)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(colour))
+    painter.drawEllipse(4, 4, SIZE - 8, SIZE - 8)
     painter.end()
     return QIcon(pixmap)

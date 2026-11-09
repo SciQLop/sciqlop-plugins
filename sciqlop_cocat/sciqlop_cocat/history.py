@@ -17,6 +17,9 @@ class Version:
     who: str
     name: str
     changes: str
+    named: bool = False       # a person named it; else `name` is the server's automatic one, if any
+    colour: str = ""          # the author's colour, as the web app shows it
+    restore: bool = False     # the version brought back an earlier one
 
 
 def _plural(count: int, word: str) -> str:
@@ -49,7 +52,8 @@ def when_text(when: datetime | None) -> str:
 def version_of(entry: dict) -> Version:
     return Version(id=entry["id"], when=_when(entry),
                    who=entry.get("author_email") or "", name=entry.get("name") or entry.get("auto_name") or "",
-                   changes=describe_changes(entry))
+                   changes=describe_changes(entry), named=bool(entry.get("name")),
+                   colour=entry.get("author_color") or "", restore=entry.get("restored_from") is not None)
 
 
 class ProjectHistory:
