@@ -22,6 +22,7 @@ from SciQLop.components.catalogs.backend.provider import _SENTINEL, NodeType
 from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
+from .history_dialog import ask_text, show_history_dialog
 from .icons import status_dot
 from .remembered import Remembered
 from .sharing_dialog import describe, show_sharing_dialog
@@ -40,6 +41,7 @@ log = getLogger(__name__)
 PROVIDER_NAME = "Shared (cocat-rs)"
 RANGE_DEBOUNCE_MS = 100
 SYNC_STALL_MS = 30_000  # a joined room not synced by then is reported once
+SAVE_TIMEOUT_S = 10  # how long a version waits for local changes to reach the server
 SMART_REFRESH_MS = 200  # smart catalogues are re-read this long after the last edit in their room
 
 open_room = cocat_rs.Project.open  # module-level so tests can keep projects off the network
@@ -126,7 +128,7 @@ class CocatRsProvider(CatalogProvider):
         self._listen_handles: dict = {}        # room id -> cocat_rs ListenHandle
         self._status: dict[str, str] = {}      # room id -> cocat_rs room status
         self._roles: dict[str, str] = {}       # room id -> the user's role in it
-        self._sharing_dialogs: dict = {}       # room id -> its open Sharing dialog, kept alive here
+        self._windows: dict = {}               # (kind, room id or uuid) -> its open window, kept alive here
         self._sign_in = None                   # the browser sign-in under way, cancelled on close
         self._stall_timers: dict[str, QTimer] = {}
         self._smart: set[str] = set()          # uuids of catalogues that have a rule
@@ -390,29 +392,67 @@ class CocatRsProvider(CatalogProvider):
         except Exception as error:
             self.error_occurred.emit(f"Cannot create project '{name}': {describe(error)}")
             return None
+        await self.add_project(info)
+        return info
+
+    async def add_project(self, info) -> None:
+        """A project the person just got (created, or copied from a version): listed and joined."""
         self._room_infos[info.id] = info
+        self._remembered.projects = list(self._room_infos.values())
         self.folder_added.emit([info.id])
         await self.join_room(info.id)
-        return info
+        self.status_changed.emit()
+
+    async def save_version(self, room_id: str, name: str | None) -> bool:
+        """Sends what is still local, then has the server save the project as a version."""
+        self.flush_ranges()
+        try:
+            await asyncio.to_thread(self._rooms[room_id].save, SAVE_TIMEOUT_S)
+            await self._session.call(cocat_rs.raw.commit, room_id, name=name or None)
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot save a version of {self.folder_display_name([room_id])}: "
+                                     f"{describe(error)}")
+            return False
+        return True
+
+    def _ask_and_save_version(self, room_id: str) -> None:
+        name = ask_text(QApplication.activeWindow(), "Save version", "Version name (optional):")
+        if name is not None:
+            asyncio.ensure_future(self.save_version(room_id, name))
 
     def _ask_and_create_project(self) -> None:
         name = ask_project_name()
         if name:
             asyncio.ensure_future(self.create_project(name))
 
-    def _show_sharing(self, room_id: str) -> None:
-        dialog = self._sharing_dialogs.get(room_id)
-        if dialog is not None and dialog.isVisible():
-            dialog.raise_()
-            dialog.activateWindow()
+    def _show_window(self, key: tuple, make) -> None:
+        """One window per thing: asking again brings the open one forward."""
+        window = self._windows.get(key)
+        if window is not None and window.isVisible():
+            window.raise_()
+            window.activateWindow()
             return
-        self._sharing_dialogs[room_id] = show_sharing_dialog(
+        self._windows[key] = make()
+
+    def _show_sharing(self, room_id: str) -> None:
+        self._show_window(("sharing", room_id), lambda: show_sharing_dialog(
             self._session, room_id, self._room_infos[room_id].name, self._project_url(room_id, share=True),
-            open_url, QApplication.activeWindow())
+            open_url, QApplication.activeWindow()))
+
+    def _show_history(self, room_id: str, catalog: Catalog | None = None) -> None:
+        title = catalog.name if catalog is not None else self._room_infos[room_id].name
+        on_copied = lambda project_id, name: asyncio.ensure_future(
+            self.add_project(cocat_rs.ProjectInfo(project_id, name, "owner")))
+        self._show_window(("history", catalog.uuid if catalog else room_id), lambda: show_history_dialog(
+            self._session, room_id, title, catalog.uuid if catalog else None, on_copied,
+            QApplication.activeWindow()))
+
+    def _online(self) -> bool:
+        return self._connected and not self._offline
 
     def actions(self, catalog: Catalog | None = None) -> list[ProviderAction]:
         if catalog is not None:
-            return []
+            return self._catalog_actions(catalog)
         sign_out = ProviderAction(name="Sign out", callback=lambda _: asyncio.ensure_future(self.sign_out()))
         reconnect = ProviderAction(name="Reconnect", callback=lambda _: asyncio.ensure_future(self.reconnect()))
         if self._connected:
@@ -437,9 +477,19 @@ class CocatRsProvider(CatalogProvider):
         else:
             membership = ProviderAction(name="Join",
                                         callback=lambda p: asyncio.ensure_future(self._choose_to_join(p[0])))
-        sharing = ProviderAction(name="Sharing…", callback=lambda p: self._show_sharing(p[0]))
         browse = ProviderAction(name="Open in browser", callback=lambda p: open_url(self._project_url(p[0])))
-        return [membership, sharing, browse]
+        if not self._online():
+            return [membership, browse]
+        server = [ProviderAction(name="History…", callback=lambda p: self._show_history(p[0])),
+                  ProviderAction(name="Sharing…", callback=lambda p: self._show_sharing(p[0]))]
+        if path[0] in self._rooms and self._can_write(path[0]):
+            server.insert(0, ProviderAction(name="Save version…", callback=lambda p: self._ask_and_save_version(p[0])))
+        return [membership, *server, browse]
+
+    def _catalog_actions(self, catalog: Catalog) -> list[ProviderAction]:
+        if not catalog.path or catalog.path[0] not in self._rooms or not self._online():
+            return []
+        return [ProviderAction(name="History…", callback=lambda c: self._show_history(c.path[0], c))]
 
     def folder_display_name(self, path: list[str]) -> str | None:
         info = self._room_infos.get(path[0]) if len(path) == 1 else None

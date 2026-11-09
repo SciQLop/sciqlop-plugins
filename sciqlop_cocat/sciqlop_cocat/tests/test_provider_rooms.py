@@ -34,6 +34,7 @@ class FakeSession:
         self._sign_in_answer = sign_in_answer
         self.sign_outs = 0
         self.reachable = True
+        self.calls = []
 
     async def start_sign_in(self):
         self.sign_in = FakeSignIn(self, self._sign_in_answer)
@@ -51,12 +52,12 @@ class FakeSession:
     async def email(self):
         return "me@h"
 
-    async def call(self, function, *args):
+    async def call(self, function, *args, **kwargs):
         if function is cocat_rs.raw.create_project:
             if args[0] == "refused":
                 raise cocat_rs.Forbidden("no")
             return cocat_rs.ProjectInfo("new-id", args[0], "owner")
-        raise AssertionError(f"unexpected server call {function}")
+        self.calls.append((function.__name__, *args, *kwargs.values()))
 
 
 class RecordingRoom:
@@ -72,7 +73,11 @@ class RecordingRoom:
     def connect(self, url, cookie):
         self.connected_with = (url, cookie)
 
+    def save(self, timeout=None):
+        self.saved = True
 
+
+PROJECT_ACTIONS = ["Leave", "Save version…", "History…", "Sharing…", "Open in browser"]
 CONNECTED_ACTIONS = ["Sign out", "New project…", "Open CoCat in browser"]
 
 ROOMS = [cocat_rs.ProjectInfo("b", "Team", "viewer"),
@@ -120,7 +125,7 @@ def test_connect_lists_rooms_with_personal_first(make_provider):
     assert p.folder_display_name(["a"]) == "My catalogues (default)"
     assert p.folder_display_name(["b"]) == "Team (read-only)"
     assert [a.name for a in p.actions()] == CONNECTED_ACTIONS
-    assert [a.name for a in p.folder_actions(["a"])][0] == "Leave"
+    assert [a.name for a in p.folder_actions(["a"])] == PROJECT_ACTIONS
 
 
 def test_the_own_project_is_the_default_whatever_its_name(make_provider):
@@ -194,7 +199,7 @@ def test_join_room_opens_local_copy_and_connects(make_provider, opened, tmp_path
     run(go())
     assert [c.name for c in p.catalogs()] == ["kept"]
     assert opened["a"].connected_with == ("https://h", "token")
-    assert [a.name for a in p.folder_actions(["a"])] == ["Leave", "Sharing…", "Open in browser"]
+    assert [a.name for a in p.folder_actions(["a"])] == PROJECT_ACTIONS
     assert p.create_catalog("n").path == ["a"]
 
 
@@ -335,7 +340,7 @@ def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, m
     run(p.connect())
     assert len(errors) == 2  # one per project
     assert p._rooms == {} and p._listen_handles == {}
-    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Sharing…", "Open in browser"]
+    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "History…", "Sharing…", "Open in browser"]
 
 
 def test_join_records_the_status_the_listener_reports_first(make_provider, opened):
@@ -546,3 +551,59 @@ def test_each_project_shows_its_sync_state(make_provider, opened):
     left = _icon_colour(p.node_icon(NodeType.FOLDER, ["b"]))
     assert len({synced, connecting, left}) == 3
     assert p.node_icon(NodeType.FOLDER, ["a", "sub"]) is None
+
+
+def test_project_actions_need_the_server(make_provider, opened):
+    run(make_provider(FakeSession(rooms=ROOMS)).connect())
+    session = FakeSession(rooms=ROOMS)
+    session.reachable = False
+    p = make_provider(session)
+    run(p.connect())
+    assert [a.name for a in p.folder_actions(["a"])] == ["Leave", "Open in browser"]
+    [catalog] = [p.create_catalog("c", ["a"])]
+    assert p.actions(catalog) == []
+
+
+def test_a_catalogue_has_its_history(make_provider, opened, monkeypatch):
+    shown = []
+    monkeypatch.setattr(provider_module, "show_history_dialog",
+                        lambda session, project_id, title, catalogue=None, on_copied=None, parent=None:
+                        shown.append((project_id, title, catalogue)) or _Visible())
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    catalog = p.create_catalog("shocks", ["a"])
+    [history] = [a for a in p.actions(catalog) if a.name == "History…"]
+    history.callback(catalog)
+    [project_history] = [a for a in p.folder_actions(["a"]) if a.name == "History…"]
+    project_history.callback(["a"])
+    assert shown == [("a", "shocks", catalog.uuid), ("a", "My catalogues", None)]
+
+
+class _Visible:
+    def isVisible(self):
+        return True
+
+    def raise_(self):
+        pass
+
+    def activateWindow(self):
+        pass
+
+
+def test_saving_a_version_sends_local_changes_first(make_provider, opened):
+    session = FakeSession(rooms=ROOMS)
+    p = make_provider(session)
+    run(p.connect())
+    assert run(p.save_version("a", "before cleanup")) is True
+    assert opened["a"].saved and session.calls == [("commit", "a", "before cleanup")]
+
+
+def test_a_copied_version_is_listed_and_joined(make_provider, opened):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    run(p.add_project(cocat_rs.ProjectInfo("c", "trial", "owner")))
+    assert "c" in p._rooms and p.folder_display_name(["c"]) == "trial"
+    again = make_provider(FakeSession(rooms=[]))
+    again._session.reachable = False
+    run(again.connect())
+    assert "c" in again._room_infos  # remembered for an offline start
