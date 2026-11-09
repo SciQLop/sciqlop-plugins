@@ -3,7 +3,7 @@ import asyncio
 import cocat_rs
 import pytest
 
-from SciQLop.components.catalogs import CatalogRegistry
+from SciQLop.components.catalogs import CatalogEvent, CatalogRegistry
 from sciqlop_cocat import provider as provider_module
 from sciqlop_cocat.provider import CocatRsProvider
 from sciqlop_cocat.tests.conftest import HOUR, T0
@@ -77,7 +77,7 @@ class RecordingRoom:
         self.saved = True
 
 
-PROJECT_ACTIONS = ["Leave", "Save version…", "History…", "Sharing…", "Open in browser"]
+PROJECT_ACTIONS = ["Leave", "Save version…", "History…", "Sharing…", "Import…", "Import tscat catalogues", "Open in browser"]
 CONNECTED_ACTIONS = ["Sign out", "New project…", "Open CoCat in browser"]
 
 ROOMS = [cocat_rs.ProjectInfo("b", "Team", "viewer"),
@@ -553,15 +553,16 @@ def test_each_project_shows_its_sync_state(make_provider, opened):
     assert p.node_icon(NodeType.FOLDER, ["a", "sub"]) is None
 
 
-def test_project_actions_need_the_server(make_provider, opened):
+def test_offline_only_local_actions_are_offered(make_provider, opened):
     run(make_provider(FakeSession(rooms=ROOMS)).connect())
     session = FakeSession(rooms=ROOMS)
     session.reachable = False
     p = make_provider(session)
     run(p.connect())
-    assert [a.name for a in p.folder_actions(["a"])] == ["Leave", "Open in browser"]
-    [catalog] = [p.create_catalog("c", ["a"])]
-    assert p.actions(catalog) == []
+    assert [a.name for a in p.folder_actions(["a"])] == ["Leave", "Import…", "Import tscat catalogues",
+                                                         "Open in browser"]
+    catalog = p.create_catalog("c", ["a"])
+    assert [a.name for a in p.actions(catalog)] == ["Export…"]
 
 
 def test_a_catalogue_has_its_history(make_provider, opened, monkeypatch):
@@ -607,3 +608,61 @@ def test_a_copied_version_is_listed_and_joined(make_provider, opened):
     again._session.reachable = False
     run(again.connect())
     assert "c" in again._room_infos  # remembered for an offline start
+
+
+WRITABLE = [cocat_rs.ProjectInfo("a", "Mine", "owner", personal=True),
+            cocat_rs.ProjectInfo("c", "Shared", "editor")]
+
+
+def test_an_exported_catalogue_imports_into_another_project(make_provider, opened, monkeypatch, tmp_path):
+    from sciqlop_cocat import transfer_dialogs
+    from sciqlop_cocat.transfer import FORMATS
+    p = make_provider(FakeSession(rooms=WRITABLE))
+    run(p.connect())
+    catalog = p.create_catalog("shocks", ["a"])
+    p.add_event(catalog, CatalogEvent(uuid="e1", start=T0, stop=T0 + HOUR))
+    votable = FORMATS[0]
+    monkeypatch.setattr(transfer_dialogs, "ask_export_path", lambda name: (votable, tmp_path / "s.xml"))
+    monkeypatch.setattr(transfer_dialogs, "ask_import_path", lambda: (votable, tmp_path / "s.xml"))
+    [export] = [a for a in p.actions(catalog) if a.name == "Export…"]
+    export.callback(catalog)
+    [import_] = [a for a in p.folder_actions(["c"]) if a.name == "Import…"]
+    import_.callback(["c"])
+    [imported] = [c for c in p.catalogs() if c.path == ["c"]]
+    assert imported.name == "shocks" and len(p.events(imported)) == 1
+
+
+def test_tfcat_export_asks_for_a_band(make_provider, opened, monkeypatch, tmp_path):
+    from sciqlop_cocat import transfer_dialogs
+    from sciqlop_cocat.transfer import FORMATS
+    p = make_provider(FakeSession(rooms=WRITABLE))
+    run(p.connect())
+    catalog = p.create_catalog("bursts", ["a"])
+    p.add_event(catalog, CatalogEvent(uuid="e1", start=T0, stop=T0 + HOUR))
+    asked = []
+    monkeypatch.setattr(transfer_dialogs, "ask_export_path", lambda name: (FORMATS[2], tmp_path / "b.json"))
+    monkeypatch.setattr(transfer_dialogs, "ask_value_range", lambda axis: asked.append(axis) or (1.0, 5.0))
+    [export] = [a for a in p.actions(catalog) if a.name == "Export…"]
+    export.callback(catalog)
+    assert len(asked) == 1 and (tmp_path / "b.json").exists()
+
+
+def test_a_failed_import_is_reported(make_provider, opened, monkeypatch, tmp_path):
+    from sciqlop_cocat import transfer_dialogs
+    from sciqlop_cocat.transfer import FORMATS
+    (tmp_path / "bad.xml").write_text("not a votable")
+    monkeypatch.setattr(transfer_dialogs, "ask_import_path", lambda: (FORMATS[0], tmp_path / "bad.xml"))
+    p = make_provider(FakeSession(rooms=WRITABLE))
+    run(p.connect())
+    errors = []
+    p.error_occurred.connect(errors.append)
+    [import_] = [a for a in p.folder_actions(["a"]) if a.name == "Import…"]
+    import_.callback(["a"])
+    assert len(errors) == 1 and "bad.xml" in errors[0]
+
+
+def test_read_only_projects_offer_no_import(make_provider, opened):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    names = [a.name for a in p.folder_actions(["b"])]
+    assert "Import…" not in names and "Import tscat catalogues" not in names

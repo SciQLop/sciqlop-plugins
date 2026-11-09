@@ -23,7 +23,9 @@ from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
 from .history_dialog import ask_text, show_history_dialog
+from . import transfer_dialogs
 from .icons import status_dot
+from .transfer import NeedsValueRange, export_catalogue, import_file, import_tscat_database, tscat_available
 from .remembered import Remembered
 from .sharing_dialog import describe, show_sharing_dialog
 from .convert import (
@@ -221,11 +223,17 @@ class CocatRsProvider(CatalogProvider):
             self._room_infos[room_id] = cocat_rs.ProjectInfo(
                 info.id, info.name, role, personal=info.personal,
                 editors_can_share=info.editors_can_share)
+        self._rewrap_room(room_id)
+        self.status_changed.emit()
+
+    def _rewrap_room(self, room_id: str) -> None:
+        """Shows the room afresh: for changes made here in bulk (an import), which cocat-rs does not
+        report back, and for a new role, which SciQLop reads only when a catalogue appears."""
         for catalog in self._catalogs_of(room_id):
             self._forget_catalog(catalog)
+        self._wrappers[room_id] = {}
         for cocat_cat in self._rooms[room_id].catalogues():
             self._wrap_catalogue(room_id, cocat_cat)
-        self.status_changed.emit()
 
     def _lose_project(self, room_id: str) -> None:
         name = self.folder_display_name([room_id])
@@ -479,17 +487,70 @@ class CocatRsProvider(CatalogProvider):
                                         callback=lambda p: asyncio.ensure_future(self._choose_to_join(p[0])))
         browse = ProviderAction(name="Open in browser", callback=lambda p: open_url(self._project_url(p[0])))
         if not self._online():
-            return [membership, browse]
+            return [membership, *self._import_actions(path[0]), browse]
         server = [ProviderAction(name="History…", callback=lambda p: self._show_history(p[0])),
                   ProviderAction(name="Sharing…", callback=lambda p: self._show_sharing(p[0]))]
         if path[0] in self._rooms and self._can_write(path[0]):
             server.insert(0, ProviderAction(name="Save version…", callback=lambda p: self._ask_and_save_version(p[0])))
-        return [membership, *server, browse]
+        return [membership, *server, *self._import_actions(path[0]), browse]
 
     def _catalog_actions(self, catalog: Catalog) -> list[ProviderAction]:
-        if not catalog.path or catalog.path[0] not in self._rooms or not self._online():
+        if not catalog.path or catalog.path[0] not in self._rooms:
             return []
-        return [ProviderAction(name="History…", callback=lambda c: self._show_history(c.path[0], c))]
+        export = ProviderAction(name="Export…", callback=self._ask_and_export)
+        if not self._online():
+            return [export]
+        return [ProviderAction(name="History…", callback=lambda c: self._show_history(c.path[0], c)), export]
+
+    def _import_actions(self, room_id: str) -> list[ProviderAction]:
+        if room_id not in self._rooms or not self._can_write(room_id):
+            return []
+        actions = [ProviderAction(name="Import…", callback=lambda p: self._ask_and_import(p[0]))]
+        if tscat_available():
+            actions.append(ProviderAction(name="Import tscat catalogues",
+                                          callback=lambda p: self.import_into(p[0], import_tscat_database)))
+        return actions
+
+    # ---- import and export ----
+
+    def import_into(self, room_id: str, read, what: str = "tscat catalogues") -> bool:
+        """`read(project)` adds catalogues to the room; they are then shown, as no listener reports them."""
+        self.flush_ranges()
+        try:
+            imported = read(self._rooms[room_id])
+        except Exception as error:
+            imported, problem = None, describe(error)
+        else:
+            problem = None if imported else "no catalogue found"
+        if problem is not None:
+            self.error_occurred.emit(f"Cannot import {what} into {self.folder_display_name([room_id])}: "
+                                     f"{problem}")
+            return False
+        self._rewrap_room(room_id)
+        return True
+
+    def _ask_and_import(self, room_id: str) -> None:
+        chosen = transfer_dialogs.ask_import_path()
+        if chosen is not None:
+            fmt, path = chosen
+            self.import_into(room_id, lambda project: import_file(fmt, project, path), path.name)
+
+    def _ask_and_export(self, catalog: Catalog) -> None:
+        chosen = transfer_dialogs.ask_export_path(catalog.name)
+        cocat_cat = self._cocat_catalogue(catalog)
+        if chosen is None or cocat_cat is None:
+            return
+        fmt, path = chosen
+        self.flush_ranges()
+        try:
+            try:
+                export_catalogue(fmt, self._room_of(catalog), cocat_cat, path)
+            except NeedsValueRange:
+                value_range = transfer_dialogs.ask_value_range(cocat_cat.shape_axis)
+                if value_range is not None:
+                    export_catalogue(fmt, self._room_of(catalog), cocat_cat, path, value_range)
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot export '{catalog.name}' to {path.name}: {describe(error)}")
 
     def folder_display_name(self, path: list[str]) -> str | None:
         info = self._room_infos.get(path[0]) if len(path) == 1 else None
