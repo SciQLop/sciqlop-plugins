@@ -3,30 +3,58 @@
 Shared SciQLop catalogues, synced live between users, through the Rust client
 [cocat-rs](https://github.com/SciQLop/cocat-rs).
 
-It shows up in the catalog browser as **Shared (cocat-rs)**. It can run next to SciQLop's
-built-in "Collaborative Catalogs" plugin (shown as **Shared**); SciQLop logs a warning when
-both are enabled.
+It shows up in the catalog browser as **Shared (cocat-rs)**, and adds **Local (cocat-rs)**
+for catalogues kept on your computer only. It can run next to SciQLop's built-in
+"Collaborative Catalogs" plugin (shown as **Shared**); SciQLop logs a warning when both are
+enabled.
 
-## Use
+## Shared projects
 
 1. In the catalog browser, right-click **Shared (cocat-rs)** > Sign in…. Your browser opens
-   the CoCat page; check that it shows the code SciQLop shows, and press Allow. SciQLop then
-   connects, and your projects appear. Your own project is the default (the first one if you
+   the CoCat page; check that it shows the code SciQLop shows, and press Allow. Your
+   projects appear, already joined. Your own project is the default (the first one if you
    have none).
-2. The sign-in is kept in the system keyring, so next time right-click > Connect is enough.
-   Sign out ends it. The CoCat account page lists it as "SciQLop on <your machine>", with
-   Revoke. The server URL is an advanced setting (Settings > Plugins > Shared Catalogs
+2. The sign-in is kept in the system keyring: the next time SciQLop starts, it connects by
+   itself. Sign out ends it. The CoCat account page lists it as "SciQLop on <your machine>",
+   with Revoke. The server URL is an advanced setting (Settings > Plugins > Shared Catalogs
    (cocat-rs)); it defaults to the Rust server `https://sciqlop.lpp.polytechnique.fr/cocat-dev/`.
-3. Right-click a project > Join. Its catalogues open at once from the local copy
-   (`<SciQLop data dir>/data/cocat_rs/`) and sync in the background. Leave closes it.
-4. Right-click a project > Sharing… shows who has access: members and their roles, and the
+3. Each project's folder icon has a badge: green when synced, amber while connecting or
+   offline, red when it stopped, grey when you left it. Right-click a project > Leave hides
+   it, and Join brings it back; SciQLop remembers which you left.
+4. If the server cannot be reached, your projects from the last session open from their local
+   copies (`<SciQLop data dir>/data/cocat_rs/`). Your changes are sent once the server is back.
+   Right-click **Shared (cocat-rs)** > Reconnect tries again at once.
+5. Right-click a project > Save version… names a point in its history. History… (on a
+   project, or on a catalogue for its own changes) lists who changed what and when, and
+   restores, names, or copies a version as a new project.
+6. Right-click a project > Sharing… shows who has access: members and their roles, and the
    groups it is shared with. If the server lets you share it, the same window changes roles,
    removes members, invites someone by email or makes an invitation link, and revokes pending
    invitations. Refusals show the server's reason. Editors can share too, unless the owner
    unticks "Editors can share this project too" there.
-5. Right-click **Shared (cocat-rs)** > New project… creates a project you own and joins it.
-6. Open in browser (on a project, or on **Shared (cocat-rs)** for the app itself) opens the
+7. Right-click **Shared (cocat-rs)** > New project… creates a project you own. Copy a public
+   catalogue… copies one of the server's public catalogues into a new project, or into one
+   you can edit.
+8. Open in browser (on a project, or on **Shared (cocat-rs)** for the app itself) opens the
    CoCat web app, which also manages groups.
+
+## Local projects
+
+**Local (cocat-rs)** replaces tscat: its projects live on your computer only, and every edit
+is on disk at once (there is no Save). The first start makes a project named Local; New local
+project… adds more. History and sharing need a server, so they are not offered here. A
+setting turns Local (cocat-rs) off.
+
+## Import and export
+
+- Right-click a catalogue > Export… writes it as VOTable, tscat JSON or TFCat. TFCat draws
+  every event as an area: when some events have no shape, it asks for the band to draw them
+  over.
+- Right-click a project you can edit > Import… reads the same formats. Import tscat
+  catalogues reads your local tscat database once; it keeps the uuids, so doing it again
+  updates the same catalogues.
+
+## Notes
 
 Needs a CoCat server that speaks the cocat-rs protocol (cocat-dev does; the production
 `/cocat/` server does not yet).
@@ -56,3 +84,6 @@ The live test starts a throwaway local `cocat-server` (build it from cocat-rs):
 COCAT_SERVER=<path to cocat-server> QT_QPA_PLATFORM=offscreen \
   uv run --project ../SciQLop pytest sciqlop_cocat -m live
 ```
+
+What the plugin still needs from SciQLop itself (tooltips on projects and catalogues, and a few
+small hooks) is listed in [SCIQLOP_CHANGES.md](SCIQLOP_CHANGES.md).
