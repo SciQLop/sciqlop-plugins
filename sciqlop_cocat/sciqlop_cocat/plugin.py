@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QTimer
 
 from SciQLop.components.plugins.backend.settings import SciQLopPluginsSettings
 from SciQLop.components.sciqlop_logging import getLogger
@@ -26,6 +26,7 @@ class Plugin(QObject):
         settings = CocatRsSettings()
         self.provider = CocatRsProvider(session=Session(settings.server_url),
                                         cache_dir=user_data_dir("cocat_rs"), parent=self)
+        QTimer.singleShot(0, self.provider.start)
         if builtin_plugin_enabled(SciQLopPluginsSettings()):
             log.warning("Both the built-in 'Collaborative Catalogs' plugin and 'Shared Catalogs "
                         "(cocat-rs)' are enabled. They run side by side as 'Shared' and 'Shared "

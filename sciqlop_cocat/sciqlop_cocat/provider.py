@@ -22,6 +22,8 @@ from SciQLop.components.catalogs.backend.provider import _SENTINEL, NodeType
 from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
+from .icons import status_dot
+from .remembered import Remembered
 from .sharing_dialog import describe, show_sharing_dialog
 from .convert import (
     SCHEMA_ATTR_PREFIX,
@@ -129,6 +131,8 @@ class CocatRsProvider(CatalogProvider):
         self._stall_timers: dict[str, QTimer] = {}
         self._smart: set[str] = set()          # uuids of catalogues that have a rule
         self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
+        self._remembered = Remembered(cache_dir)
+        self._offline = False                  # the projects shown are the last session's
         super().__init__(name=PROVIDER_NAME, parent=parent,
                          description="Catalogs edited live with collaborators, through cocat-rs.")
         self._range_timer = QTimer(self)
@@ -148,7 +152,8 @@ class CocatRsProvider(CatalogProvider):
         self._wrappers.setdefault(room_id, {})
         for cocat_cat in room.catalogues():
             self._wrap_catalogue(room_id, cocat_cat)
-        self.folder_added.emit([room_id])
+        if room_id not in self._room_infos:  # a listed project's folder is shown from the listing
+            self.folder_added.emit([room_id])
 
     def listen_room(self, room_id: str) -> None:
         """Must run on the qasync loop: cocat-rs calls the listener back on the loop running now."""
@@ -266,24 +271,67 @@ class CocatRsProvider(CatalogProvider):
             log.warning("Cannot read the CoCat account's email: %s", error)
             return None
 
+    def start(self) -> None:
+        """At SciQLop start: connect when a sign-in from an earlier session is still kept."""
+        if self._session is not None and self._session.signed_in:
+            asyncio.ensure_future(self.connect())
+
+    async def _list_projects(self):
+        """The server's list, else the last session's while the server cannot be reached."""
+        infos = await self._session.projects()
+        self._offline = infos is None and self._session.signed_in and bool(self._remembered.projects)
+        if self._offline:
+            self.error_occurred.emit(
+                f"CoCat at {self._session.url} cannot be reached: showing your projects from the last "
+                f"session. Your changes are sent once it is back.")
+            return self._remembered.projects
+        if infos is not None:
+            self._remembered.projects = infos
+        return infos
+
+    async def _learn_author(self) -> None:
+        email = None if self._offline else await self._signed_in_email()
+        if email is not None:
+            self._remembered.author = email
+        self._author = email or self._remembered.author or self._author
+
     async def connect(self) -> bool:
         if not self._session.signed_in:
             self.error_occurred.emit(f"Not signed in to CoCat at {self._session.url}: "
                                      f"right-click {PROVIDER_NAME} > Sign in…")
             return False
-        infos = await self._session.projects()
+        infos = await self._list_projects()
         if infos is None:
-            self.error_occurred.emit(f"Cannot list CoCat projects at {self._session.url}")
+            if self._session.signed_in:
+                self.error_occurred.emit(f"Cannot list CoCat projects at {self._session.url}")
             return False
         self._default_room_id = _default_project(infos)
-        self._author = await self._signed_in_email() or self._author
+        await self._learn_author()
         infos = sorted(infos, key=lambda i: i.id != self._default_room_id)
         self._room_infos = {info.id: info for info in infos}
         self._connected = True
         for room_id in self._room_infos:
             self.folder_added.emit([room_id])
+        left = self._remembered.left
+        for room_id in self._room_infos:
+            if room_id not in left:
+                await self.join_room(room_id)
         self.status_changed.emit()
         return True
+
+    async def reconnect(self) -> bool:
+        self.disconnect()
+        return await self.connect()
+
+    def _choose_to_leave(self, room_id: str) -> None:
+        self._remembered.set_left(room_id, True)
+        self.leave_room(room_id)
+        self.status_changed.emit()
+
+    async def _choose_to_join(self, room_id: str) -> None:
+        self._remembered.set_left(room_id, False)
+        await self.join_room(room_id)
+        self.status_changed.emit()
 
     def disconnect(self) -> None:
         for room_id in list(self._rooms):
@@ -293,6 +341,7 @@ class CocatRsProvider(CatalogProvider):
         self._room_infos = {}
         self._default_room_id = None
         self._connected = False
+        self._offline = False
         self.status_changed.emit()
 
     async def join_room(self, room_id: str) -> None:
@@ -312,7 +361,8 @@ class CocatRsProvider(CatalogProvider):
             room.close()
             self.error_occurred.emit(f"Cannot join project '{room_id}': {error}")
             return
-        self._watch_for_stall(room_id)
+        if not self._offline:  # offline, the message about the last session already says why
+            self._watch_for_stall(room_id)
 
     def leave_room(self, room_id: str) -> None:
         room = self.detach_room(room_id)
@@ -364,9 +414,11 @@ class CocatRsProvider(CatalogProvider):
         if catalog is not None:
             return []
         sign_out = ProviderAction(name="Sign out", callback=lambda _: asyncio.ensure_future(self.sign_out()))
+        reconnect = ProviderAction(name="Reconnect", callback=lambda _: asyncio.ensure_future(self.reconnect()))
         if self._connected:
-            actions = [ProviderAction(name="Disconnect", callback=lambda _: self.disconnect()), sign_out,
-                       ProviderAction(name="New project…", callback=lambda _: self._ask_and_create_project())]
+            actions = [reconnect] if self._offline else []
+            actions += [sign_out,
+                        ProviderAction(name="New project…", callback=lambda _: self._ask_and_create_project())]
         elif self._session is not None and self._session.signed_in:
             actions = [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect())),
                        sign_out]
@@ -381,9 +433,10 @@ class CocatRsProvider(CatalogProvider):
         if len(path) != 1 or path[0] not in self._room_infos:
             return []
         if path[0] in self._rooms:
-            membership = ProviderAction(name="Leave", callback=lambda p: self.leave_room(p[0]))
+            membership = ProviderAction(name="Leave", callback=lambda p: self._choose_to_leave(p[0]))
         else:
-            membership = ProviderAction(name="Join", callback=lambda p: asyncio.ensure_future(self.join_room(p[0])))
+            membership = ProviderAction(name="Join",
+                                        callback=lambda p: asyncio.ensure_future(self._choose_to_join(p[0])))
         sharing = ProviderAction(name="Sharing…", callback=lambda p: self._show_sharing(p[0]))
         browse = ProviderAction(name="Open in browser", callback=lambda p: open_url(self._project_url(p[0])))
         return [membership, sharing, browse]
@@ -397,11 +450,18 @@ class CocatRsProvider(CatalogProvider):
         return f"{info.name} (default)" if info.id == self._default_room_id else info.name
 
     def node_icon(self, node_type, path=None):
+        if node_type == NodeType.FOLDER:
+            return self._project_icon(path)
         if node_type != NodeType.PROVIDER:
             return None
         from SciQLop.components.theming import get_icon
         synced = any(status == "synced" for status in self._status.values())
         return get_icon("link" if synced else "link_off")
+
+    def _project_icon(self, path):
+        if not path or len(path) != 1 or path[0] not in self._room_infos:
+            return None
+        return status_dot(self.room_status(path[0]) if path[0] in self._rooms else "not joined")
 
     @contextmanager
     def remote_changes(self):

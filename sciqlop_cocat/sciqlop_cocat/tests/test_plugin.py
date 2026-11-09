@@ -65,3 +65,11 @@ def test_close_leaves_joined_rooms(loaded, room):
     plugin.provider.attach_room("r", room)
     asyncio.run(plugin.close())
     assert plugin.provider.catalogs() == [] and plugin.provider._rooms == {}
+
+
+def test_load_starts_the_provider_once_sciqlop_runs(loaded, monkeypatch, qtbot):
+    started = []
+    monkeypatch.setattr(plugin_module.CocatRsProvider, "start", lambda self: started.append(self))
+    plugin = loaded(False)
+    assert started == []  # not during load: SciQLop's loop runs only afterwards
+    qtbot.waitUntil(lambda: started == [plugin.provider])

@@ -33,6 +33,7 @@ class FakeSession:
         self._rooms = list(rooms)
         self._sign_in_answer = sign_in_answer
         self.sign_outs = 0
+        self.reachable = True
 
     async def start_sign_in(self):
         self.sign_in = FakeSignIn(self, self._sign_in_answer)
@@ -43,7 +44,7 @@ class FakeSession:
         self.signed_in = False
 
     async def projects(self):
-        if not self.signed_in:  # the real session forgets a refused token
+        if not self.signed_in or not self.reachable:  # the real session forgets a refused token
             return None
         return self._rooms
 
@@ -72,11 +73,13 @@ class RecordingRoom:
         self.connected_with = (url, cookie)
 
 
+CONNECTED_ACTIONS = ["Sign out", "New project…", "Open CoCat in browser"]
+
 ROOMS = [cocat_rs.ProjectInfo("b", "Team", "viewer"),
          cocat_rs.ProjectInfo("a", "My catalogues", "owner", personal=True)]
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def opened(monkeypatch):
     rooms = {}
 
@@ -116,8 +119,8 @@ def test_connect_lists_rooms_with_personal_first(make_provider):
     assert folders == [["a"], ["b"]]
     assert p.folder_display_name(["a"]) == "My catalogues (default)"
     assert p.folder_display_name(["b"]) == "Team (read-only)"
-    assert [a.name for a in p.actions()] == ["Disconnect", "Sign out", "New project…", "Open CoCat in browser"]
-    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Sharing…", "Open in browser"]
+    assert [a.name for a in p.actions()] == CONNECTED_ACTIONS
+    assert [a.name for a in p.folder_actions(["a"])][0] == "Leave"
 
 
 def test_the_own_project_is_the_default_whatever_its_name(make_provider):
@@ -157,7 +160,7 @@ def test_sign_in_opens_the_browser_then_connects(make_provider, monkeypatch):
     p = make_provider(FakeSession(signed_in=False, rooms=ROOMS))
     assert run(p.sign_in()) is True
     assert opened_urls == [FakeSignIn.url]
-    assert [a.name for a in p.actions()][0] == "Disconnect"
+    assert [a.name for a in p.actions()] == CONNECTED_ACTIONS
 
 
 def test_a_denied_sign_in_is_reported_and_stays_signed_out(make_provider, monkeypatch):
@@ -251,7 +254,7 @@ def test_a_role_change_makes_the_project_read_only(make_provider, opened):
     [catalog] = p.catalogs()
     assert catalog.name == "kept" and p.capabilities(catalog) == set()
     assert p.folder_display_name(["a"]) == "Mine (read-only)"
-    assert session.sign_outs == 0 and [a.name for a in p.actions()][0] == "Disconnect"
+    assert session.sign_outs == 0 and [a.name for a in p.actions()] == CONNECTED_ACTIONS
 
 
 def test_a_promotion_makes_the_project_writable(make_provider, opened):
@@ -328,12 +331,9 @@ def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, m
     errors = []
     p.error_occurred.connect(errors.append)
 
-    async def go():
-        await p.connect()
-        monkeypatch.setattr(RecordingRoom, "connect", lambda self, url, cookie: (_ for _ in ()).throw(RuntimeError("bad url")))
-        await p.join_room("a")
-    run(go())
-    assert len(errors) == 1
+    monkeypatch.setattr(RecordingRoom, "connect", lambda self, url, cookie: (_ for _ in ()).throw(RuntimeError("bad url")))
+    run(p.connect())
+    assert len(errors) == 2  # one per project
     assert p._rooms == {} and p._listen_handles == {}
     assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Sharing…", "Open in browser"]
 
@@ -349,20 +349,17 @@ def test_join_records_the_status_the_listener_reports_first(make_provider, opene
     assert p.room_status("a") == opened["a"].status
 
 
-def test_a_room_that_never_syncs_is_reported_once(make_provider, opened, monkeypatch, qtbot):
+def test_each_room_that_never_syncs_is_reported_once(make_provider, opened, monkeypatch, qtbot):
     monkeypatch.setattr(provider_module, "SYNC_STALL_MS", 50)
     p = make_provider(FakeSession(rooms=ROOMS))
     errors = []
     p.error_occurred.connect(errors.append)
 
-    async def go():
-        await p.connect()
-        await p.join_room("a")
-    run(go())
-    qtbot.waitUntil(lambda: len(errors) == 1)
-    assert "My catalogues" in errors[0]
+    run(p.connect())
+    qtbot.waitUntil(lambda: len(errors) == 2)
+    assert sorted(e.split("'")[1] for e in errors) == ["My catalogues", "Team"]
     qtbot.wait(150)
-    assert len(errors) == 1
+    assert len(errors) == 2
 
 
 def test_no_stall_report_for_a_room_that_synced_or_was_left(make_provider, opened, monkeypatch, qtbot):
@@ -385,11 +382,9 @@ def test_no_stall_report_for_a_room_that_synced_or_was_left(make_provider, opene
 def _joined(make_provider, *room_ids):
     p = make_provider(FakeSession(rooms=ROOMS))
 
-    async def go():
-        await p.connect()
-        for room_id in room_ids:
-            await p.join_room(room_id)
-    run(go())
+    run(p.connect())
+    for room_id in set(p._rooms) - set(room_ids):
+        p.leave_room(room_id)
     return p
 
 
@@ -480,3 +475,74 @@ def test_a_refused_new_project_is_reported(make_provider, opened):
         return await p.create_project("refused")
     assert run(go()) is None
     assert len(errors) == 1 and "refused" in errors[0]
+
+
+def test_connect_joins_every_project(make_provider, opened):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    assert sorted(p._rooms) == ["a", "b"]
+
+
+def test_a_project_left_stays_left_on_the_next_start(make_provider, opened):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    [leave] = [a for a in p.folder_actions(["b"]) if a.name == "Leave"]
+    leave.callback(["b"])
+    p.disconnect()
+    again = make_provider(FakeSession(rooms=ROOMS))
+    run(again.connect())
+    assert sorted(again._rooms) == ["a"]
+    [join] = [a for a in again.folder_actions(["b"]) if a.name == "Join"]
+    run(_call_and_settle(join.callback, ["b"]))
+    third = make_provider(FakeSession(rooms=ROOMS))
+    run(third.connect())
+    assert sorted(third._rooms) == ["a", "b"]
+
+
+async def _call_and_settle(callback, *args):
+    callback(*args)
+    await _settle()
+
+
+def test_an_unreachable_server_shows_the_projects_of_the_last_session(make_provider, opened):
+    run(make_provider(FakeSession(rooms=ROOMS)).connect())
+    session = FakeSession(rooms=ROOMS)
+    session.reachable = False
+    p = make_provider(session)
+    errors = []
+    p.error_occurred.connect(errors.append)
+    assert run(p.connect()) is True
+    assert sorted(p._rooms) == ["a", "b"]
+    assert p.folder_display_name(["b"]) == "Team (read-only)"
+    assert len(errors) == 1 and "last session" in errors[0]
+    assert [a.name for a in p.actions()][0] == "Reconnect"
+
+
+def test_start_connects_only_when_signed_in(make_provider, opened):
+    signed_out = make_provider(FakeSession(signed_in=False, rooms=ROOMS))
+    errors = []
+    signed_out.error_occurred.connect(errors.append)
+    run(_call_and_settle(signed_out.start))
+    assert errors == [] and signed_out._rooms == {}
+    signed_in = make_provider(FakeSession(rooms=ROOMS))
+    run(_call_and_settle(signed_in.start))
+    assert sorted(signed_in._rooms) == ["a", "b"]
+
+
+def _icon_colour(icon):
+    image = icon.pixmap(16, 16).toImage()
+    return image.pixelColor(8, 8).name()
+
+
+def test_each_project_shows_its_sync_state(make_provider, opened):
+    from SciQLop.components.catalogs.backend.provider import NodeType
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    p.leave_room("b")
+    p.room_status_changed("a", "synced")
+    synced = _icon_colour(p.node_icon(NodeType.FOLDER, ["a"]))
+    p.room_status_changed("a", "connecting")
+    connecting = _icon_colour(p.node_icon(NodeType.FOLDER, ["a"]))
+    left = _icon_colour(p.node_icon(NodeType.FOLDER, ["b"]))
+    assert len({synced, connecting, left}) == 3
+    assert p.node_icon(NodeType.FOLDER, ["a", "sub"]) is None
