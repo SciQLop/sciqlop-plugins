@@ -1,4 +1,4 @@
-"""The "History…" window: a project's or a catalogue's saved versions, grouped by day, with View,
+"""The "History…" window: a project's or a catalogue's saved versions, grouped by day, with
 Restore, Name and Copy as a new project."""
 from __future__ import annotations
 
@@ -82,12 +82,10 @@ def _day_item(label: str) -> QTreeWidgetItem:
 
 
 class HistoryDialog(QDialog):
-    def __init__(self, history: ProjectHistory, title: str, on_copied=None, parent=None, today=None,
-                 on_view=None):
+    def __init__(self, history: ProjectHistory, title: str, on_copied=None, parent=None, today=None):
         super().__init__(parent)
         self._history = history
         self._on_copied = on_copied
-        self._on_view = on_view
         self._today = today or date.today()
         self._scope = "this catalogue" if history.catalogue else "the project"
         self.setWindowTitle(f"History: {title}")
@@ -123,7 +121,6 @@ class HistoryDialog(QDialog):
         self._tree.itemSelectionChanged.connect(self._update_buttons)
         self._tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._tree.customContextMenuRequested.connect(self._show_menu)
-        self._tree.itemDoubleClicked.connect(lambda item, _: self._view(item.data(TIME, VERSION_ROLE)))
 
         self._placeholder = QLabel()
         self._placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -137,13 +134,11 @@ class HistoryDialog(QDialog):
         self._status.setWordWrap(True)
 
         self._actions = {
-            "view": QPushButton("View"),
             "restore": QPushButton("Restore…"),
             "name": QPushButton("Name…"),
             "copy": QPushButton("Copy as new project…"),
         }
-        tips = {"view": "Show the project as it was at this version, read-only, under Past versions",
-                "restore": f"Make {self._scope} as it was at this version; later changes stay in the history",
+        tips = {"restore": f"Make {self._scope} as it was at this version; later changes stay in the history",
                 "name": "Give this version a name, or take its name away",
                 "copy": "A new project of yours holding this version"}
         for key, button in self._actions.items():
@@ -226,14 +221,6 @@ class HistoryDialog(QDialog):
         if self._on_copied is not None:
             self._on_copied(project_id, name)
 
-    def _view(self, version: Version | None) -> None:
-        if version is not None and self._on_view is not None:
-            self._on_view(version)
-            self._say(f"Shown under Past versions (cocat-rs): {when_text(version.when)}.")
-
-    def _view_selected(self) -> None:
-        self._view(self._selected())
-
     def _restore_selected(self) -> None:
         version = self._selected()
         if version and confirm(self, "Restore", f"Make {self._scope} as it was on {when_text(version.when)}?\n\n"
@@ -311,9 +298,8 @@ class HistoryDialog(QDialog):
 
 
 def show_history_dialog(session, project_id: str, title: str, catalogue: str | None = None,
-                        on_copied=None, parent=None, on_view=None) -> HistoryDialog:
-    dialog = HistoryDialog(ProjectHistory(session, project_id, catalogue), title, on_copied, parent,
-                           on_view=on_view)
+                        on_copied=None, parent=None) -> HistoryDialog:
+    dialog = HistoryDialog(ProjectHistory(session, project_id, catalogue), title, on_copied, parent)
     dialog.show()
     dialog.refresh()
     return dialog

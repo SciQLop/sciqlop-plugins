@@ -490,13 +490,13 @@ class CocatRsProvider(CatalogProvider):
         title = catalog.name if catalog is not None else self._room_infos[room_id].name
         on_copied = lambda project_id, name: asyncio.ensure_future(
             self.add_project(cocat_rs.ProjectInfo(project_id, name, "owner")))
-        on_view = lambda version: asyncio.ensure_future(self.view_version(room_id, version))
         self._show_window(("history", catalog.uuid if catalog else room_id), lambda: show_history_dialog(
             self._session, room_id, title, catalog.uuid if catalog else None, on_copied,
-            QApplication.activeWindow(), on_view))
+            QApplication.activeWindow()))
 
     async def view_version(self, room_id: str, version) -> None:
-        """The project as it was, read-only, under Past versions: one download, nothing synced."""
+        """The project as it was, read-only, under Past versions: one download, nothing synced.
+        Not in the UI yet: kept for a future diff view."""
         from .versions import VersionsProvider
         try:
             past = await self._session.call(cocat_rs.Project.at, room_id, version.id)

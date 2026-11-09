@@ -577,7 +577,7 @@ def test_offline_only_local_actions_are_offered(make_provider, opened):
 def test_a_catalogue_has_its_history(make_provider, opened, monkeypatch):
     shown = []
     monkeypatch.setattr(provider_module, "show_history_dialog",
-                        lambda session, project_id, title, catalogue=None, on_copied=None, parent=None, on_view=None:
+                        lambda session, project_id, title, catalogue=None, on_copied=None, parent=None:
                         shown.append((project_id, title, catalogue)) or _Visible())
     p = make_provider(FakeSession(rooms=ROOMS))
     run(p.connect())
