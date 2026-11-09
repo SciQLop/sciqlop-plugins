@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from SciQLop.components.catalogs import Catalog, CatalogEvent, CatalogProvider, ProviderAction
 
-from .convert import SUBPATH_ATTR, decode_subpath, rows_of
+from .convert import rows_of, subpath_of
 
 PROVIDER_NAME = "Past versions (cocat-rs)"
 
@@ -30,7 +30,7 @@ class VersionsProvider(CatalogProvider):
 
     def _show_catalogue(self, key: str, cocat_cat) -> None:
         catalog = Catalog(uuid=f"{key}/{cocat_cat.uuid}", name=cocat_cat.name, provider=self,
-                          path=[key, *decode_subpath(cocat_cat.attributes.get(SUBPATH_ATTR))])
+                          path=[key, *subpath_of(cocat_cat.attributes)])
         self._catalogs[catalog.uuid] = catalog
         events = [CatalogEvent(uuid=f"{key}/{row.uuid}", start=row.start, stop=row.stop, meta=row.meta,
                                parent=self)

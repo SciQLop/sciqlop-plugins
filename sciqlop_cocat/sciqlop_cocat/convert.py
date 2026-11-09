@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 SUBPATH_ATTR = "sciqlop_path"
+TSCAT_PATH_ATTR = "path__"  # where tscat keeps a catalogue's folder; it survives cocat-rs's tscat import
 SCHEMA_ATTR_PREFIX = "sciqlop_schema__"
 TYPED_EVENT_FIELDS = ("tags", "products")
 RATING_SCALE = 10  # SciQLop rates 1..10; cocat-rs stores a confidence in 0..1, as its tscat import does
@@ -14,6 +15,14 @@ RATING_SCALE = 10  # SciQLop rates 1..10; cocat-rs stores a confidence in 0..1, 
 
 def encode_subpath(segments: list[str]) -> str:
     return "/".join(segments)
+
+
+def subpath_of(attributes: dict) -> list[str]:
+    """The catalogue's folder: SciQLop's own attribute when present, even empty (moved to the
+    root), else the folder a tscat import brought."""
+    if SUBPATH_ATTR in attributes:
+        return decode_subpath(attributes[SUBPATH_ATTR])
+    return decode_subpath(attributes.get(TSCAT_PATH_ATTR))
 
 
 def decode_subpath(value) -> list[str]:

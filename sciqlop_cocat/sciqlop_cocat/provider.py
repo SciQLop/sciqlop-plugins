@@ -32,7 +32,8 @@ from .sharing_dialog import describe, show_sharing_dialog
 from .convert import (
     SCHEMA_ATTR_PREFIX,
     SUBPATH_ATTR,
-    decode_subpath,
+    TSCAT_PATH_ATTR,
+    subpath_of,
     encode_subpath,
     rows_of,
     schema_specs,
@@ -672,7 +673,7 @@ class CocatRsProvider(CatalogProvider):
     def _wrap_catalogue(self, room_id: str, cocat_cat) -> Catalog:
         attributes = cocat_cat.attributes
         catalog = Catalog(uuid=cocat_cat.uuid, name=cocat_cat.name, provider=self,
-                          path=[room_id, *decode_subpath(attributes.get(SUBPATH_ATTR))])
+                          path=[room_id, *subpath_of(attributes)])
         self._catalogs[catalog.uuid] = catalog
         self._note_rule(catalog, cocat_cat)
         specs = schema_specs(attributes)
@@ -790,6 +791,8 @@ class CocatRsProvider(CatalogProvider):
             raise KeyError(f"Catalog {catalog.name!r} not found in project {new_path[0]!r}")
         if len(new_path) > 1:
             cocat_cat.set_attributes(**{SUBPATH_ATTR: encode_subpath(list(new_path[1:]))})
+        elif TSCAT_PATH_ATTR in cocat_cat.attributes:  # an empty folder of ours outranks tscat's
+            cocat_cat.set_attributes(**{SUBPATH_ATTR: ""})
         elif SUBPATH_ATTR in cocat_cat.attributes:
             cocat_cat.remove_attributes([SUBPATH_ATTR])
         super().move_catalog(catalog, new_path)

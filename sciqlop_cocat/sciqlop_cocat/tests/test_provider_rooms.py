@@ -722,3 +722,35 @@ def test_a_version_is_viewed_read_only_beside_the_live_project(make_provider, op
     run(p.close())
     assert versions.catalogs() == []
     CatalogRegistry.instance()._forget_for_tests(versions)
+
+
+def _tscat_file(tmp_path):
+    import cocat_rs.tscat
+    source = cocat_rs.Project.open(tmp_path / "tscat_source", "s")
+    flybys = source.create_catalogue(name="flybys", author="x", attributes={"path__": ["Mercury", "MSA"]})
+    cocat_rs.tscat.export_json(source, [flybys], tmp_path / "t.json")
+    source.close()
+    return tmp_path / "t.json"
+
+
+def test_an_imported_tscat_catalogue_keeps_its_folder(make_provider, opened, tmp_path):
+    from sciqlop_cocat.transfer import FORMATS, import_file
+    p = make_provider(FakeSession(rooms=WRITABLE))
+    run(p.connect())
+    path = _tscat_file(tmp_path)
+    assert p.import_into("a", lambda project: import_file(FORMATS[1], project, path), "t.json")
+    [flybys] = p.catalogs()
+    assert flybys.path == ["a", "Mercury", "MSA"]
+
+
+def test_a_tscat_catalogue_moved_to_the_root_stays_there(make_provider, opened, tmp_path):
+    from sciqlop_cocat.transfer import FORMATS, import_file
+    p = make_provider(FakeSession(rooms=WRITABLE))
+    run(p.connect())
+    path = _tscat_file(tmp_path)
+    p.import_into("a", lambda project: import_file(FORMATS[1], project, path), "t.json")
+    [flybys] = p.catalogs()
+    p.move_catalog(flybys, ["a"])
+    p._rewrap_room("a")  # as when the project is shown afresh
+    [flybys] = p.catalogs()
+    assert flybys.path == ["a"]
