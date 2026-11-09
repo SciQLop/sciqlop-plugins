@@ -20,27 +20,26 @@ def test_builtin_plugin_enabled():
 
 @pytest.fixture
 def loaded(qapp, monkeypatch, tmp_path):
-    def load(builtin_enabled, local_projects=True):
-        monkeypatch.setattr(plugin_module, "CocatRsSettings",
-                            lambda: SimpleNamespace(server_url="https://h/", local_projects=local_projects))
+    def load(builtin_enabled):
+        monkeypatch.setattr(plugin_module, "CocatRsSettings", lambda: SimpleNamespace(server_url="https://h/"))
         monkeypatch.setattr(plugin_module, "SciQLopPluginsSettings",
                             lambda: _plugins(collaborative_catalogs=builtin_enabled))
         monkeypatch.setattr(plugin_module, "user_data_dir", lambda name: tmp_path / name)
-        monkeypatch.setattr(plugin_module.LocalProvider, "start", lambda self: None)  # needs SciQLop's loop
         plugin = plugin_module.load(None)
         made.append(plugin)
         return plugin
 
+    # start() needs SciQLop's loop; a test that checks it patches it again after this
+    monkeypatch.setattr(plugin_module.CocatRsProvider, "start", lambda self: None)
     made = []
     yield load
     for plugin in made:
-        for provider in plugin.providers:
-            CatalogRegistry.instance()._forget_for_tests(provider)
+        CatalogRegistry.instance()._forget_for_tests(plugin.provider)
 
 
 def test_load_registers_provider_by_name(loaded):
     plugin = loaded(False)
-    assert CatalogRegistry.instance().provider_by_name("Shared (cocat-rs)") is plugin.provider
+    assert CatalogRegistry.instance().provider_by_name("Catalogs (cocat-rs)") is plugin.provider
     assert plugin.provider._author == "SciQLop"
     assert plugin.provider._session.url == "https://h"
 
@@ -74,11 +73,9 @@ def test_load_starts_the_provider_once_sciqlop_runs(loaded, monkeypatch, qtbot):
     monkeypatch.setattr(plugin_module.CocatRsProvider, "start", lambda self: started.append(self))
     plugin = loaded(False)
     assert started == []  # not during load: SciQLop's loop runs only afterwards
-    qtbot.waitUntil(lambda: started == [plugin.provider])  # the local one is stubbed by the fixture
+    qtbot.waitUntil(lambda: started == [plugin.provider])
 
 
-def test_local_projects_have_their_own_provider_unless_turned_off(loaded, tmp_path):
-    plugin = loaded(False)
-    local = CatalogRegistry.instance().provider_by_name("Local (cocat-rs)")
-    assert local is plugin.local and local._cache_dir == tmp_path / "cocat_rs_local"
-    assert loaded(False, local_projects=False).local is None
+def test_one_provider_keeps_local_projects_apart_from_the_account_caches(loaded, tmp_path):
+    provider = loaded(False).provider
+    assert provider._cache_dir == tmp_path / "cocat_rs" and provider._local_dir == tmp_path / "cocat_rs_local"

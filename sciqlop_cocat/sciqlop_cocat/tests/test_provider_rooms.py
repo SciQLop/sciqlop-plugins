@@ -84,7 +84,8 @@ class RecordingRoom:
         self.saved = True
 
 
-PROJECT_ACTIONS = ["Leave", "Save version…", "History…", "Sharing…", "Import…", "Import tscat catalogues", "Open in browser"]
+PROJECT_ACTIONS = ["Leave", "Save version…", "History…", "Import…", "Import tscat catalogues", "Open in browser"]
+SHARED_ACTIONS = ["Leave", "History…", "Sharing…", "Open in browser"]  # a project shared with the person, read-only
 CONNECTED_ACTIONS = ["Sign out", "New project…", "Copy a public catalogue…", "Open CoCat in browser"]
 PUBLIC = [{"id": "public.bow-shocks", "name": "Bow shocks", "folder": "MMS", "source": "", "description": "",
            "role": "viewer", "changed": "", "count": 12}]
@@ -349,7 +350,8 @@ def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, m
     run(p.connect())
     assert len(errors) == 2  # one per project
     assert p._rooms == {} and p._listen_handles == {}
-    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "History…", "Sharing…", "Open in browser"]
+    assert [a.name for a in p.folder_actions(["a"])] == ["Join", "History…", "Open in browser"]
+    assert [a.name for a in p.folder_actions(["b"])] == ["Join", "History…", "Sharing…", "Open in browser"]
 
 
 def test_join_records_the_status_the_listener_reports_first(make_provider, opened):

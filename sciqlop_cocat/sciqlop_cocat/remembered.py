@@ -1,5 +1,6 @@
 """What the plugin keeps between sessions, next to the projects' caches: the projects listed last
-time (to open them while the server is unreachable) and the ones the person chose to leave."""
+time (to open them while the server is unreachable) and the ones the person chose to leave.
+For the projects kept on this computer only: the list, and whether moving them was offered."""
 from __future__ import annotations
 
 import json
@@ -69,4 +70,12 @@ class Remembered:
     @author.setter
     def author(self, email: str) -> None:
         self._data["author"] = email
+        self._save()
+
+    @property
+    def move_offered(self) -> bool:
+        return self._data.get("move_offered", False)
+
+    def note_move_offered(self) -> None:
+        self._data["move_offered"] = True
         self._save()

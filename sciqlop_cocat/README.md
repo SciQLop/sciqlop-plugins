@@ -1,16 +1,29 @@
 # sciqlop-cocat
 
-Shared SciQLop catalogues, synced live between users, through the Rust client
-[cocat-rs](https://github.com/SciQLop/cocat-rs).
+SciQLop catalogues, kept on your computer or with your CoCat account, and shared projects
+synced live between users, through the Rust client [cocat-rs](https://github.com/SciQLop/cocat-rs).
 
-It shows up in the catalog browser as **Shared (cocat-rs)**, and adds **Local (cocat-rs)**
-for catalogues kept on your computer only. It can run next to SciQLop's built-in
-"Collaborative Catalogs" plugin (shown as **Shared**); SciQLop logs a warning when both are
-enabled.
+It shows up in the catalog browser as **Catalogs (cocat-rs)**. It can run next to SciQLop's
+built-in "Collaborative Catalogs" plugin (shown as **Shared**); SciQLop logs a warning when both
+are enabled.
+
+## My catalogues
+
+- Before you ever sign in, **Catalogs (cocat-rs)** holds one project, **My catalogues**, kept on
+  your computer only. It replaces tscat: every edit is on disk at once (there is no Save).
+- At your first sign-in, SciQLop asks once whether to move those catalogues into your account's
+  own project, also called My catalogues. Moving keeps every catalogue, event and folder, and
+  removes the copy on your computer. They then follow you to other computers, and nobody else
+  sees them. Not now keeps them, shown as "My catalogues (on this computer)"; right-click it >
+  Move into My catalogues does it later.
+- Your account's My catalogues cannot be shared: copy catalogues into another project to share
+  them.
+- Signed out, SciQLop keeps showing the last account's My catalogues from its local copy. Edits
+  made then are sent at the next sign-in to that account. Another account gets its own.
 
 ## Shared projects
 
-1. In the catalog browser, right-click **Shared (cocat-rs)** > Sign in…. Your browser opens
+1. In the catalog browser, right-click **Catalogs (cocat-rs)** > Sign in…. Your browser opens
    the CoCat page; check that it shows the code SciQLop shows, and press Allow. Your
    projects appear, already joined. Your own project is the default (the first one if you
    have none).
@@ -23,7 +36,7 @@ enabled.
    it, and Join brings it back; SciQLop remembers which you left.
 4. If the server cannot be reached, your projects from the last session open from their local
    copies (`<SciQLop data dir>/data/cocat_rs/`). Your changes are sent once the server is back.
-   Right-click **Shared (cocat-rs)** > Reconnect tries again at once.
+   Right-click **Catalogs (cocat-rs)** > Reconnect tries again at once.
 5. Right-click a project > Save version… names a point in its history. History… (on a
    project, or on a catalogue for its own changes) lists who changed what and when, and
    restores, names, or copies a version as a new project.
@@ -32,18 +45,11 @@ enabled.
    removes members, invites someone by email or makes an invitation link, and revokes pending
    invitations. Refusals show the server's reason. Editors can share too, unless the owner
    unticks "Editors can share this project too" there.
-7. Right-click **Shared (cocat-rs)** > New project… creates a project you own. Copy a public
+7. Right-click **Catalogs (cocat-rs)** > New project… creates a project you own. Copy a public
    catalogue… copies one of the server's public catalogues into a new project, or into one
    you can edit.
-8. Open in browser (on a project, or on **Shared (cocat-rs)** for the app itself) opens the
+8. Open in browser (on a project, or on **Catalogs (cocat-rs)** for the app itself) opens the
    CoCat web app, which also manages groups.
-
-## Local projects
-
-**Local (cocat-rs)** replaces tscat: its projects live on your computer only, and every edit
-is on disk at once (there is no Save). The first start makes a project named Local; New local
-project… adds more. History and sharing need a server, so they are not offered here. A
-setting turns Local (cocat-rs) off.
 
 ## Import and export
 

@@ -374,3 +374,33 @@ def test_a_version_is_viewed_as_it_was(qapp, server, tmp_path):
         CatalogRegistry.instance()._forget_for_tests(provider)
         if provider._versions_provider is not None:
             CatalogRegistry.instance()._forget_for_tests(provider._versions_provider)
+
+
+def test_local_catalogues_move_into_the_account_at_the_first_sign_in(qapp, server, tmp_path, monkeypatch):
+    from sciqlop_cocat import provider as provider_module
+    monkeypatch.setattr(provider_module.questions, "ask_move", lambda names, target: True)
+    url, _ = server
+    here = CocatRsProvider(author=EMAIL, session=_signed_in(url), cache_dir=tmp_path / "here",
+                           local_dir=tmp_path / "local")
+    elsewhere = CocatRsProvider(author=EMAIL, session=_signed_in(url), cache_dir=tmp_path / "elsewhere")
+    providers = [here, elsewhere]
+
+    async def scenario():
+        await here.show_signed_out()
+        [local_id] = here._room_infos
+        made = here.create_catalog("before sign-in", [local_id, "MMS"])
+        here.add_event(made, CatalogEvent(uuid=str(uuid.uuid4()), start=T0, stop=T0 + HOUR))
+        assert await here.connect()
+        own = here._default_room_id
+        assert here._room_infos[own].personal and local_id not in here._room_infos
+        assert await elsewhere.connect()
+        await _until(lambda: (c := _named(elsewhere, "before sign-in")) is not None and len(elsewhere.events(c)) == 1)
+        assert _named(elsewhere, "before sign-in").path == [own, "MMS"]
+        for p in providers:
+            await p.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        for p in providers:
+            CatalogRegistry.instance()._forget_for_tests(p)

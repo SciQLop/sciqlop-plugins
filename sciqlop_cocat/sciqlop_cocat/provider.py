@@ -1,6 +1,8 @@
 """SciQLop catalog provider backed by cocat-rs rooms.
 
-Each joined room is a folder (``path[0]`` is the room id). Local edits are written to the room by
+Each joined room is a folder (``path[0]`` is the room id). Signed out, it shows "My catalogues": the
+last account's own project from its cache, else a project kept on this computer only. The first sign-in
+that finds catalogues on this computer offers to move them into the account's own project. Local edits are written to the room by
 uuid; they do not come back from the room, so every edit updates the SciQLop side itself too.
 Remote changes are applied by ``remote.RoomListener`` inside :meth:`remote_changes`.
 """
@@ -8,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -42,7 +45,8 @@ from .convert import (
 
 log = getLogger(__name__)
 
-PROVIDER_NAME = "Shared (cocat-rs)"
+PROVIDER_NAME = "Catalogs (cocat-rs)"
+MY_CATALOGUES = "My catalogues"
 RANGE_DEBOUNCE_MS = 100
 SYNC_STALL_MS = 30_000  # a joined room not synced by then is reported once
 SAVE_TIMEOUT_S = 10  # how long a version waits for local changes to reach the server
@@ -120,9 +124,10 @@ def _default_project(infos) -> str | None:
 
 class CocatRsProvider(CatalogProvider):
     NAME = PROVIDER_NAME
-    DESCRIPTION = "Catalogs edited live with collaborators, through cocat-rs."
+    DESCRIPTION = "Your catalogues, and the projects shared with you, through cocat-rs."
+
     def __init__(self, author: str = "SciQLop", session=None, cache_dir: Path | None = None,
-                 parent: QObject | None = None):
+                 local_dir: Path | None = None, parent: QObject | None = None):
         self._author = author
         self._session = session
         self._cache_dir = cache_dir
@@ -145,6 +150,9 @@ class CocatRsProvider(CatalogProvider):
         self._smart: set[str] = set()          # uuids of catalogues that have a rule
         self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
         self._remembered = Remembered(cache_dir)
+        self._local_dir = local_dir            # projects kept on this computer only
+        self._local = Remembered(local_dir) if local_dir is not None else None
+        self._local_ids: set[str] = set()      # the shown projects that are kept on this computer
         self._offline = False                  # the projects shown are the last session's
         self._versions_provider = None         # past versions, made on the first View
         super().__init__(name=self.NAME, parent=parent, description=self.DESCRIPTION)
@@ -281,7 +289,7 @@ class CocatRsProvider(CatalogProvider):
     async def sign_out(self) -> None:
         self.disconnect()
         await self._session.sign_out()
-        self.status_changed.emit()
+        await self.show_signed_out()
 
     async def _signed_in_email(self) -> str | None:
         try:
@@ -292,8 +300,45 @@ class CocatRsProvider(CatalogProvider):
 
     def start(self) -> None:
         """At SciQLop start: connect when a sign-in from an earlier session is still kept."""
-        if self._session is not None and self._session.signed_in:
-            asyncio.ensure_future(self.connect())
+        asyncio.ensure_future(self._start())
+
+    async def _start(self) -> None:
+        if not (self._session is not None and self._session.signed_in and await self.connect()):
+            await self.show_signed_out()
+
+    def _account_copy(self):
+        """The last account's own project, whose cache stays usable signed out."""
+        return next((i for i in self._remembered.projects if i.personal), None)
+
+    def _local_infos(self) -> list:
+        """The projects kept on this computer; the first one is made while no account was ever used."""
+        if self._local is None:
+            return []
+        infos = self._local.projects
+        if not infos and self._account_copy() is None:
+            infos = [cocat_rs.ProjectInfo(str(uuid.uuid4()), MY_CATALOGUES, "owner")]
+            self._local.projects = infos
+        return infos
+
+    async def show_signed_out(self) -> None:
+        """My catalogues without a server: the last account's copy, and what is kept on this computer."""
+        self._author = self._remembered.author or self._author
+        copy, local = self._account_copy(), self._local_infos()
+        self._local_ids = {i.id for i in local}
+        shown = ([copy] if copy else []) + local
+        await self._show_projects(shown, shown[0].id if shown else None)
+
+    async def _show_projects(self, infos, default_id) -> None:
+        self._default_room_id = default_id
+        infos = sorted(infos, key=lambda i: i.id != default_id)
+        self._room_infos = {info.id: info for info in infos}
+        for room_id in self._room_infos:
+            self.folder_added.emit([room_id])
+        left = self._remembered.left
+        for room_id in self._room_infos:
+            if room_id not in left:
+                await self.join_room(room_id)
+        self.status_changed.emit()
 
     async def _list_projects(self):
         """The server's list, else the last session's while the server cannot be reached."""
@@ -324,19 +369,71 @@ class CocatRsProvider(CatalogProvider):
             if self._session.signed_in:
                 self.error_occurred.emit(f"Cannot list CoCat projects at {self._session.url}")
             return False
-        self._default_room_id = _default_project(infos)
+        self._clear_shown()  # the signed-out view, if shown
         await self._learn_author()
-        infos = sorted(infos, key=lambda i: i.id != self._default_room_id)
-        self._room_infos = {info.id: info for info in infos}
+        local = self._local_with_catalogues()
+        self._local_ids = {i.id for i in local}
         self._connected = True
-        for room_id in self._room_infos:
-            self.folder_added.emit([room_id])
-        left = self._remembered.left
-        for room_id in self._room_infos:
-            if room_id not in left:
-                await self.join_room(room_id)
+        await self._show_projects([*infos, *local], _default_project(infos))
+        await self._offer_move()
+        return True
+
+    def _local_with_catalogues(self) -> list:
+        """An empty project kept on this computer has nothing to move: forgotten at sign-in."""
+        kept = []
+        for info in self._local_infos():
+            room = open_room(str(self._local_dir), info.id)
+            try:
+                empty = not room.catalogues()
+            finally:
+                room.close()
+            if empty:
+                self._delete_local(info.id)
+            else:
+                kept.append(info)
+        return kept
+
+    def _account_project(self) -> str | None:
+        """The account's own project, when joined and writable: where local catalogues move to."""
+        info = self._room_infos.get(self._default_room_id)
+        if info is None or not info.personal or not self._can_write(info.id) or not self._online():
+            return None
+        return info.id
+
+    async def _offer_move(self) -> None:
+        target = self._account_project()
+        local = [r for r in self._local_ids if r in self._rooms]
+        if target is None or not local or self._local.move_offered:
+            return
+        self._local.note_move_offered()
+        if questions.ask_move([self._room_infos[r].name for r in local], self._room_infos[target].name):
+            for room_id in local:
+                self.move_to_account(room_id)
+
+    def move_to_account(self, room_id: str) -> bool:
+        """Brings a local project's catalogues into the account's own project, uuids kept, then
+        deletes it from this computer."""
+        target = self._account_project()
+        self.flush_ranges()
+        try:
+            self._rooms[target].merge(self._rooms[room_id])
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot move {self.folder_display_name([room_id])} into your "
+                                     f"account: {describe(error)}")
+            return False
+        self.leave_room(room_id)
+        self._room_infos.pop(room_id, None)
+        self._local_ids.discard(room_id)
+        self._delete_local(room_id)
+        self.folder_removed.emit([room_id])
+        self._rewrap_room(target)
         self.status_changed.emit()
         return True
+
+    def _delete_local(self, room_id: str) -> None:
+        self._local.projects = [i for i in self._local.projects if i.id != room_id]
+        for path in Path(self._local_dir).glob(f"{room_id}.*"):
+            path.unlink()
 
     async def reconnect(self) -> bool:
         self.disconnect()
@@ -353,21 +450,25 @@ class CocatRsProvider(CatalogProvider):
         self.status_changed.emit()
 
     def disconnect(self) -> None:
+        self._clear_shown()
+        self._connected = False
+        self._offline = False
+        self.status_changed.emit()
+
+    def _clear_shown(self) -> None:
         for room_id in list(self._rooms):
             self.leave_room(room_id)
         for room_id in self._room_infos:
             self.folder_removed.emit([room_id])
         self._room_infos = {}
+        self._local_ids = set()
         self._default_room_id = None
-        self._connected = False
-        self._offline = False
-        self.status_changed.emit()
 
     async def join_room(self, room_id: str) -> None:
         if room_id in self._rooms:
             return
         try:
-            room = open_room(str(self._cache_dir), room_id)
+            room = open_room(str(self._local_dir if room_id in self._local_ids else self._cache_dir), room_id)
         except Exception as error:
             self.error_occurred.emit(f"Cannot open project '{room_id}': {error}")
             return
@@ -381,6 +482,8 @@ class CocatRsProvider(CatalogProvider):
             self.error_occurred.emit(f"Cannot join project '{room_id}': {error}")
 
     def _go_online(self, room_id: str, room) -> None:
+        if room_id in self._local_ids or not self._session.signed_in:
+            return
         room.connect(self._session.url, self._session.cookie)
         if not self._offline:  # offline, the message about the last session already says why
             self._watch_for_stall(room_id)
@@ -537,6 +640,8 @@ class CocatRsProvider(CatalogProvider):
     def folder_actions(self, path: list[str]) -> list[ProviderAction]:
         if len(path) != 1 or path[0] not in self._room_infos:
             return []
+        if path[0] in self._local_ids:
+            return [*self._move_actions(path[0]), *self._import_actions(path[0])]
         if path[0] in self._rooms:
             membership = ProviderAction(name="Leave", callback=lambda p: self._choose_to_leave(p[0]))
         else:
@@ -545,17 +650,25 @@ class CocatRsProvider(CatalogProvider):
         browse = ProviderAction(name="Open in browser", callback=lambda p: open_url(self._project_url(p[0])))
         if not self._online():
             return [membership, *self._import_actions(path[0]), browse]
-        server = [ProviderAction(name="History…", callback=lambda p: self._show_history(p[0])),
-                  ProviderAction(name="Sharing…", callback=lambda p: self._show_sharing(p[0]))]
+        server = [ProviderAction(name="History…", callback=lambda p: self._show_history(p[0]))]
+        if not self._room_infos[path[0]].personal:  # the server refuses to share it
+            server.append(ProviderAction(name="Sharing…", callback=lambda p: self._show_sharing(p[0])))
         if path[0] in self._rooms and self._can_write(path[0]):
             server.insert(0, ProviderAction(name="Save version…", callback=lambda p: self._ask_and_save_version(p[0])))
         return [membership, *server, *self._import_actions(path[0]), browse]
+
+    def _move_actions(self, room_id: str) -> list[ProviderAction]:
+        target = self._account_project()
+        if target is None or room_id not in self._rooms:
+            return []
+        return [ProviderAction(name=f"Move into {self._room_infos[target].name}",
+                               callback=lambda p: self.move_to_account(p[0]))]
 
     def _catalog_actions(self, catalog: Catalog) -> list[ProviderAction]:
         if not catalog.path or catalog.path[0] not in self._rooms:
             return []
         export = ProviderAction(name="Export…", callback=self._ask_and_export)
-        if not self._online():
+        if not self._online() or catalog.path[0] in self._local_ids:
             return [export]
         return [ProviderAction(name="History…", callback=lambda c: self._show_history(c.path[0], c)), export]
 
@@ -613,6 +726,8 @@ class CocatRsProvider(CatalogProvider):
         info = self._room_infos.get(path[0]) if len(path) == 1 else None
         if info is None:
             return None
+        if info.id in self._local_ids and self._connected:
+            return f"{info.name} (on this computer)"
         if info.role not in WRITE_ROLES:
             return f"{info.name} (read-only)"
         return f"{info.name} (default)" if info.id == self._default_room_id else info.name
@@ -627,8 +742,8 @@ class CocatRsProvider(CatalogProvider):
         return get_icon("link" if synced else "link_off")
 
     def _project_icon(self, path):
-        if not path or len(path) != 1 or path[0] not in self._room_infos:
-            return None
+        if not path or len(path) != 1 or path[0] not in self._room_infos or path[0] in self._local_ids:
+            return None  # SciQLop's own: no server to show the state of
         return status_badge(self.room_status(path[0]) if path[0] in self._rooms else "not joined")
 
     @contextmanager

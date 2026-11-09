@@ -1,9 +1,10 @@
-"""The questions the plugin asks: which file and format, which band for TFCat, which item of a list."""
+"""The questions the plugin asks: which file and format, which band for TFCat, which item of a list,
+and whether to move local catalogues to the account."""
 from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 from .transfer import FILE_FILTERS, Format, format_for_filter
 
@@ -46,3 +47,17 @@ def ask_choice(title: str, label: str, items: list[str]) -> int | None:
         return None
     item, ok = QInputDialog.getItem(QApplication.activeWindow(), title, label, items, 0, False)
     return items.index(item) if ok else None
+
+
+def ask_move(names: list[str], target: str) -> bool:
+    """Asked once, at the first sign-in that finds catalogues kept on this computer."""
+    box = QMessageBox(QMessageBox.Icon.Question, "Move your catalogues to your account?",
+                      f"Catalogues are kept on this computer ({', '.join(names)}).\n\n"
+                      f"Move them into '{target}', your own project on the server? They are then "
+                      f"saved with your account and follow you to other computers. Nobody else sees them.\n\n"
+                      f"Not now keeps them here; right-click them > Move into '{target}' later.",
+                      QMessageBox.StandardButton.NoButton, QApplication.activeWindow())
+    move = box.addButton("Move", QMessageBox.ButtonRole.AcceptRole)
+    box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+    box.exec()
+    return box.clickedButton() is move
