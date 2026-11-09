@@ -58,6 +58,9 @@ class FakeSession:
                 raise cocat_rs.Forbidden("no")
             return cocat_rs.ProjectInfo("new-id", args[0], "owner")
         self.calls.append((function.__name__, *args, *kwargs.values()))
+        if function == cocat_rs.Project.at:
+            assert args == ("a", 3)
+            return self.past
         if function is cocat_rs.raw.public_catalogues:
             return PUBLIC
         if function is cocat_rs.raw.copy_public_catalogue:
@@ -574,7 +577,7 @@ def test_offline_only_local_actions_are_offered(make_provider, opened):
 def test_a_catalogue_has_its_history(make_provider, opened, monkeypatch):
     shown = []
     monkeypatch.setattr(provider_module, "show_history_dialog",
-                        lambda session, project_id, title, catalogue=None, on_copied=None, parent=None:
+                        lambda session, project_id, title, catalogue=None, on_copied=None, parent=None, on_view=None:
                         shown.append((project_id, title, catalogue)) or _Visible())
     p = make_provider(FakeSession(rooms=ROOMS))
     run(p.connect())
@@ -698,3 +701,24 @@ def test_a_public_catalogue_is_copied_into_a_chosen_project(make_provider, opene
     run(p.copy_public_catalogue())
     assert ("copy_public_catalogue", "public.bow-shocks", "c") in session.calls
     assert sorted(p._rooms) == ["a", "c"]  # the copy reaches the joined project as a remote change
+
+
+def test_a_version_is_viewed_read_only_beside_the_live_project(make_provider, opened, tmp_path):
+    from datetime import datetime
+    from sciqlop_cocat.history import Version
+    session = FakeSession(rooms=WRITABLE)
+    session.past = cocat_rs.Project.open(tmp_path / "past", "a")
+    session.past.create_catalogue(name="as it was", author="a")
+    p = make_provider(session)
+    run(p.connect())
+    live = p.create_catalog("as it is", ["a"])
+    version = Version(3, datetime(2026, 11, 9, 15, 10), "a@x.org", "", "")
+    run(p.view_version("a", version))
+    versions = p._versions_provider
+    [past] = versions.catalogs()
+    assert past.name == "as it was" and past.path == ["a@3"]
+    assert versions.folder_display_name(["a@3"]) == "Mine as of 2026-11-09 15:10"
+    assert [c.name for c in p.catalogs()] == ["as it is"] and live.provider is p
+    run(p.close())
+    assert versions.catalogs() == []
+    CatalogRegistry.instance()._forget_for_tests(versions)

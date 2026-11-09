@@ -45,8 +45,8 @@ async def _settle(coroutine):
         return error
 
 
-def make(qtbot, history, on_copied=None):
-    dialog = HistoryDialog(history, "Team", on_copied, today=TODAY)
+def make(qtbot, history, on_copied=None, on_view=None):
+    dialog = HistoryDialog(history, "Team", on_copied, today=TODAY, on_view=on_view)
     dialog._run = lambda coroutine, then=None, failure="Failed": dialog._finish(
         asyncio.run(_settle(coroutine)), then, failure)
     qtbot.addWidget(dialog)
@@ -127,3 +127,13 @@ def test_an_empty_catalogue_history_says_no_version_changed_it(qtbot):
         return []
     history.load = nothing
     assert "changed this catalogue" in make(qtbot, history).placeholder_text()
+
+
+def test_view_hands_the_version_on(qtbot):
+    viewed = []
+    dialog = make(qtbot, FakeHistory(), on_view=viewed.append)
+    dialog.select(1)
+    dialog._view_selected()
+    item = dialog._tree.currentItem()
+    dialog._tree.itemDoubleClicked.emit(item, 0)
+    assert viewed == [VERSIONS[1], VERSIONS[1]]

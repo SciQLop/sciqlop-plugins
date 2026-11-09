@@ -346,3 +346,31 @@ def test_a_public_catalogue_is_copied(qapp, server, tmp_path, monkeypatch, into_
         asyncio.run(scenario())
     finally:
         CatalogRegistry.instance()._forget_for_tests(provider)
+
+
+def test_a_version_is_viewed_as_it_was(qapp, server, tmp_path):
+    from sciqlop_cocat.history import ProjectHistory
+    url, room_id = server
+    session = _signed_in(url)
+    provider = CocatRsProvider(session=session, cache_dir=tmp_path / "cache")
+
+    async def scenario():
+        assert await provider.connect()
+        await _until(lambda: provider.room_status(room_id) == "synced")
+        catalog = provider.create_catalog("before", [room_id])
+        provider.add_event(catalog, CatalogEvent(uuid=str(uuid.uuid4()), start=T0, stop=T0 + HOUR))
+        assert await provider.save_version(room_id, "first draft")
+        provider.rename_catalog(catalog, "after")
+        [saved] = [v for v in await ProjectHistory(session, room_id).load() if v.name == "first draft"]
+        await provider.view_version(room_id, saved)
+        [past] = provider._versions_provider.catalogs()
+        assert past.name == "before" and len(provider._versions_provider.events(past)) == 1
+        assert catalog.name == "after"
+        await provider.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        CatalogRegistry.instance()._forget_for_tests(provider)
+        if provider._versions_provider is not None:
+            CatalogRegistry.instance()._forget_for_tests(provider._versions_provider)

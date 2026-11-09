@@ -26,7 +26,9 @@ enabled.
    Right-click **Shared (cocat-rs)** > Reconnect tries again at once.
 5. Right-click a project > Save version… names a point in its history. History… (on a
    project, or on a catalogue for its own changes) lists who changed what and when, and
-   restores, names, or copies a version as a new project.
+   restores, names, or copies a version as a new project. View (or a double-click) shows the
+   project as it was under **Past versions (cocat-rs)**, read-only, next to the live one: one
+   download from the server, nothing synced or stored. Right-click it > Close when done.
 6. Right-click a project > Sharing… shows who has access: members and their roles, and the
    groups it is shared with. If the server lets you share it, the same window changes roles,
    removes members, invites someone by email or makes an invitation link, and revokes pending

@@ -22,6 +22,7 @@ from SciQLop.components.catalogs.backend.provider import _SENTINEL, NodeType
 from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
+from .history import when_text
 from .history_dialog import ask_text, show_history_dialog
 from . import questions
 from .icons import status_badge
@@ -144,6 +145,7 @@ class CocatRsProvider(CatalogProvider):
         self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
         self._remembered = Remembered(cache_dir)
         self._offline = False                  # the projects shown are the last session's
+        self._versions_provider = None         # past versions, made on the first View
         super().__init__(name=self.NAME, parent=parent, description=self.DESCRIPTION)
         self._range_timer = QTimer(self)
         self._range_timer.setSingleShot(True)
@@ -390,6 +392,8 @@ class CocatRsProvider(CatalogProvider):
     async def close(self) -> None:
         if self._sign_in is not None:
             self._sign_in.cancel()
+        if self._versions_provider is not None:
+            await self._versions_provider.close()
         for room_id in list(self._rooms):
             self.leave_room(room_id)
 
@@ -486,9 +490,23 @@ class CocatRsProvider(CatalogProvider):
         title = catalog.name if catalog is not None else self._room_infos[room_id].name
         on_copied = lambda project_id, name: asyncio.ensure_future(
             self.add_project(cocat_rs.ProjectInfo(project_id, name, "owner")))
+        on_view = lambda version: asyncio.ensure_future(self.view_version(room_id, version))
         self._show_window(("history", catalog.uuid if catalog else room_id), lambda: show_history_dialog(
             self._session, room_id, title, catalog.uuid if catalog else None, on_copied,
-            QApplication.activeWindow()))
+            QApplication.activeWindow(), on_view))
+
+    async def view_version(self, room_id: str, version) -> None:
+        """The project as it was, read-only, under Past versions: one download, nothing synced."""
+        from .versions import VersionsProvider
+        try:
+            past = await self._session.call(cocat_rs.Project.at, room_id, version.id)
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot fetch that version: {describe(error)}")
+            return
+        if self._versions_provider is None:
+            self._versions_provider = VersionsProvider(parent=self)
+        name = self._room_infos[room_id].name if room_id in self._room_infos else room_id
+        self._versions_provider.show(f"{room_id}@{version.id}", f"{name} as of {when_text(version.when)}", past)
 
     def _online(self) -> bool:
         return self._connected and not self._offline
