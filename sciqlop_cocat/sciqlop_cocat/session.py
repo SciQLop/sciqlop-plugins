@@ -1,8 +1,8 @@
-"""Logging in and listing projects. cocat-rs does blocking HTTP, so it runs off the Qt thread."""
+"""The sign-in to one CoCat server, and calls to it. cocat-rs does blocking HTTP, so it runs off
+the Qt thread. The sign-in happens in the browser; cocat-rs keeps its token in the system keyring."""
 from __future__ import annotations
 
 import asyncio
-from typing import Callable
 
 import cocat_rs
 
@@ -10,44 +10,47 @@ from SciQLop.components.sciqlop_logging import getLogger
 
 log = getLogger(__name__)
 
+APP_NAME = "SciQLop"  # the server lists the sign-in as "SciQLop on <hostname>"
+
 
 class Session:
-    def __init__(self, url: str, credentials: Callable[[], tuple[str, str]]):
+    def __init__(self, url: str, client=None):
         self.url = url.rstrip("/")
-        self._credentials = credentials
-        self.cookie: str | None = None
+        self._client = client if client is not None else cocat_rs.Client(self.url)
 
-    def credentials(self) -> tuple[str, str] | None:
-        """Read fresh each time, so a changed password is picked up without restarting."""
-        user, password = self._credentials()
-        return (user, password) if user and password else None
+    @property
+    def cookie(self) -> str | None:
+        return self._client.session
 
-    async def login(self) -> bool:
-        credentials = self.credentials()
-        if credentials is None:
-            log.info("No CoCat credentials configured for %s", self.url)
-            return False
-        user, password = credentials
+    @property
+    def signed_in(self) -> bool:
+        return self.cookie is not None
+
+    async def start_sign_in(self):
+        """A cocat_rs.SignIn: show its `url` and `code`, then `wait()` for it in a thread."""
+        return await asyncio.to_thread(self._client.start_sign_in, APP_NAME)
+
+    async def sign_out(self) -> None:
+        await asyncio.to_thread(self._client.logout)
+
+    async def call(self, function, *args, **kwargs):
+        """A cocat_rs.raw server call (``function(url, cookie, ...)``) off the Qt thread. A refused
+        token was revoked or expired: it is forgotten, so the next attempt offers to sign in."""
         try:
-            self.cookie = await asyncio.to_thread(cocat_rs.login, self.url, user, password)
-        except Exception as error:
-            log.error("Cannot log in to CoCat at %s: %s", self.url, error)
-            return False
-        return True
+            return await asyncio.to_thread(function, self.url, self.cookie, *args, **kwargs)
+        except cocat_rs.Unauthorized:
+            await self.sign_out()
+            raise
 
     async def projects(self) -> list | None:
         try:
-            return await asyncio.to_thread(cocat_rs.projects, self.url, self.cookie)
+            return await self.call(cocat_rs.raw.projects)
         except Exception as error:
             log.error("Cannot list CoCat projects at %s: %s", self.url, error)
             return None
 
-    async def call(self, function, *args, **kwargs):
-        """A cocat_rs server call (``function(url, cookie, ...)``) off the Qt thread; logs in again
-        and retries once when the session expired. Other refusals raise cocat_rs.ServerError."""
-        try:
-            return await asyncio.to_thread(function, self.url, self.cookie, *args, **kwargs)
-        except cocat_rs.Unauthorized:
-            if not await self.login():
-                raise
-            return await asyncio.to_thread(function, self.url, self.cookie, *args, **kwargs)
+    async def email(self, project_id: str) -> str | None:
+        """The signed-in account's email, read from a project's members: cocat-rs gives only its id."""
+        account, members = await asyncio.gather(self.call(cocat_rs.raw.account_id),
+                                                self.call(cocat_rs.raw.members, project_id))
+        return next((m["email"] for m in members if m["user_id"] == account), None)

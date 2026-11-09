@@ -32,34 +32,34 @@ class ProjectSharing:
 
     async def _invitations(self) -> list[dict] | None:
         try:
-            return await self._call(cocat_rs.invitations)
+            return await self._call(cocat_rs.raw.invitations)
         except cocat_rs.Forbidden:
             return None
 
     async def _editors_can_share(self) -> bool | None:
-        projects = await self._session.call(cocat_rs.projects)
+        projects = await self._session.call(cocat_rs.raw.projects)
         info = next((p for p in projects if p.id == self.project_id), None)
         return info.editors_can_share if info is not None and info.role == "owner" else None
 
     async def load(self) -> SharingState:
         members, groups, invitations, editors_can_share = await asyncio.gather(
-            self._call(cocat_rs.members), self._call(cocat_rs.project_groups), self._invitations(),
+            self._call(cocat_rs.raw.members), self._call(cocat_rs.raw.project_groups), self._invitations(),
             self._editors_can_share())
         return SharingState(members=members, invitations=invitations or [], groups=groups,
                             can_manage=invitations is not None, editors_can_share=editors_can_share)
 
     async def set_role(self, user_id: str, role: str) -> None:
-        await self._call(cocat_rs.set_role, user_id, role)
+        await self._call(cocat_rs.raw.set_role, user_id, role)
 
     async def remove(self, user_id: str) -> None:
-        await self._call(cocat_rs.remove_member, user_id)
+        await self._call(cocat_rs.raw.remove_member, user_id)
 
     async def invite(self, role: str, email: str) -> dict:
         """An empty email makes an invitation link anyone holding it can use."""
-        return await self._call(cocat_rs.invite, role, email=email or None)
+        return await self._call(cocat_rs.raw.invite, role, email=email or None)
 
     async def revoke(self, invitation_id: int) -> None:
-        await self._call(cocat_rs.revoke_invitation, invitation_id)
+        await self._call(cocat_rs.raw.revoke_invitation, invitation_id)
 
     async def set_editors_can_share(self, allowed: bool) -> None:
-        await self._call(cocat_rs.set_editors_can_share, allowed)
+        await self._call(cocat_rs.raw.set_editors_can_share, allowed)

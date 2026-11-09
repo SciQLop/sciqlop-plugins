@@ -22,7 +22,7 @@ def test_builtin_plugin_enabled():
 def loaded(qapp, monkeypatch, tmp_path):
     def load(builtin_enabled):
         monkeypatch.setattr(plugin_module, "CocatRsSettings",
-                            lambda: SimpleNamespace(server_url="https://h/", username="u", password="p"))
+                            lambda: SimpleNamespace(server_url="https://h/"))
         monkeypatch.setattr(plugin_module, "SciQLopPluginsSettings",
                             lambda: _plugins(collaborative_catalogs=builtin_enabled))
         monkeypatch.setattr(plugin_module, "user_data_dir", lambda name: tmp_path / name)
@@ -39,7 +39,7 @@ def loaded(qapp, monkeypatch, tmp_path):
 def test_load_registers_provider_by_name(loaded):
     plugin = loaded(False)
     assert CatalogRegistry.instance().provider_by_name("Shared (cocat-rs)") is plugin.provider
-    assert plugin.provider._author == "u"
+    assert plugin.provider._author == "SciQLop"
     assert plugin.provider._session.url == "https://h"
 
 
@@ -65,10 +65,3 @@ def test_close_leaves_joined_rooms(loaded, room):
     plugin.provider.attach_room("r", room)
     asyncio.run(plugin.close())
     assert plugin.provider.catalogs() == [] and plugin.provider._rooms == {}
-
-
-def test_credentials_typed_after_load_are_used(loaded, monkeypatch):
-    plugin = loaded(False)
-    monkeypatch.setattr(plugin_module, "CocatRsSettings",
-                        lambda: SimpleNamespace(server_url="https://h/", username="new", password="pw"))
-    assert plugin.provider._session._credentials() == ("new", "pw")

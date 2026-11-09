@@ -9,11 +9,14 @@ both are enabled.
 
 ## Use
 
-1. Settings > Plugins > Shared Catalogs (cocat-rs): set your CoCat username (email) and
-   password. The server URL is an advanced setting; it defaults to the Rust server
-   `https://sciqlop.lpp.polytechnique.fr/cocat-dev/`.
-2. In the catalog browser, right-click **Shared (cocat-rs)** > Connect. Your projects appear;
-   your own project is the default (the first one if you have none).
+1. In the catalog browser, right-click **Shared (cocat-rs)** > Sign in…. Your browser opens
+   the CoCat page; check that it shows the code SciQLop shows, and press Allow. SciQLop then
+   connects, and your projects appear. Your own project is the default (the first one if you
+   have none).
+2. The sign-in is kept in the system keyring, so next time right-click > Connect is enough.
+   Sign out ends it. The CoCat account page lists it as "SciQLop on <your machine>", with
+   Revoke. The server URL is an advanced setting (Settings > Plugins > Shared Catalogs
+   (cocat-rs)); it defaults to the Rust server `https://sciqlop.lpp.polytechnique.fr/cocat-dev/`.
 3. Right-click a project > Join. Its catalogues open at once from the local copy
    (`<SciQLop data dir>/data/cocat_rs/`) and sync in the background. Leave closes it.
 4. Right-click a project > Sharing… shows who has access: members and their roles, and the

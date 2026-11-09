@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 import cocat_rs
-from PySide6.QtCore import QObject, QTimer, QUrl
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QInputDialog
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from SciQLop.components.catalogs import Capability, Catalog, CatalogEvent, CatalogProvider, ProviderAction
 from SciQLop.components.catalogs.backend.provider import _SENTINEL, NodeType
@@ -45,6 +45,20 @@ open_room = cocat_rs.Project.open  # module-level so tests can keep projects off
 
 def open_url(url: str) -> None:
     QDesktopServices.openUrl(QUrl(url))
+
+
+def show_sign_in_box(sign_in) -> QMessageBox:
+    """Non-modal: SciQLop stays usable while the person answers in the browser. Cancel stops waiting."""
+    box = QMessageBox(QMessageBox.Icon.Information, "Sign in to CoCat",
+                      f"Your browser shows the CoCat sign-in page. Check that it shows the code "
+                      f"<b>{sign_in.code}</b>, then press Allow there.<br><br>"
+                      f"If no page opened, go to:<br>{sign_in.url}",
+                      QMessageBox.StandardButton.Cancel, QApplication.activeWindow())
+    box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    box.rejected.connect(sign_in.cancel)
+    box.show()
+    return box
 
 
 def ask_project_name() -> str | None:
@@ -111,6 +125,7 @@ class CocatRsProvider(CatalogProvider):
         self._status: dict[str, str] = {}      # room id -> cocat_rs room status
         self._roles: dict[str, str] = {}       # room id -> the user's role in it
         self._sharing_dialogs: dict = {}       # room id -> its open Sharing dialog, kept alive here
+        self._sign_in = None                   # the browser sign-in under way, cancelled on close
         self._stall_timers: dict[str, QTimer] = {}
         self._smart: set[str] = set()          # uuids of catalogues that have a rule
         self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
@@ -180,19 +195,56 @@ class CocatRsProvider(CatalogProvider):
         previous, self._status[room_id] = self._status.get(room_id), value
         self.status_changed.emit()
         if value == "unauthorized" and previous != value:
-            self.error_occurred.emit(f"CoCat refused the session for project '{room_id}' and logging in again failed")
+            self.error_occurred.emit(f"CoCat ended the sign-in to {self._session.url}: "
+                                     f"right-click {PROVIDER_NAME} > Sign in…")
+            asyncio.ensure_future(self.sign_out())
 
     # ---- server connection ----
 
+    async def sign_in(self) -> bool:
+        """Signs in through the browser, then connects."""
+        try:
+            self._sign_in = await self._session.start_sign_in()
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot sign in to CoCat at {self._session.url}: {describe(error)}")
+            return False
+        box = show_sign_in_box(self._sign_in)
+        open_url(self._sign_in.url)
+        try:
+            await asyncio.to_thread(self._sign_in.wait)
+        except cocat_rs.NotSignedIn as error:
+            if box.isVisible():  # hidden: the person pressed Cancel, nothing to report
+                self.error_occurred.emit(describe(error))
+            return False
+        finally:
+            self._sign_in = None
+            box.done(0)
+        return await self.connect()
+
+    async def sign_out(self) -> None:
+        self.disconnect()
+        await self._session.sign_out()
+        self.status_changed.emit()
+
+    async def _signed_in_email(self) -> str | None:
+        try:
+            return await self._session.email(self._default_room_id)
+        except Exception as error:
+            log.warning("Cannot read the CoCat account's email: %s", error)
+            return None
+
     async def connect(self) -> bool:
-        if not await self._session.login():
-            self.error_occurred.emit(f"Cannot log in to CoCat at {self._session.url}")
+        if not self._session.signed_in:
+            self.error_occurred.emit(f"Not signed in to CoCat at {self._session.url}: "
+                                     f"right-click {PROVIDER_NAME} > Sign in…")
             return False
         infos = await self._session.projects()
         if infos is None:
             self.error_occurred.emit(f"Cannot list CoCat projects at {self._session.url}")
             return False
         self._default_room_id = _default_project(infos)
+        if self._default_room_id is not None:
+            self._author = await self._signed_in_email() or self._author
         infos = sorted(infos, key=lambda i: i.id != self._default_room_id)
         self._room_infos = {info.id: info for info in infos}
         self._connected = True
@@ -222,7 +274,7 @@ class CocatRsProvider(CatalogProvider):
         try:
             self.attach_room(room_id, room, self._room_infos[room_id].role)
             self.listen_room(room_id)
-            room.connect(self._session.url, self._session.cookie, self._session.credentials())
+            room.connect(self._session.url, self._session.cookie)
         except Exception as error:
             self.detach_room(room_id)
             room.close()
@@ -236,6 +288,8 @@ class CocatRsProvider(CatalogProvider):
             room.close()
 
     async def close(self) -> None:
+        if self._sign_in is not None:
+            self._sign_in.cancel()
         for room_id in list(self._rooms):
             self.leave_room(room_id)
 
@@ -245,12 +299,12 @@ class CocatRsProvider(CatalogProvider):
         return f"{self._session.url.rstrip('/')}/ui/"
 
     def _project_url(self, room_id: str, share: bool = False) -> str:
-        return cocat_rs.project_url(self._session.url, room_id, share=share)
+        return cocat_rs.raw.project_url(self._session.url, room_id, share=share)
 
     async def create_project(self, name: str):
         """A new project on the server, owned by the user, listed and joined."""
         try:
-            info = await self._session.call(cocat_rs.create_project, name)
+            info = await self._session.call(cocat_rs.raw.create_project, name)
         except Exception as error:
             self.error_occurred.emit(f"Cannot create project '{name}': {describe(error)}")
             return None
@@ -277,11 +331,15 @@ class CocatRsProvider(CatalogProvider):
     def actions(self, catalog: Catalog | None = None) -> list[ProviderAction]:
         if catalog is not None:
             return []
+        sign_out = ProviderAction(name="Sign out", callback=lambda _: asyncio.ensure_future(self.sign_out()))
         if self._connected:
-            actions = [ProviderAction(name="Disconnect", callback=lambda _: self.disconnect()),
+            actions = [ProviderAction(name="Disconnect", callback=lambda _: self.disconnect()), sign_out,
                        ProviderAction(name="New project…", callback=lambda _: self._ask_and_create_project())]
+        elif self._session is not None and self._session.signed_in:
+            actions = [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect())),
+                       sign_out]
         else:
-            actions = [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect()))]
+            actions = [ProviderAction(name="Sign in…", callback=lambda _: asyncio.ensure_future(self.sign_in()))]
         if self._session is not None:
             actions.append(ProviderAction(name="Open CoCat in browser",
                                           callback=lambda _: open_url(self._app_url())))

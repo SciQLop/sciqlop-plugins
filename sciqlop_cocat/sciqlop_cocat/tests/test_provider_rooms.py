@@ -9,29 +9,47 @@ from sciqlop_cocat.provider import CocatRsProvider
 from sciqlop_cocat.tests.conftest import HOUR, T0
 
 
+class FakeSignIn:
+    url, code = "https://h/ui/sign-in#K7QM", "K7QM-2XRD"
+
+    def __init__(self, session, answer):
+        self._session, self._answer, self.cancelled = session, answer, False
+
+    def wait(self):
+        if self._answer != "approved":
+            raise cocat_rs.NotSignedIn(f"The sign-in was {self._answer}.")
+        self._session.signed_in = True
+
+    def cancel(self):
+        self.cancelled = True
+
+
 class FakeSession:
     url = "https://h"
+    cookie = "token"
 
-    def __init__(self, logins=(True,), rooms=()):
-        self._logins = list(logins)
+    def __init__(self, signed_in=True, rooms=(), sign_in_answer="approved"):
+        self.signed_in = signed_in
         self._rooms = list(rooms)
-        self.login_calls = 0
-        self.cookie = None
+        self._sign_in_answer = sign_in_answer
+        self.sign_outs = 0
 
-    def credentials(self):
-        return ("u", "p")
+    async def start_sign_in(self):
+        self.sign_in = FakeSignIn(self, self._sign_in_answer)
+        return self.sign_in
 
-    async def login(self):
-        self.login_calls += 1
-        ok = self._logins.pop(0) if self._logins else True
-        self.cookie = f"cookie{self.login_calls}" if ok else None
-        return ok
+    async def sign_out(self):
+        self.sign_outs += 1
+        self.signed_in = False
 
     async def projects(self):
         return self._rooms
 
+    async def email(self, project_id):
+        return f"me@{project_id}"
+
     async def call(self, function, *args):
-        if function is cocat_rs.create_project:
+        if function is cocat_rs.raw.create_project:
             if args[0] == "refused":
                 raise cocat_rs.Forbidden("no")
             return cocat_rs.ProjectInfo("new-id", args[0], "owner")
@@ -48,8 +66,8 @@ class RecordingRoom:
     def __getattr__(self, name):
         return getattr(self._room, name)
 
-    def connect(self, url, cookie, credentials=None):
-        self.connected_with = (url, cookie, credentials)
+    def connect(self, url, cookie):
+        self.connected_with = (url, cookie)
 
 
 ROOMS = [cocat_rs.ProjectInfo("b", "Team", "viewer"),
@@ -96,7 +114,7 @@ def test_connect_lists_rooms_with_personal_first(make_provider):
     assert folders == [["a"], ["b"]]
     assert p.folder_display_name(["a"]) == "My catalogues (default)"
     assert p.folder_display_name(["b"]) == "Team (read-only)"
-    assert [a.name for a in p.actions()] == ["Disconnect", "New project…", "Open CoCat in browser"]
+    assert [a.name for a in p.actions()] == ["Disconnect", "Sign out", "New project…", "Open CoCat in browser"]
     assert [a.name for a in p.folder_actions(["a"])] == ["Join", "Sharing…", "Open in browser"]
 
 
@@ -116,12 +134,47 @@ def test_without_an_own_project_the_first_one_is_the_default(make_provider):
     assert p.folder_display_name(["c"]) == "Other"
 
 
-def test_connect_failure_emits_one_error_and_stays_disconnected(make_provider):
-    p = make_provider(FakeSession(logins=[False]))
+def test_without_a_sign_in_connect_says_how_and_offers_sign_in(make_provider):
+    p = make_provider(FakeSession(signed_in=False))
     errors = []
     p.error_occurred.connect(errors.append)
     assert run(p.connect()) is False
-    assert len(errors) == 1 and [a.name for a in p.actions()] == ["Connect", "Open CoCat in browser"]
+    assert len(errors) == 1 and "Sign in" in errors[0]
+    assert [a.name for a in p.actions()] == ["Sign in…", "Open CoCat in browser"]
+
+
+def test_the_author_is_the_signed_in_email(make_provider):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    assert p._author == "me@a"
+
+
+def test_sign_in_opens_the_browser_then_connects(make_provider, monkeypatch):
+    opened_urls = []
+    monkeypatch.setattr(provider_module, "open_url", opened_urls.append)
+    p = make_provider(FakeSession(signed_in=False, rooms=ROOMS))
+    assert run(p.sign_in()) is True
+    assert opened_urls == [FakeSignIn.url]
+    assert [a.name for a in p.actions()][0] == "Disconnect"
+
+
+def test_a_denied_sign_in_is_reported_and_stays_signed_out(make_provider, monkeypatch):
+    monkeypatch.setattr(provider_module, "open_url", lambda url: None)
+    p = make_provider(FakeSession(signed_in=False, rooms=ROOMS, sign_in_answer="denied"))
+    errors = []
+    p.error_occurred.connect(errors.append)
+    assert run(p.sign_in()) is False
+    assert errors == ["The sign-in was denied."]
+    assert [a.name for a in p.actions()] == ["Sign in…", "Open CoCat in browser"]
+
+
+def test_sign_out_disconnects_and_forgets_the_sign_in(make_provider):
+    session = FakeSession(rooms=ROOMS)
+    p = make_provider(session)
+    run(p.connect())
+    run(p.sign_out())
+    assert session.sign_outs == 1
+    assert [a.name for a in p.actions()] == ["Sign in…", "Open CoCat in browser"]
 
 
 def test_join_room_opens_local_copy_and_connects(make_provider, opened, tmp_path):
@@ -135,7 +188,7 @@ def test_join_room_opens_local_copy_and_connects(make_provider, opened, tmp_path
         await p.join_room("a")
     run(go())
     assert [c.name for c in p.catalogs()] == ["kept"]
-    assert opened["a"].connected_with == ("https://h", "cookie1", ("u", "p"))
+    assert opened["a"].connected_with == ("https://h", "token")
     assert [a.name for a in p.folder_actions(["a"])] == ["Leave", "Sharing…", "Open in browser"]
     assert p.create_catalog("n").path == ["a"]
 
@@ -158,7 +211,7 @@ def test_leave_room_flushes_pending_ranges_first(make_provider, opened, tmp_path
     assert p.catalogs() == []
 
 
-def test_unauthorized_is_reported_once_per_room_without_logging_in_again(make_provider, opened):
+def test_an_ended_sign_in_is_reported_once_and_signs_out(make_provider, opened):
     session = FakeSession(rooms=ROOMS)
     p = make_provider(session)
     errors = []
@@ -169,8 +222,11 @@ def test_unauthorized_is_reported_once_per_room_without_logging_in_again(make_pr
         await p.join_room("a")
         p.room_status_changed("a", "unauthorized")
         p.room_status_changed("a", "unauthorized")
+        await asyncio.sleep(0)
     run(go())
-    assert session.login_calls == 1 and len(errors) == 1
+    assert len(errors) == 1 and "Sign in" in errors[0]
+    assert session.sign_outs == 1 and p.catalogs() == []
+    assert [a.name for a in p.actions()] == ["Sign in…", "Open CoCat in browser"]
 
 
 def test_disconnect_leaves_rooms_and_folders(make_provider, opened):
@@ -184,7 +240,7 @@ def test_disconnect_leaves_rooms_and_folders(make_provider, opened):
     p.folder_removed.connect(removed.append)
     p.disconnect()
     assert p.catalogs() == [] and sorted(removed) == [["a"], ["b"]]
-    assert [a.name for a in p.actions()] == ["Connect", "Open CoCat in browser"]
+    assert [a.name for a in p.actions()] == ["Connect", "Sign out", "Open CoCat in browser"]
 
 
 def test_projects_listing_failure_is_a_connect_failure(make_provider):
@@ -197,7 +253,7 @@ def test_projects_listing_failure_is_a_connect_failure(make_provider):
     errors = []
     p.error_occurred.connect(errors.append)
     assert run(p.connect()) is False
-    assert len(errors) == 1 and [a.name for a in p.actions()] == ["Connect", "Open CoCat in browser"]
+    assert len(errors) == 1 and [a.name for a in p.actions()] == ["Connect", "Sign out", "Open CoCat in browser"]
 
 
 def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, monkeypatch):
@@ -207,7 +263,7 @@ def test_join_failure_reports_and_leaves_nothing_behind(make_provider, opened, m
 
     async def go():
         await p.connect()
-        monkeypatch.setattr(RecordingRoom, "connect", lambda self, url, cookie, credentials=None: (_ for _ in ()).throw(RuntimeError("bad url")))
+        monkeypatch.setattr(RecordingRoom, "connect", lambda self, url, cookie: (_ for _ in ()).throw(RuntimeError("bad url")))
         await p.join_room("a")
     run(go())
     assert len(errors) == 1

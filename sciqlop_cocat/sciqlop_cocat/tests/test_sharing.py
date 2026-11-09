@@ -21,9 +21,9 @@ class FakeSession:
     def __init__(self, refuse=(), projects=OWNED):
         self.calls = []
         self._refuse = set(refuse)
-        self._answers = {cocat_rs.members: MEMBERS, cocat_rs.invitations: INVITATIONS,
-                         cocat_rs.project_groups: GROUPS, cocat_rs.projects: projects,
-                         cocat_rs.invite: {"id": 8, "token": "t", "link": "https://h/ui/invitation#t"}}
+        self._answers = {cocat_rs.raw.members: MEMBERS, cocat_rs.raw.invitations: INVITATIONS,
+                         cocat_rs.raw.project_groups: GROUPS, cocat_rs.raw.projects: projects,
+                         cocat_rs.raw.invite: {"id": 8, "token": "t", "link": "https://h/ui/invitation#t"}}
 
     async def call(self, function, *args, **kwargs):
         self.calls.append((function.__name__, args, kwargs))

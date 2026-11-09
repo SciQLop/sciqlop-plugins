@@ -7,8 +7,11 @@ import os
 import socket
 import subprocess
 import time
+import urllib.parse
+import urllib.request
 import uuid
 
+import cocat_rs
 import pytest
 
 from SciQLop.components.catalogs import CatalogEvent, CatalogRegistry
@@ -22,7 +25,14 @@ pytestmark = [
 ]
 
 EMAIL = "scientist@example.org"
-PASSWORD = "hunter2"
+PASSWORD = "quartz-magnetopause-1987"  # the server refuses guessable passwords
+
+
+def _signed_in(url: str) -> Session:
+    """A password sign-in: it lasts while Python runs, and nothing goes to the keyring."""
+    client = cocat_rs.Client(url)
+    client.login(EMAIL, PASSWORD)
+    return Session(url, client)
 
 
 def _free_port() -> int:
@@ -82,7 +92,7 @@ def _named(provider, name):
 
 def test_two_providers_see_each_other(qapp, server, tmp_path):
     url, room_id = server
-    providers = [CocatRsProvider(author=EMAIL, session=Session(url, lambda: (EMAIL, PASSWORD)),
+    providers = [CocatRsProvider(author=EMAIL, session=_signed_in(url),
                                  cache_dir=tmp_path / name) for name in ("a", "b")]
     a, b = providers
 
@@ -115,9 +125,9 @@ def test_two_providers_see_each_other(qapp, server, tmp_path):
 
 def test_joining_a_room_shows_what_the_server_already_holds(qapp, server, tmp_path):
     url, room_id = server
-    seed = CocatRsProvider(author=EMAIL, session=Session(url, lambda: (EMAIL, PASSWORD)),
+    seed = CocatRsProvider(author=EMAIL, session=_signed_in(url),
                            cache_dir=tmp_path / "seed")
-    late = CocatRsProvider(author=EMAIL, session=Session(url, lambda: (EMAIL, PASSWORD)),
+    late = CocatRsProvider(author=EMAIL, session=_signed_in(url),
                            cache_dir=tmp_path / "late")
 
     async def scenario():
@@ -145,7 +155,7 @@ def test_joining_a_room_shows_what_the_server_already_holds(qapp, server, tmp_pa
 def test_a_new_project_can_be_shared_by_link(qapp, server, tmp_path):
     from sciqlop_cocat.sharing import ProjectSharing
     url, _ = server
-    session = Session(url, lambda: (EMAIL, PASSWORD))
+    session = _signed_in(url)
     provider = CocatRsProvider(author=EMAIL, session=session, cache_dir=tmp_path / "cache")
 
     async def scenario():
@@ -167,3 +177,48 @@ def test_a_new_project_can_be_shared_by_link(qapp, server, tmp_path):
         await provider.close()
 
     asyncio.run(scenario())
+
+
+@pytest.fixture
+def no_keyring():
+    """cocat-rs then keeps the browser sign-in in memory, away from the real keyring."""
+    import keyring
+    import keyring.backends.fail
+    previous = keyring.get_keyring()
+    keyring.set_keyring(keyring.backends.fail.Keyring())
+    yield
+    keyring.set_keyring(previous)
+
+
+def _allow_in_browser(url: str, code: str) -> None:
+    cookie = cocat_rs.raw.login(url, EMAIL, PASSWORD)
+    form = urllib.parse.urlencode({"code": code, "decision": "allow"}).encode()
+    request = urllib.request.Request(f"{url}/ui/connect", data=form,
+                                     headers={"Cookie": f"fastapiusersauth={cookie}"})
+    with urllib.request.urlopen(request) as response:
+        assert b"is signed in" in response.read()
+
+
+def test_signing_in_through_the_browser_connects_as_the_account(qapp, server, tmp_path, no_keyring,
+                                                                monkeypatch):
+    from sciqlop_cocat import provider as provider_module
+    url, room_id = server
+    session = Session(url)
+    provider = CocatRsProvider(session=session, cache_dir=tmp_path / "cache")
+    monkeypatch.setattr(provider_module, "open_url",
+                        lambda link: _allow_in_browser(url, urllib.parse.parse_qs(
+                            urllib.parse.urlparse(link).query)["code"][0]))
+
+    async def scenario():
+        assert not session.signed_in
+        assert await provider.sign_in()
+        assert room_id in provider._room_infos
+        assert provider._author == EMAIL
+        await provider.sign_out()
+        assert not session.signed_in
+
+    try:
+        with pytest.warns(UserWarning, match="no keyring"):
+            asyncio.run(scenario())
+    finally:
+        CatalogRegistry.instance()._forget_for_tests(provider)
