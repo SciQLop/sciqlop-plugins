@@ -62,6 +62,9 @@ aren't errors:
 - "the server cannot be reached: showing your projects from the last session";
 - "you no longer have access to project X".
 
+It would also confirm what today passes silently, such as "3 catalogues moved into My catalogues"
+after the first sign-in.
+
 Both are shown as errors.
 
 **Change.** Add `notice = Signal(str)`, shown like `provider_error` but as information. For
