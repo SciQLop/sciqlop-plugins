@@ -117,6 +117,8 @@ def _default_project(infos) -> str | None:
 
 
 class CocatRsProvider(CatalogProvider):
+    NAME = PROVIDER_NAME
+    DESCRIPTION = "Catalogs edited live with collaborators, through cocat-rs."
     def __init__(self, author: str = "SciQLop", session=None, cache_dir: Path | None = None,
                  parent: QObject | None = None):
         self._author = author
@@ -142,8 +144,7 @@ class CocatRsProvider(CatalogProvider):
         self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
         self._remembered = Remembered(cache_dir)
         self._offline = False                  # the projects shown are the last session's
-        super().__init__(name=PROVIDER_NAME, parent=parent,
-                         description="Catalogs edited live with collaborators, through cocat-rs.")
+        super().__init__(name=self.NAME, parent=parent, description=self.DESCRIPTION)
         self._range_timer = QTimer(self)
         self._range_timer.setSingleShot(True)
         self._range_timer.setInterval(RANGE_DEBOUNCE_MS)
@@ -370,12 +371,14 @@ class CocatRsProvider(CatalogProvider):
         try:
             self.attach_room(room_id, room, self._room_infos[room_id].role)
             self.listen_room(room_id)
-            room.connect(self._session.url, self._session.cookie)
+            self._go_online(room_id, room)
         except Exception as error:
             self.detach_room(room_id)
             room.close()
             self.error_occurred.emit(f"Cannot join project '{room_id}': {error}")
-            return
+
+    def _go_online(self, room_id: str, room) -> None:
+        room.connect(self._session.url, self._session.cookie)
         if not self._offline:  # offline, the message about the last session already says why
             self._watch_for_stall(room_id)
 

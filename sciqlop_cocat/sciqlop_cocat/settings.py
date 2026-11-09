@@ -16,3 +16,7 @@ class CocatRsSettings(ConfigEntry):
         description="CoCat server URL",
         json_schema_extra={"advanced": True},
     )
+    local_projects: bool = Field(
+        default=True,
+        description="Also show 'Local (cocat-rs)': catalogues kept on this computer only (restart SciQLop to apply)",
+    )
