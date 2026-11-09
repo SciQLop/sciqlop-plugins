@@ -195,9 +195,31 @@ class CocatRsProvider(CatalogProvider):
         previous, self._status[room_id] = self._status.get(room_id), value
         self.status_changed.emit()
         if value == "unauthorized" and previous != value:
+            asyncio.ensure_future(self._recheck_access(room_id))
+
+    async def _recheck_access(self, room_id: str) -> None:
+        """The server closed the project's socket: the sign-in ended, or the person's access to
+        this project changed (new role, or removed). Asking the server tells which."""
+        infos = await self._session.projects()
+        if not self._session.signed_in:
             self.error_occurred.emit(f"CoCat ended the sign-in to {self._session.url}: "
                                      f"right-click {PROVIDER_NAME} > Sign in…")
-            asyncio.ensure_future(self.sign_out())
+            self.disconnect()
+            return
+        if infos is None:
+            self.error_occurred.emit(f"Cannot check your access to CoCat project '{room_id}'")
+            return
+        info = next((i for i in infos if i.id == room_id), None)
+        name = self.folder_display_name([room_id])
+        self.leave_room(room_id)
+        if info is None:
+            self._room_infos.pop(room_id, None)
+            self.folder_removed.emit([room_id])
+            self.error_occurred.emit(f"You no longer have access to the CoCat project {name}")
+            return
+        self._room_infos[room_id] = info
+        await self.join_room(room_id)
+        self.status_changed.emit()
 
     # ---- server connection ----
 

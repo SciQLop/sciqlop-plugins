@@ -25,13 +25,14 @@ pytestmark = [
 ]
 
 EMAIL = "scientist@example.org"
+COLLEAGUE = "colleague@example.org"  # an editor of the owner's project
 PASSWORD = "quartz-magnetopause-1987"  # the server refuses guessable passwords
 
 
-def _signed_in(url: str) -> Session:
+def _signed_in(url: str, email: str = EMAIL) -> Session:
     """A password sign-in: it lasts while Python runs, and nothing goes to the keyring."""
     client = cocat_rs.Client(url)
-    client.login(EMAIL, PASSWORD)
+    client.login(email, PASSWORD)
     return Session(url, client)
 
 
@@ -65,6 +66,8 @@ def server(tmp_path):
 
     run("create-user", "--email", EMAIL, "--password", PASSWORD)
     run("create-room", "--owner", EMAIL, "--room-id", room_id, "--name", "Personal")
+    run("create-user", "--email", COLLEAGUE, "--password", PASSWORD)
+    run("add-user-to-room", "--email", COLLEAGUE, "--room_id", room_id, "--role", "editor")
     port = _free_port()
     process = subprocess.Popen(
         [binary, "serve", "--host", "127.0.0.1", "--port", str(port),
@@ -222,3 +225,33 @@ def test_signing_in_through_the_browser_connects_as_the_account(qapp, server, tm
             asyncio.run(scenario())
     finally:
         CatalogRegistry.instance()._forget_for_tests(provider)
+
+
+def test_an_editor_demoted_while_joined_can_no_longer_edit(qapp, server, tmp_path):
+    from SciQLop.components.catalogs import Capability
+    url, room_id = server
+    owner = _signed_in(url)
+    colleague = CocatRsProvider(session=_signed_in(url, COLLEAGUE), cache_dir=tmp_path / "colleague")
+
+    async def scenario():
+        assert await colleague.connect()
+        await colleague.join_room(room_id)
+        await _until(lambda: colleague.room_status(room_id) == "synced")
+        catalog = colleague.create_catalog("shared", [room_id])
+        assert Capability.EDIT_EVENTS in colleague.capabilities(catalog)
+
+        members = await owner.call(cocat_rs.raw.members, room_id)
+        [colleague_id] = [m["user_id"] for m in members if m["email"] == COLLEAGUE]
+        await owner.call(cocat_rs.raw.set_role, room_id, colleague_id, "viewer")
+
+        await _until(lambda: colleague._roles.get(room_id) == "viewer")
+        [catalog] = colleague.catalogs()
+        assert colleague.capabilities(catalog) == set()
+        assert colleague._session.signed_in
+        assert colleague.folder_display_name([room_id]).endswith("(read-only)")
+        await colleague.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        CatalogRegistry.instance()._forget_for_tests(colleague)

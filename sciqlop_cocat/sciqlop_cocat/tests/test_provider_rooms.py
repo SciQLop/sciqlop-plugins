@@ -43,6 +43,8 @@ class FakeSession:
         self.signed_in = False
 
     async def projects(self):
+        if not self.signed_in:  # the real session forgets a refused token
+            return None
         return self._rooms
 
     async def email(self, project_id):
@@ -211,6 +213,11 @@ def test_leave_room_flushes_pending_ranges_first(make_provider, opened, tmp_path
     assert p.catalogs() == []
 
 
+async def _settle():
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
 def test_an_ended_sign_in_is_reported_once_and_signs_out(make_provider, opened):
     session = FakeSession(rooms=ROOMS)
     p = make_provider(session)
@@ -220,13 +227,50 @@ def test_an_ended_sign_in_is_reported_once_and_signs_out(make_provider, opened):
     async def go():
         await p.connect()
         await p.join_room("a")
+        session.signed_in = False  # what the server answers once the token is revoked
         p.room_status_changed("a", "unauthorized")
         p.room_status_changed("a", "unauthorized")
-        await asyncio.sleep(0)
+        await _settle()
     run(go())
     assert len(errors) == 1 and "Sign in" in errors[0]
-    assert session.sign_outs == 1 and p.catalogs() == []
+    assert p.catalogs() == []
     assert [a.name for a in p.actions()] == ["Sign in…", "Open CoCat in browser"]
+
+
+def test_a_role_change_rejoins_the_project_with_the_new_role(make_provider, opened, tmp_path):
+    session = FakeSession(rooms=[cocat_rs.ProjectInfo("a", "Mine", "editor", personal=True)])
+    p = make_provider(session)
+
+    async def go():
+        await p.connect()
+        await p.join_room("a")
+        p.create_catalog("kept", ["a"])
+        session._rooms = [cocat_rs.ProjectInfo("a", "Mine", "viewer", personal=True)]
+        p.room_status_changed("a", "unauthorized")  # the server closes the socket on a role change
+        await _settle()
+    run(go())
+    [catalog] = p.catalogs()
+    assert catalog.name == "kept" and p.capabilities(catalog) == set()
+    assert p.folder_display_name(["a"]) == "Mine (read-only)"
+    assert session.signed_in and [a.name for a in p.actions()][0] == "Disconnect"
+
+
+def test_a_project_you_were_removed_from_leaves_the_tree(make_provider, opened):
+    session = FakeSession(rooms=ROOMS)
+    p = make_provider(session)
+    removed, errors = [], []
+    p.folder_removed.connect(removed.append)
+    p.error_occurred.connect(errors.append)
+
+    async def go():
+        await p.connect()
+        await p.join_room("a")
+        session._rooms = [ROOMS[0]]
+        p.room_status_changed("a", "unauthorized")
+        await _settle()
+    run(go())
+    assert removed == [["a"]] and p.catalogs() == []
+    assert len(errors) == 1 and "no longer" in errors[0]
 
 
 def test_disconnect_leaves_rooms_and_folders(make_provider, opened):
