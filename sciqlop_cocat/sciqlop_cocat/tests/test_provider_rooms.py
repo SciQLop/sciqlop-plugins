@@ -47,8 +47,8 @@ class FakeSession:
             return None
         return self._rooms
 
-    async def email(self, project_id):
-        return f"me@{project_id}"
+    async def email(self):
+        return "me@h"
 
     async def call(self, function, *args):
         if function is cocat_rs.raw.create_project:
@@ -148,7 +148,7 @@ def test_without_a_sign_in_connect_says_how_and_offers_sign_in(make_provider):
 def test_the_author_is_the_signed_in_email(make_provider):
     p = make_provider(FakeSession(rooms=ROOMS))
     run(p.connect())
-    assert p._author == "me@a"
+    assert p._author == "me@h"
 
 
 def test_sign_in_opens_the_browser_then_connects(make_provider, monkeypatch):
@@ -227,17 +227,16 @@ def test_an_ended_sign_in_is_reported_once_and_signs_out(make_provider, opened):
     async def go():
         await p.connect()
         await p.join_room("a")
-        session.signed_in = False  # what the server answers once the token is revoked
         p.room_status_changed("a", "unauthorized")
         p.room_status_changed("a", "unauthorized")
         await _settle()
     run(go())
     assert len(errors) == 1 and "Sign in" in errors[0]
-    assert p.catalogs() == []
+    assert session.sign_outs == 1 and p.catalogs() == []
     assert [a.name for a in p.actions()] == ["Sign in…", "Open CoCat in browser"]
 
 
-def test_a_role_change_rejoins_the_project_with_the_new_role(make_provider, opened, tmp_path):
+def test_a_role_change_makes_the_project_read_only(make_provider, opened):
     session = FakeSession(rooms=[cocat_rs.ProjectInfo("a", "Mine", "editor", personal=True)])
     p = make_provider(session)
 
@@ -245,14 +244,39 @@ def test_a_role_change_rejoins_the_project_with_the_new_role(make_provider, open
         await p.connect()
         await p.join_room("a")
         p.create_catalog("kept", ["a"])
-        session._rooms = [cocat_rs.ProjectInfo("a", "Mine", "viewer", personal=True)]
-        p.room_status_changed("a", "unauthorized")  # the server closes the socket on a role change
-        await _settle()
+        opened["a"].role = "viewer"  # cocat-rs reconnects at once and learns the new role
+        p.room_status_changed("a", "connecting")
+        p.room_status_changed("a", "synced")
     run(go())
     [catalog] = p.catalogs()
     assert catalog.name == "kept" and p.capabilities(catalog) == set()
     assert p.folder_display_name(["a"]) == "Mine (read-only)"
-    assert session.signed_in and [a.name for a in p.actions()][0] == "Disconnect"
+    assert session.sign_outs == 0 and [a.name for a in p.actions()][0] == "Disconnect"
+
+
+def test_a_promotion_makes_the_project_writable(make_provider, opened):
+    p = make_provider(FakeSession(rooms=ROOMS))
+
+    async def go():
+        await p.connect()
+        await p.join_room("b")
+        opened["b"].role = "editor"
+        p.room_status_changed("b", "synced")
+    run(go())
+    assert p.folder_display_name(["b"]) == "Team"
+    assert p.create_catalog("new", ["b"]).path == ["b"]
+
+
+def test_the_listener_passes_a_new_role_on(make_provider, opened):
+    from sciqlop_cocat.remote import RoomListener
+    p = make_provider(FakeSession(rooms=ROOMS))
+
+    async def go():
+        await p.connect()
+        await p.join_room("a")
+        RoomListener(p, "a").role("viewer")
+    run(go())
+    assert p.folder_display_name(["a"]) == "My catalogues (read-only)"
 
 
 def test_a_project_you_were_removed_from_leaves_the_tree(make_provider, opened):
@@ -265,12 +289,11 @@ def test_a_project_you_were_removed_from_leaves_the_tree(make_provider, opened):
     async def go():
         await p.connect()
         await p.join_room("a")
-        session._rooms = [ROOMS[0]]
-        p.room_status_changed("a", "unauthorized")
-        await _settle()
+        p.room_status_changed("a", "no_access")
     run(go())
     assert removed == [["a"]] and p.catalogs() == []
     assert len(errors) == 1 and "no longer" in errors[0]
+    assert "a" not in p._room_infos and session.sign_outs == 0
 
 
 def test_disconnect_leaves_rooms_and_folders(make_provider, opened):

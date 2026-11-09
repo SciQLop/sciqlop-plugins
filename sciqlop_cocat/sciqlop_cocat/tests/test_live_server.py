@@ -255,3 +255,30 @@ def test_an_editor_demoted_while_joined_can_no_longer_edit(qapp, server, tmp_pat
         asyncio.run(scenario())
     finally:
         CatalogRegistry.instance()._forget_for_tests(colleague)
+
+
+def test_a_member_removed_while_joined_loses_the_project_but_stays_signed_in(qapp, server, tmp_path):
+    url, room_id = server
+    owner = _signed_in(url)
+    colleague = CocatRsProvider(session=_signed_in(url, COLLEAGUE), cache_dir=tmp_path / "colleague")
+    errors = []
+    colleague.error_occurred.connect(errors.append)
+
+    async def scenario():
+        assert await colleague.connect()
+        await colleague.join_room(room_id)
+        await _until(lambda: colleague.room_status(room_id) == "synced")
+
+        members = await owner.call(cocat_rs.raw.members, room_id)
+        [colleague_id] = [m["user_id"] for m in members if m["email"] == COLLEAGUE]
+        await owner.call(cocat_rs.raw.remove_member, room_id, colleague_id)
+
+        await _until(lambda: room_id not in colleague._room_infos)
+        assert colleague._session.signed_in and colleague.catalogs() == []
+        assert any("no longer" in e for e in errors)
+        await colleague.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        CatalogRegistry.instance()._forget_for_tests(colleague)

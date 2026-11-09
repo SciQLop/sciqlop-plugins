@@ -34,7 +34,8 @@ Needs a CoCat server that speaks the cocat-rs protocol (cocat-dev does; the prod
 - Deleting an event or catalogue moves it to the project's trash; another cocat-rs client can
   restore it.
 - A project where you are a viewer is read-only, and shows "(read-only)" in the tree. The
-  server ignores a viewer's edits anyway.
+  server ignores a viewer's edits anyway. When an owner changes your role, the project
+  follows at once; when they remove you, it leaves the tree.
 - A SciQLop rating (1 to 10) is stored as the event's confidence (rating / 10).
 - A smart catalogue (one with a rule) is read-only here: its events follow the rule and
   refresh after any edit in the project. Merged intervals it computes show up as events but are

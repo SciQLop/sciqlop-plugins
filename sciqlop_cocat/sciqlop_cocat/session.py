@@ -49,8 +49,5 @@ class Session:
             log.error("Cannot list CoCat projects at %s: %s", self.url, error)
             return None
 
-    async def email(self, project_id: str) -> str | None:
-        """The signed-in account's email, read from a project's members: cocat-rs gives only its id."""
-        account, members = await asyncio.gather(self.call(cocat_rs.raw.account_id),
-                                                self.call(cocat_rs.raw.members, project_id))
-        return next((m["email"] for m in members if m["user_id"] == account), None)
+    async def email(self) -> str:
+        return (await self.call(cocat_rs.raw.account))["email"]

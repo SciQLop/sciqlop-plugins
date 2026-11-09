@@ -194,32 +194,43 @@ class CocatRsProvider(CatalogProvider):
     def room_status_changed(self, room_id: str, value: str) -> None:
         previous, self._status[room_id] = self._status.get(room_id), value
         self.status_changed.emit()
-        if value == "unauthorized" and previous != value:
-            asyncio.ensure_future(self._recheck_access(room_id))
+        if value == previous:
+            return
+        if value == "synced":
+            self.room_role_changed(room_id, self._rooms[room_id].role)
+        elif value == "no_access":
+            self._lose_project(room_id)
+        elif value == "unauthorized":
+            asyncio.ensure_future(self._sign_in_ended())
 
-    async def _recheck_access(self, room_id: str) -> None:
-        """The server closed the project's socket: the sign-in ended, or the person's access to
-        this project changed (new role, or removed). Asking the server tells which."""
-        infos = await self._session.projects()
-        if not self._session.signed_in:
-            self.error_occurred.emit(f"CoCat ended the sign-in to {self._session.url}: "
-                                     f"right-click {PROVIDER_NAME} > Sign in…")
-            self.disconnect()
+    def room_role_changed(self, room_id: str, role: str | None) -> None:
+        """An owner changed the person's role: cocat-rs reconnected and learned it. SciQLop reads
+        capabilities only when a catalogue appears, so the project's catalogues are wrapped again."""
+        if room_id not in self._rooms or role is None or role == self._roles.get(room_id):
             return
-        if infos is None:
-            self.error_occurred.emit(f"Cannot check your access to CoCat project '{room_id}'")
-            return
-        info = next((i for i in infos if i.id == room_id), None)
+        self._roles[room_id] = role
+        info = self._room_infos.get(room_id)
+        if info is not None:
+            self._room_infos[room_id] = cocat_rs.ProjectInfo(
+                info.id, info.name, role, personal=info.personal,
+                editors_can_share=info.editors_can_share)
+        for catalog in self._catalogs_of(room_id):
+            self._forget_catalog(catalog)
+        for cocat_cat in self._rooms[room_id].catalogues():
+            self._wrap_catalogue(room_id, cocat_cat)
+        self.status_changed.emit()
+
+    def _lose_project(self, room_id: str) -> None:
         name = self.folder_display_name([room_id])
         self.leave_room(room_id)
-        if info is None:
-            self._room_infos.pop(room_id, None)
-            self.folder_removed.emit([room_id])
-            self.error_occurred.emit(f"You no longer have access to the CoCat project {name}")
-            return
-        self._room_infos[room_id] = info
-        await self.join_room(room_id)
-        self.status_changed.emit()
+        self._room_infos.pop(room_id, None)
+        self.folder_removed.emit([room_id])
+        self.error_occurred.emit(f"You no longer have access to the CoCat project {name}")
+
+    async def _sign_in_ended(self) -> None:
+        self.error_occurred.emit(f"CoCat ended the sign-in to {self._session.url}: "
+                                 f"right-click {PROVIDER_NAME} > Sign in…")
+        await self.sign_out()
 
     # ---- server connection ----
 
@@ -250,7 +261,7 @@ class CocatRsProvider(CatalogProvider):
 
     async def _signed_in_email(self) -> str | None:
         try:
-            return await self._session.email(self._default_room_id)
+            return await self._session.email()
         except Exception as error:
             log.warning("Cannot read the CoCat account's email: %s", error)
             return None
@@ -265,8 +276,7 @@ class CocatRsProvider(CatalogProvider):
             self.error_occurred.emit(f"Cannot list CoCat projects at {self._session.url}")
             return False
         self._default_room_id = _default_project(infos)
-        if self._default_room_id is not None:
-            self._author = await self._signed_in_email() or self._author
+        self._author = await self._signed_in_email() or self._author
         infos = sorted(infos, key=lambda i: i.id != self._default_room_id)
         self._room_infos = {info.id: info for info in infos}
         self._connected = True

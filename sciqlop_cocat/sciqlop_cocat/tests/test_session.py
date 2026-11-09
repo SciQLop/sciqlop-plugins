@@ -76,12 +76,10 @@ def test_projects_failure_is_none(monkeypatch):
     assert asyncio.run(Session("https://h", FakeClient()).projects()) is None
 
 
-def test_email_is_the_signed_in_account_among_the_members(monkeypatch):
-    monkeypatch.setattr(cocat_rs.raw, "account_id", lambda url, cookie: "u2")
-    monkeypatch.setattr(cocat_rs.raw, "members", lambda url, cookie, pid: [
-        {"user_id": "u1", "email": "a@x.org", "role": "owner"},
-        {"user_id": "u2", "email": "me@x.org", "role": "editor"}])
-    assert asyncio.run(Session("https://h", FakeClient()).email("p")) == "me@x.org"
+def test_email_is_the_signed_in_account(monkeypatch):
+    monkeypatch.setattr(cocat_rs.raw, "account", lambda url, cookie: {
+        "id": "u2", "email": "me@x.org", "is_curator": False})
+    assert asyncio.run(Session("https://h", FakeClient()).email()) == "me@x.org"
 
 
 def test_sign_out_forgets_the_token():

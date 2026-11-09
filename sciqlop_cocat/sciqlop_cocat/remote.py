@@ -167,3 +167,6 @@ class RoomListener:
 
     def status(self, value):
         self._provider.room_status_changed(self._room_id, value)
+
+    def role(self, value):
+        self._provider.room_role_changed(self._room_id, value)
