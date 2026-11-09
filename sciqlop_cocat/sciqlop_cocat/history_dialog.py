@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QVBoxLayout,
 )
 
-from .history import ProjectHistory, Version
+from .history import ProjectHistory, Version, when_text
 from .sharing_dialog import _row, _settle, _table, describe
 
 COLUMNS = ["When", "Who", "Name", "Changes"]
@@ -98,7 +98,7 @@ class HistoryDialog(QDialog):
 
     def _restore_selected(self) -> None:
         version = self._selected()
-        if version and confirm(self, "Restore", f"Restore version {version.id} ({version.when:%Y-%m-%d %H:%M})? "
+        if version and confirm(self, "Restore", f"Restore version {version.id} ({when_text(version.when)})? "
                                                 "Later changes stay in the history."):
             self.restore(version)
 
@@ -120,7 +120,7 @@ class HistoryDialog(QDialog):
         self._versions = versions
         self._table.setRowCount(len(versions))
         for row, version in enumerate(versions):
-            for column, text in enumerate((f"{version.when:%Y-%m-%d %H:%M}", version.who, version.name,
+            for column, text in enumerate((when_text(version.when), version.who, version.name,
                                            version.changes)):
                 self._table.setItem(row, column, QTableWidgetItem(text))
         if not versions:

@@ -4,7 +4,7 @@ import cocat_rs
 
 from sciqlop_cocat.history import ProjectHistory, describe_changes, version_of
 
-ENTRY = {"id": 3, "ended_ms": 1794239566259, "author_email": "a@x.org", "name": None,
+ENTRY = {"id": 3, "ended_ms": 1794239566259, "started_ms": 1794239566259, "author_email": "a@x.org", "name": None,
          "auto_name": "Tuesday edits", "events_added": 2, "events_changed": 1, "events_removed": 0,
          "rules_changed": [], "catalogues": ["c1"], "restored_from": None}
 
@@ -44,3 +44,9 @@ def test_calls_name_the_project_and_the_catalogue():
     assert session.calls == [(cocat_rs.raw.history, "p", "c1"), (cocat_rs.raw.restore, "p", 3, "c1"),
                              (cocat_rs.raw.name_version, "p", 3, None),
                              (cocat_rs.raw.copy_version, "p", 3, "trial")]
+
+
+def test_a_version_still_open_has_no_end_time():
+    open_version = version_of({**ENTRY, "ended_ms": None})
+    assert open_version.when == version_of(ENTRY).when  # started_ms is the same in ENTRY
+    assert version_of({**ENTRY, "ended_ms": None, "started_ms": None}).when is None

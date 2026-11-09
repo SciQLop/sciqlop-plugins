@@ -13,7 +13,7 @@ import cocat_rs
 @dataclass(frozen=True)
 class Version:
     id: int
-    when: datetime
+    when: datetime | None  # None for a version the server has not closed and has no start for
     who: str
     name: str
     changes: str
@@ -36,8 +36,18 @@ def describe_changes(entry: dict) -> str:
     return ", ".join(parts) or "no change"
 
 
+def _when(entry: dict) -> datetime | None:
+    """A version still being written has no end yet: its start stands in."""
+    ms = entry.get("ended_ms") or entry.get("started_ms")
+    return datetime.fromtimestamp(ms / 1000) if ms else None
+
+
+def when_text(when: datetime | None) -> str:
+    return f"{when:%Y-%m-%d %H:%M}" if when is not None else ""
+
+
 def version_of(entry: dict) -> Version:
-    return Version(id=entry["id"], when=datetime.fromtimestamp(entry["ended_ms"] / 1000),
+    return Version(id=entry["id"], when=_when(entry),
                    who=entry.get("author_email") or "", name=entry.get("name") or entry.get("auto_name") or "",
                    changes=describe_changes(entry))
 
