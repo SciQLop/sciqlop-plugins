@@ -1,4 +1,4 @@
-"""The questions import and export ask: which file, in which format, and for TFCat which band."""
+"""The questions the plugin asks: which file and format, which band for TFCat, which item of a list."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -38,3 +38,11 @@ def ask_value_range(axis: tuple[str, str] | None) -> tuple[float, float] | None:
         f"TFCat draws each event as an area. Some events have no shape:\n"
         f"give the {quantity} band to draw them over, as 'low, high' in {unit}:")
     return parse_value_range(text) if ok else None
+
+
+def ask_choice(title: str, label: str, items: list[str]) -> int | None:
+    """The index of the chosen item."""
+    if not items:
+        return None
+    item, ok = QInputDialog.getItem(QApplication.activeWindow(), title, label, items, 0, False)
+    return items.index(item) if ok else None

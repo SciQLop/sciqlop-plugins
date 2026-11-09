@@ -58,6 +58,10 @@ class FakeSession:
                 raise cocat_rs.Forbidden("no")
             return cocat_rs.ProjectInfo("new-id", args[0], "owner")
         self.calls.append((function.__name__, *args, *kwargs.values()))
+        if function is cocat_rs.raw.public_catalogues:
+            return PUBLIC
+        if function is cocat_rs.raw.copy_public_catalogue:
+            return {"project_id": args[1] or "copy-id", "name": "Bow shocks", "catalogue": "u1"}
 
 
 class RecordingRoom:
@@ -78,7 +82,9 @@ class RecordingRoom:
 
 
 PROJECT_ACTIONS = ["Leave", "Save version…", "History…", "Sharing…", "Import…", "Import tscat catalogues", "Open in browser"]
-CONNECTED_ACTIONS = ["Sign out", "New project…", "Open CoCat in browser"]
+CONNECTED_ACTIONS = ["Sign out", "New project…", "Copy a public catalogue…", "Open CoCat in browser"]
+PUBLIC = [{"id": "public.bow-shocks", "name": "Bow shocks", "folder": "MMS", "source": "", "description": "",
+           "role": "viewer", "changed": "", "count": 12}]
 
 ROOMS = [cocat_rs.ProjectInfo("b", "Team", "viewer"),
          cocat_rs.ProjectInfo("a", "My catalogues", "owner", personal=True)]
@@ -615,15 +621,15 @@ WRITABLE = [cocat_rs.ProjectInfo("a", "Mine", "owner", personal=True),
 
 
 def test_an_exported_catalogue_imports_into_another_project(make_provider, opened, monkeypatch, tmp_path):
-    from sciqlop_cocat import transfer_dialogs
+    from sciqlop_cocat import questions
     from sciqlop_cocat.transfer import FORMATS
     p = make_provider(FakeSession(rooms=WRITABLE))
     run(p.connect())
     catalog = p.create_catalog("shocks", ["a"])
     p.add_event(catalog, CatalogEvent(uuid="e1", start=T0, stop=T0 + HOUR))
     votable = FORMATS[0]
-    monkeypatch.setattr(transfer_dialogs, "ask_export_path", lambda name: (votable, tmp_path / "s.xml"))
-    monkeypatch.setattr(transfer_dialogs, "ask_import_path", lambda: (votable, tmp_path / "s.xml"))
+    monkeypatch.setattr(questions, "ask_export_path", lambda name: (votable, tmp_path / "s.xml"))
+    monkeypatch.setattr(questions, "ask_import_path", lambda: (votable, tmp_path / "s.xml"))
     [export] = [a for a in p.actions(catalog) if a.name == "Export…"]
     export.callback(catalog)
     [import_] = [a for a in p.folder_actions(["c"]) if a.name == "Import…"]
@@ -633,25 +639,25 @@ def test_an_exported_catalogue_imports_into_another_project(make_provider, opene
 
 
 def test_tfcat_export_asks_for_a_band(make_provider, opened, monkeypatch, tmp_path):
-    from sciqlop_cocat import transfer_dialogs
+    from sciqlop_cocat import questions
     from sciqlop_cocat.transfer import FORMATS
     p = make_provider(FakeSession(rooms=WRITABLE))
     run(p.connect())
     catalog = p.create_catalog("bursts", ["a"])
     p.add_event(catalog, CatalogEvent(uuid="e1", start=T0, stop=T0 + HOUR))
     asked = []
-    monkeypatch.setattr(transfer_dialogs, "ask_export_path", lambda name: (FORMATS[2], tmp_path / "b.json"))
-    monkeypatch.setattr(transfer_dialogs, "ask_value_range", lambda axis: asked.append(axis) or (1.0, 5.0))
+    monkeypatch.setattr(questions, "ask_export_path", lambda name: (FORMATS[2], tmp_path / "b.json"))
+    monkeypatch.setattr(questions, "ask_value_range", lambda axis: asked.append(axis) or (1.0, 5.0))
     [export] = [a for a in p.actions(catalog) if a.name == "Export…"]
     export.callback(catalog)
     assert len(asked) == 1 and (tmp_path / "b.json").exists()
 
 
 def test_a_failed_import_is_reported(make_provider, opened, monkeypatch, tmp_path):
-    from sciqlop_cocat import transfer_dialogs
+    from sciqlop_cocat import questions
     from sciqlop_cocat.transfer import FORMATS
     (tmp_path / "bad.xml").write_text("not a votable")
-    monkeypatch.setattr(transfer_dialogs, "ask_import_path", lambda: (FORMATS[0], tmp_path / "bad.xml"))
+    monkeypatch.setattr(questions, "ask_import_path", lambda: (FORMATS[0], tmp_path / "bad.xml"))
     p = make_provider(FakeSession(rooms=WRITABLE))
     run(p.connect())
     errors = []
@@ -666,3 +672,29 @@ def test_read_only_projects_offer_no_import(make_provider, opened):
     run(p.connect())
     names = [a.name for a in p.folder_actions(["b"])]
     assert "Import…" not in names and "Import tscat catalogues" not in names
+
+
+def test_a_public_catalogue_is_copied_into_a_new_project(make_provider, opened, monkeypatch):
+    from sciqlop_cocat import questions
+    asked = []
+    answers = iter([0, 0])
+    monkeypatch.setattr(questions, "ask_choice", lambda title, label, items: asked.append(items) or next(answers))
+    session = FakeSession(rooms=WRITABLE)
+    p = make_provider(session)
+    run(p.connect())
+    run(p.copy_public_catalogue())
+    assert asked == [["MMS / Bow shocks (12 events)"], ["A new project", "Mine", "Shared"]]
+    assert ("copy_public_catalogue", "public.bow-shocks", None) in session.calls
+    assert "copy-id" in p._rooms and p.folder_display_name(["copy-id"]) == "Bow shocks"
+
+
+def test_a_public_catalogue_is_copied_into_a_chosen_project(make_provider, opened, monkeypatch):
+    from sciqlop_cocat import questions
+    answers = iter([0, 2])
+    monkeypatch.setattr(questions, "ask_choice", lambda title, label, items: next(answers))
+    session = FakeSession(rooms=WRITABLE)
+    p = make_provider(session)
+    run(p.connect())
+    run(p.copy_public_catalogue())
+    assert ("copy_public_catalogue", "public.bow-shocks", "c") in session.calls
+    assert sorted(p._rooms) == ["a", "c"]  # the copy reaches the joined project as a remote change

@@ -68,6 +68,7 @@ def server(tmp_path):
     run("create-room", "--owner", EMAIL, "--room-id", room_id, "--name", "Personal")
     run("create-user", "--email", COLLEAGUE, "--password", PASSWORD)
     run("add-user-to-room", "--email", COLLEAGUE, "--room_id", room_id, "--role", "editor")
+    run("set-curator", "--email", EMAIL)
     port = _free_port()
     process = subprocess.Popen(
         [binary, "serve", "--host", "127.0.0.1", "--port", str(port),
@@ -304,6 +305,41 @@ def test_a_saved_version_can_be_restored(qapp, server, tmp_path):
         assert saved.who == EMAIL
         await history.restore(saved.id)
         await _until(lambda: catalog.name == "before")
+        await provider.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        CatalogRegistry.instance()._forget_for_tests(provider)
+
+
+@pytest.mark.parametrize("into_new_project", [True, False])
+def test_a_public_catalogue_is_copied(qapp, server, tmp_path, monkeypatch, into_new_project):
+    from sciqlop_cocat import questions
+    url, room_id = server
+    session = _signed_in(url)
+    public_id = cocat_rs.raw.create_public_catalogue(url, session.cookie, "Bow shocks", folder="MMS", key="bow")
+    public = cocat_rs.Project.open(str(tmp_path / "curator"), public_id)
+    public.connect(url, session.cookie)
+    public.wait_synced(10)
+    shocks = public.create_catalogue(name="Bow shocks", author=EMAIL)
+    shocks.add_events([public.create_event(start="2020-01-01T00:00:00Z", stop="2020-01-01T01:00:00Z",
+                                           author=EMAIL)])
+    public.save(10)
+    public.close()
+    provider = CocatRsProvider(session=session, cache_dir=tmp_path / "cache")
+    monkeypatch.setattr(questions, "ask_choice",
+                        lambda title, label, items: items.index("A new project" if into_new_project else
+                                                                "Personal") if label == "Copy into:" else 0)
+
+    async def scenario():
+        assert await provider.connect()
+        await _until(lambda: provider.room_status(room_id) == "synced")
+        await provider.copy_public_catalogue()
+        await _until(lambda: _named(provider, "Bow shocks") is not None
+                     and len(provider.events(_named(provider, "Bow shocks"))) == 1)
+        copied = _named(provider, "Bow shocks")
+        assert (copied.path[0] != room_id) == into_new_project
         await provider.close()
 
     try:

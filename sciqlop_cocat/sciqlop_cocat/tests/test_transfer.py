@@ -43,7 +43,7 @@ def test_the_chosen_filter_names_the_format():
 
 
 def test_a_band_is_two_increasing_numbers():
-    from sciqlop_cocat.transfer_dialogs import parse_value_range
+    from sciqlop_cocat.questions import parse_value_range
     assert parse_value_range("10, 2000") == (10.0, 2000.0)
     assert parse_value_range("10;20") == (10.0, 20.0)
     assert parse_value_range("20, 10") is None

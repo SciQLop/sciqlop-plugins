@@ -23,7 +23,7 @@ from SciQLop.components.sciqlop_logging import getLogger
 from speasy.core import make_utc_datetime
 
 from .history_dialog import ask_text, show_history_dialog
-from . import transfer_dialogs
+from . import questions
 from .icons import status_dot
 from .transfer import NeedsValueRange, export_catalogue, import_file, import_tscat_database, tscat_available
 from .remembered import Remembered
@@ -104,6 +104,11 @@ def _stored_event(room, uuid: str):
         log.debug("Event %s is not in the room; edit dropped", uuid)
         return None
     return event
+
+
+def _public_label(public: dict) -> str:
+    folder = f"{public['folder']} / " if public.get("folder") else ""
+    return f"{folder}{public['name']} ({public['count']} events)"
 
 
 def _default_project(infos) -> str | None:
@@ -423,6 +428,33 @@ class CocatRsProvider(CatalogProvider):
             return False
         return True
 
+    async def copy_public_catalogue(self) -> None:
+        """Asks which public catalogue, and into which project: a new one, or one the person can edit."""
+        try:
+            public = await self._session.call(cocat_rs.raw.public_catalogues)
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot list the public catalogues: {describe(error)}")
+            return
+        if not public:
+            self.error_occurred.emit("The server has no public catalogue yet.")
+            return
+        chosen = questions.ask_choice("Copy a public catalogue", "Public catalogue:",
+                                      [_public_label(p) for p in public])
+        targets = [room_id for room_id in self._rooms if self._can_write(room_id)]
+        target = None if chosen is None else questions.ask_choice(
+            "Copy a public catalogue", "Copy into:",
+            ["A new project", *(self._room_infos[r].name for r in targets)])
+        if target is None:
+            return
+        project_id = targets[target - 1] if target else None
+        try:
+            copied = await self._session.call(cocat_rs.raw.copy_public_catalogue, public[chosen]["id"], project_id)
+        except Exception as error:
+            self.error_occurred.emit(f"Cannot copy '{public[chosen]['name']}': {describe(error)}")
+            return
+        if project_id is None:
+            await self.add_project(cocat_rs.ProjectInfo(copied["project_id"], copied["name"], "owner"))
+
     def _ask_and_save_version(self, room_id: str) -> None:
         name = ask_text(QApplication.activeWindow(), "Save version", "Version name (optional):")
         if name is not None:
@@ -467,6 +499,9 @@ class CocatRsProvider(CatalogProvider):
             actions = [reconnect] if self._offline else []
             actions += [sign_out,
                         ProviderAction(name="New project…", callback=lambda _: self._ask_and_create_project())]
+            if not self._offline:
+                actions.append(ProviderAction(name="Copy a public catalogue…",
+                                              callback=lambda _: asyncio.ensure_future(self.copy_public_catalogue())))
         elif self._session is not None and self._session.signed_in:
             actions = [ProviderAction(name="Connect", callback=lambda _: asyncio.ensure_future(self.connect())),
                        sign_out]
@@ -530,13 +565,13 @@ class CocatRsProvider(CatalogProvider):
         return True
 
     def _ask_and_import(self, room_id: str) -> None:
-        chosen = transfer_dialogs.ask_import_path()
+        chosen = questions.ask_import_path()
         if chosen is not None:
             fmt, path = chosen
             self.import_into(room_id, lambda project: import_file(fmt, project, path), path.name)
 
     def _ask_and_export(self, catalog: Catalog) -> None:
-        chosen = transfer_dialogs.ask_export_path(catalog.name)
+        chosen = questions.ask_export_path(catalog.name)
         cocat_cat = self._cocat_catalogue(catalog)
         if chosen is None or cocat_cat is None:
             return
@@ -546,7 +581,7 @@ class CocatRsProvider(CatalogProvider):
             try:
                 export_catalogue(fmt, self._room_of(catalog), cocat_cat, path)
             except NeedsValueRange:
-                value_range = transfer_dialogs.ask_value_range(cocat_cat.shape_axis)
+                value_range = questions.ask_value_range(cocat_cat.shape_axis)
                 if value_range is not None:
                     export_catalogue(fmt, self._room_of(catalog), cocat_cat, path, value_range)
         except Exception as error:
