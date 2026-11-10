@@ -1,6 +1,6 @@
 {
   "name": "Shared Catalogs (cocat-rs)",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Your catalogues, on this computer or with your CoCat account, and catalogues edited live with collaborators, through the Rust cocat-rs client",
   "authors": [
     {
@@ -10,7 +10,7 @@
     }
   ],
   "license": "MIT",
-  "python_dependencies": ["cocat-rs>=0.7,<0.8", "numpy", "SciQLop>=0.13.1,<0.15.0"],
+  "python_dependencies": ["cocat-rs>=0.7,<0.9", "numpy", "SciQLop>=0.13.1,<0.15.0"],
   "dependencies": [],
   "disabled": false
 }
