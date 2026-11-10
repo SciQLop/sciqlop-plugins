@@ -170,3 +170,6 @@ class RoomListener:
 
     def role(self, value):
         self._provider.room_role_changed(self._room_id, value)
+
+    def changes_done(self):
+        self._provider.links_may_have_changed(self._room_id)

@@ -34,6 +34,7 @@ from .icons import status_badge
 from .transfer import NeedsValueRange, export_catalogue, import_file, import_tscat_database, tscat_available
 from .remembered import Remembered
 from .public import Following, as_info, public_label
+from .links import Linking
 from .sharing_dialog import describe, show_sharing_dialog
 from .convert import (
     SCHEMA_ATTR_PREFIX,
@@ -133,7 +134,7 @@ def _default_project(infos) -> str | None:
     return next((i.id for i in infos if i.personal), infos[0].id if infos else None)
 
 
-class CocatRsProvider(Following, CatalogProvider):
+class CocatRsProvider(Following, Linking, CatalogProvider):
     NAME = PROVIDER_NAME
     DESCRIPTION = "Your catalogues, and the projects shared with you, through cocat-rs."
 
@@ -165,6 +166,7 @@ class CocatRsProvider(Following, CatalogProvider):
         self._local = Remembered(local_dir) if local_dir is not None else None
         self._local_ids: set[str] = set()      # the shown projects that are kept on this computer
         self._public_ids: set[str] = set()     # the shown projects that are followed public catalogues
+        self._links: dict[str, dict] = {}      # a link's uuid in SciQLop -> the link, as cocat-rs lists it
         self._offline = False                  # the projects shown are the last session's
         self._versions_provider = None         # past versions, made on the first View
         super().__init__(name=self.NAME, parent=parent, description=self.DESCRIPTION)
@@ -236,6 +238,7 @@ class CocatRsProvider(Following, CatalogProvider):
             return
         if value == "synced":
             self.room_role_changed(room_id, self._rooms[room_id].role)
+            self.links_may_have_changed(room_id)
         elif value == "no_access":
             self._lose_project(room_id)
         elif value == "unauthorized":
@@ -270,12 +273,15 @@ class CocatRsProvider(Following, CatalogProvider):
         self._wrappers[room_id] = {}
         for cocat_cat in self._rooms[room_id].catalogues():
             self._wrap_catalogue(room_id, cocat_cat)
+        if room_id == self._links_home():
+            self.show_links()
 
     def _lose_project(self, room_id: str) -> None:
         name = self.folder_display_name([room_id])
         self.leave_room(room_id)
         if room_id in self._public_ids:  # no longer public: nothing left to follow
             self._forget_followed(room_id)
+        self.show_links()
         self._room_infos.pop(room_id, None)
         self.folder_removed.emit([room_id])
         self._tell(f"You no longer have access to the CoCat project {name}")
@@ -359,6 +365,7 @@ class CocatRsProvider(Following, CatalogProvider):
         for room_id in self._room_infos:
             if room_id not in left:
                 await self.join_room(room_id)
+        self.show_links()
         self.status_changed.emit()
 
     async def _list_projects(self):
@@ -468,11 +475,13 @@ class CocatRsProvider(Following, CatalogProvider):
     def _choose_to_leave(self, room_id: str) -> None:
         self._remembered.set_left(room_id, True)
         self.leave_room(room_id)
+        self.show_links()
         self.status_changed.emit()
 
     async def _choose_to_join(self, room_id: str) -> None:
         self._remembered.set_left(room_id, False)
         await self.join_room(room_id)
+        self.show_links()
         self.status_changed.emit()
 
     def disconnect(self) -> None:
@@ -500,6 +509,7 @@ class CocatRsProvider(Following, CatalogProvider):
             self.error_occurred.emit(f"Cannot open project '{room_id}': {error}")
             return
         try:
+            self._set_identity(room, self._room_infos[room_id])
             self.attach_room(room_id, room, self._room_infos[room_id].role)
             self.listen_room(room_id)
             self._go_online(room_id, room)
@@ -507,6 +517,13 @@ class CocatRsProvider(Following, CatalogProvider):
             self.detach_room(room_id)
             room.close()
             self.error_occurred.emit(f"Cannot join project '{room_id}': {error}")
+
+    def _set_identity(self, room, info) -> None:
+        """Names the project and the person in what cocat-rs writes there (links, comments)."""
+        try:
+            room.set_identity(info.name, self._author, personal=info.personal)
+        except TypeError:  # cocat-rs 0.8.0: no `personal` yet
+            room.set_identity(info.name, self._author)
 
     def _go_online(self, room_id: str, room) -> None:
         if room_id in self._local_ids or not self._session.signed_in:
@@ -696,9 +713,12 @@ class CocatRsProvider(Following, CatalogProvider):
         if not catalog.path or catalog.path[0] not in self._rooms:
             return []
         export = action("Export…", self._ask_and_export)
+        if catalog.uuid in self._links:
+            return [action("Unlink", self.unlink), export] if self._can_write(catalog.path[0]) else [export]
+        link = [action("Link into My catalogues", self.link_into_personal)] if self._can_link(catalog) else []
         if not self._online() or catalog.path[0] in self._local_ids:
-            return [export]
-        return [action("History…", lambda c: self._show_history(c.path[0], c)), export]
+            return [export, *link]
+        return [action("History…", lambda c: self._show_history(c.path[0], c)), export, *link]
 
     def _import_actions(self, room_id: str) -> list[ProviderAction]:
         if room_id not in self._rooms or not self._can_write(room_id):
@@ -766,6 +786,8 @@ class CocatRsProvider(Following, CatalogProvider):
         if node_type == NodeType.PROVIDER:
             signed_in = self._session is not None and self._session.signed_in
             return tips.provider_tip(self.DESCRIPTION, self._author if signed_in else None, self._offline)
+        if node_type == NodeType.CATALOG and catalog is not None and catalog.uuid in self._links:
+            return self.link_tip(catalog)
         if node_type == NodeType.CATALOG and catalog is not None:
             cocat_cat = self._cocat_catalogue(catalog)
             return tips.catalogue_tip(cocat_cat, len(self._events.get(catalog.uuid, []))) if cocat_cat else None
@@ -809,10 +831,18 @@ class CocatRsProvider(Following, CatalogProvider):
     def _catalogs_of(self, room_id: str) -> list[Catalog]:
         return [c for c in self._catalogs.values() if c.path and c.path[0] == room_id]
 
+    def _events_room_id(self, catalog: Catalog) -> str | None:
+        """The project whose events the catalogue shows: a link's original project."""
+        if catalog.uuid in self._links:
+            return self._links[catalog.uuid]["project"]
+        return catalog.path[0] if catalog.path else None
+
     def _room_of(self, catalog: Catalog):
-        return self._rooms.get(catalog.path[0]) if catalog.path else None
+        return self._rooms.get(self._events_room_id(catalog))
 
     def _cocat_catalogue(self, catalog: Catalog):
+        if catalog.uuid in self._links:
+            return self._linked_catalogue(catalog)
         room = self._room_of(catalog)
         if room is None:
             return None
@@ -860,7 +890,7 @@ class CocatRsProvider(Following, CatalogProvider):
         if cocat_cat is None:
             return
         self._note_rule(catalog, cocat_cat)
-        members = self._read_members(catalog.path[0], cocat_cat)
+        members = self._read_members(self._events_room_id(catalog), cocat_cat)
         shown = [(e.uuid, e.start, e.stop) for e in self._events.get(catalog.uuid, [])]
         if shown != [(e.uuid, e.start, e.stop) for e in members]:
             with self.remote_changes():
@@ -868,7 +898,7 @@ class CocatRsProvider(Following, CatalogProvider):
 
     def mark_smart_dirty(self, room_id: str) -> None:
         """Any event edit can change a smart catalogue's members; re-read them shortly."""
-        if any(c.uuid in self._smart for c in self._catalogs_of(room_id)):
+        if any(c.uuid in self._smart for c in self._catalogs_of(room_id)) or self._links_from(room_id):
             self._smart_dirty.add(room_id)
             self._smart_timer.start()
 
@@ -879,6 +909,8 @@ class CocatRsProvider(Following, CatalogProvider):
             for catalog in self._catalogs_of(room_id):
                 if catalog.uuid in self._smart:
                     self.reload_catalog(catalog)
+            for catalog in self._links_from(room_id):
+                self.reload_catalog(catalog)
 
     def _forget_catalog(self, catalog: Catalog) -> None:
         self._smart.discard(catalog.uuid)
@@ -903,6 +935,8 @@ class CocatRsProvider(Following, CatalogProvider):
     def capabilities(self, catalog: Catalog | None = None) -> set[str]:
         if catalog is None:
             return set(CAPABILITIES) if self._writable_rooms() else set()
+        if catalog.uuid in self._links:  # simplify: read-only; editing through a link writes to the original
+            return set()
         if not catalog.path or not self._can_write(catalog.path[0]):
             return set()
         if catalog.uuid in self._smart:
@@ -1040,7 +1074,7 @@ class CocatRsProvider(Following, CatalogProvider):
         super()._on_event_range_changed(event, catalog)
         if self._remote_depth or not catalog.path:
             return
-        self._pending_ranges[(catalog.path[0], event.uuid)] = event
+        self._pending_ranges[(self._events_room_id(catalog), event.uuid)] = event
         self._range_timer.start()
 
     def flush_ranges(self) -> None:

@@ -18,6 +18,11 @@ are enabled.
   Move into My catalogues does it later.
 - Your account's My catalogues cannot be shared: copy catalogues into another project to share
   them.
+- Right-click a catalogue of another project > Link into My catalogues bookmarks it: it shows
+  under My catalogues > Linked as "<name> (from <project>)", with the same events, read-only
+  (edit it in its own project). Right-click the link > Unlink removes only the link. A link to a
+  project you left or are no longer in stays, empty, and its tooltip says why. Links go into My
+  catalogues only; the server refuses them elsewhere.
 - Signed out, SciQLop keeps showing the last account's My catalogues from its local copy. Edits
   made then are sent at the next sign-in to that account. Another account gets its own.
 

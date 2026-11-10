@@ -27,6 +27,8 @@ ACTIONS = {
     "Open in browser": "This project in the CoCat web app",
     "Export…": "Write this catalogue as VOTable, tscat JSON or TFCat",
     "Follow a public catalogue…": "Show one of the server's public catalogues here, read-only and kept up to date",
+    "Link into My catalogues": "Bookmark this catalogue in My catalogues > Linked; it stays in its own project",
+    "Unlink": "Remove this link; the catalogue stays in its own project",
     "Unfollow": "Stop showing this public catalogue, and delete its copy on this computer",
 }
 

@@ -434,3 +434,30 @@ def test_a_followed_public_catalogue_follows_the_curator_live(qapp, server, tmp_
     finally:
         published.close()
         CatalogRegistry.instance()._forget_for_tests(reader)
+
+
+def test_a_link_into_my_catalogues_reaches_my_other_computer(qapp, server, tmp_path):
+    url, room_id = server
+    here, there = (CocatRsProvider(author=EMAIL, session=_signed_in(url), cache_dir=tmp_path / name)
+                   for name in ("here", "there"))
+    providers = [here, there]
+
+    async def scenario():
+        assert await here.connect()
+        await _until(lambda: here.room_status(room_id) == "synced")
+        original = here.create_catalog("shocks", [room_id])
+        here.add_event(original, CatalogEvent(uuid=str(uuid.uuid4()), start=T0, stop=T0 + HOUR))
+        here.link_into_personal(original)
+        assert _named(here, "shocks (from Personal)") is not None
+        await asyncio.to_thread(here._rooms[here._links_home()].save, 10)
+        assert await there.connect()
+        await _until(lambda: (v := _named(there, "shocks (from Personal)")) is not None and len(there.events(v)) == 1,
+                     timeout=15)
+        for p in providers:
+            await p.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        for p in providers:
+            CatalogRegistry.instance()._forget_for_tests(p)
