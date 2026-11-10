@@ -20,23 +20,31 @@ panel's right-click menu doesn't know which event is under the cursor; plugins g
 `{"panel": name}`. The catalog browser's event table is the only attribute editor. Left-clicking a
 span selects its row there, which is today's detour.
 
-**Proposal.**
-1. SciQLopPlots: a small down-chevron (▾) in the span's top corner, drawn only while the mouse is
-   over the span or the span is selected (panels can show thousands of spans), and only on the top
-   plot of a multi-plot span. A span too narrow to hold it gets the chevron just above it. A click on
-   it, or a right-click anywhere on the span, emits a new `menu_requested(QPoint global_pos)` signal.
+**Proposal** (revised with the SciQLop session's review, /tmp/span-menu-comments.md).
+1. One menu. A right-click over a span opens the panel's usual right-click menu, with an event
+   section at the top: "Event: <label or start>", the event entries, a separator, then the panel's
+   entries. SciQLop finds the span under the cursor (a hit-test from SciQLopPlots, or from the
+   spans' ranges and the time axis); it should work on any plot of a multi-plot span. The Menu key
+   (or Shift+F10) on a selected span opens the same menu.
+2. SciQLopPlots: a small down-chevron (▾) in the span's top corner, drawn only while the mouse is
+   over the span or the span is selected (panels can show thousands of spans), on the top plot
+   only; just above the span when it is too narrow. Clicking it emits a new
+   `menu_requested(QPoint global_pos)` signal, the only new signal needed, and opens the same menu.
    A chevron rather than a wheel: it reads "a menu opens here", not "settings".
-2. SciQLop: the catalog overlay connects to it and opens an event menu:
-   - Edit attributes…: a small form over the event's attributes, using the catalogue's attribute
-     specs when it has some, writing through `provider.set_event_meta` / `remove_event_meta`;
-   - Zoom to event, Copy start and stop, Delete;
-   - actions from the event's provider, through a new hook
-     `event_actions(catalog, event) -> list[ProviderAction]` (default: none).
-   Entries that edit are disabled when the catalogue lacks `Capability.EDIT_EVENTS` or
-   `DELETE_EVENTS`.
-3. This plugin: nothing needed for the first version (editing already goes through
-   `set_event_meta` and follows the project's role). Later, `event_actions` could offer
-   "History of this event".
+3. The event entries:
+   - Show in catalog browser (first version of "edit attributes"): the existing
+     `CatalogBrowser.highlight_event(event, catalog)`, which opens the catalogue and selects the
+     row, where the table edits attributes. If a form near the plot is still wanted later, build
+     it from `EventTableDelegate` (one row per attribute) so it edits exactly like the table;
+   - Zoom to event, padded 10 % each side so the edges stay visible and draggable;
+   - Copy start and stop, ISO 8601 UTC, tab-separated (two spreadsheet cells);
+   - Delete, through the existing `CatalogOverlay._on_span_delete_requested` (already checks
+     read-only and `DELETE_EVENTS`);
+   - plugin entries: no new provider hook. The span menu calls
+     `add_menu_entries(menu, CATALOG_EVENTS, context)` with the same context as the event table
+     (`{"provider", "catalog", "events"}`), so a plugin entry shows in both.
+4. This plugin: nothing needed for the first version. Later, "History of this event" as a
+   command plus a `MenuEntry(location=CATALOG_EVENTS)`.
 
 Not needed after all: joining a project when its folder is expanded. The plugin joins every
 project at connect.
