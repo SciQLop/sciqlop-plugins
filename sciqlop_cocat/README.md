@@ -48,7 +48,13 @@ are enabled.
 7. Right-click **Catalogs (cocat-rs)** > New project… creates a project you own. Copy a public
    catalogue… copies one of the server's public catalogues into a new project, or into one
    you can edit.
-8. Open in browser (on a project, or on **Catalogs (cocat-rs)** for the app itself) opens the
+8. Follow a public catalogue… shows one of them as its own read-only folder, "<name> (public)",
+   kept up to date by the server. Some follow an outside list (DONKI, CDAW, AMDA, ICMECAT, STIX,
+   CACTus): their tooltip says where from and when it was refreshed, and they change when the
+   source does, which a copy would not. SciQLop remembers what you follow; right-click > Unfollow
+   stops it and deletes the copy on this computer. The first opening of a big list (LASCO: about
+   43,000 events) downloads it once.
+9. Open in browser (on a project, or on **Catalogs (cocat-rs)** for the app itself) opens the
    CoCat web app, which also manages groups.
 
 ## Import and export

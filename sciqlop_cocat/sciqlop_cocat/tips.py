@@ -26,6 +26,8 @@ ACTIONS = {
     "Import tscat catalogues": "Copy your tscat catalogues here; doing it again updates the same ones",
     "Open in browser": "This project in the CoCat web app",
     "Export…": "Write this catalogue as VOTable, tscat JSON or TFCat",
+    "Follow a public catalogue…": "Show one of the server's public catalogues here, read-only and kept up to date",
+    "Unfollow": "Stop showing this public catalogue, and delete its copy on this computer",
 }
 
 
@@ -70,3 +72,18 @@ def provider_tip(description: str, signed_in_as: str | None, offline: bool) -> s
     else:
         account = f"Signed in as {signed_in_as}" + (" (server unreachable)" if offline else "")
     return f"{description}\n{account}"
+
+
+def public_tip(row: dict, *, state: str | None, catalogues: int) -> str:
+    """A followed public catalogue; `row` is the server's listing of it."""
+    lines = ["Public catalogue: read-only, kept up to date by the server"]
+    relay = row.get("relay")
+    if relay:
+        lines.append(f"From {relay['source']}, refreshed {str(relay.get('refreshed_at') or '')[:10]}"
+                     if relay.get("published", True) else f"No longer published by {relay['source']}")
+    if row.get("description"):
+        lines.append(row["description"])
+    lines.append(STATES.get(state, state) if state else "Not loaded")
+    if state:
+        lines.append(_plural(catalogues, "catalogue"))
+    return "\n".join(lines)

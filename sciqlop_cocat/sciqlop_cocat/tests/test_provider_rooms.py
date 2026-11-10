@@ -86,7 +86,7 @@ class RecordingRoom:
 
 PROJECT_ACTIONS = ["Leave", "Save version…", "History…", "Import…", "Import tscat catalogues", "Open in browser"]
 SHARED_ACTIONS = ["Leave", "History…", "Sharing…", "Open in browser"]  # a project shared with the person, read-only
-CONNECTED_ACTIONS = ["Sign out", "New project…", "Copy a public catalogue…", "Open CoCat in browser"]
+CONNECTED_ACTIONS = ["Sign out", "New project…", "Follow a public catalogue…", "Copy a public catalogue…", "Open CoCat in browser"]
 PUBLIC = [{"id": "public.bow-shocks", "name": "Bow shocks", "folder": "MMS", "source": "", "description": "",
            "role": "viewer", "changed": "", "count": 12}]
 

@@ -79,3 +79,13 @@ class Remembered:
     def note_move_offered(self) -> None:
         self._data["move_offered"] = True
         self._save()
+
+    @property
+    def followed(self) -> list[dict]:
+        """The public catalogues followed live, as the server listed them."""
+        return list(self._data.get("followed", []))
+
+    @followed.setter
+    def followed(self, rows: list[dict]) -> None:
+        self._data["followed"] = rows
+        self._save()

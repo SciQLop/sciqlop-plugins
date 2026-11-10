@@ -404,3 +404,33 @@ def test_local_catalogues_move_into_the_account_at_the_first_sign_in(qapp, serve
     finally:
         for p in providers:
             CatalogRegistry.instance()._forget_for_tests(p)
+
+
+def test_a_followed_public_catalogue_follows_the_curator_live(qapp, server, tmp_path):
+    url, _ = server
+    curator = cocat_rs.Client(url)
+    curator.login(EMAIL, PASSWORD)
+    public_id = curator.create_public_catalogue("Shocks", "MMS")
+    published = curator.open(public_id, cache=tmp_path / "curator")
+    shocks = published.create_catalogue(name="Shocks", author=EMAIL)
+    published.save(10)
+    reader = CocatRsProvider(author=COLLEAGUE, session=_signed_in(url, COLLEAGUE), cache_dir=tmp_path / "reader")
+
+    async def scenario():
+        assert await reader.connect()
+        [row] = [r for r in await reader.public_listing() if r["id"] == public_id]
+        await reader.follow(row)
+        await _until(lambda: _named(reader, "Shocks") is not None)
+        catalog = _named(reader, "Shocks")
+        assert reader.capabilities(catalog) == set()
+        event = published.create_event(start=T0, stop=T0 + HOUR, author=EMAIL)
+        shocks.add_events([event.uuid])
+        published.save(10)
+        await _until(lambda: len(reader.events(catalog)) == 1)
+        await reader.close()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        published.close()
+        CatalogRegistry.instance()._forget_for_tests(reader)

@@ -33,6 +33,7 @@ from . import questions
 from .icons import status_badge
 from .transfer import NeedsValueRange, export_catalogue, import_file, import_tscat_database, tscat_available
 from .remembered import Remembered
+from .public import Following, as_info, public_label
 from .sharing_dialog import describe, show_sharing_dialog
 from .convert import (
     SCHEMA_ATTR_PREFIX,
@@ -127,17 +128,12 @@ def _stored_event(room, uuid: str):
     return event
 
 
-def _public_label(public: dict) -> str:
-    folder = f"{public['folder']} / " if public.get("folder") else ""
-    return f"{folder}{public['name']} ({public['count']} events)"
-
-
 def _default_project(infos) -> str | None:
     """The user's own project, else the first one."""
     return next((i.id for i in infos if i.personal), infos[0].id if infos else None)
 
 
-class CocatRsProvider(CatalogProvider):
+class CocatRsProvider(Following, CatalogProvider):
     NAME = PROVIDER_NAME
     DESCRIPTION = "Your catalogues, and the projects shared with you, through cocat-rs."
 
@@ -168,6 +164,7 @@ class CocatRsProvider(CatalogProvider):
         self._local_dir = local_dir            # projects kept on this computer only
         self._local = Remembered(local_dir) if local_dir is not None else None
         self._local_ids: set[str] = set()      # the shown projects that are kept on this computer
+        self._public_ids: set[str] = set()     # the shown projects that are followed public catalogues
         self._offline = False                  # the projects shown are the last session's
         self._versions_provider = None         # past versions, made on the first View
         super().__init__(name=self.NAME, parent=parent, description=self.DESCRIPTION)
@@ -277,6 +274,8 @@ class CocatRsProvider(CatalogProvider):
     def _lose_project(self, room_id: str) -> None:
         name = self.folder_display_name([room_id])
         self.leave_room(room_id)
+        if room_id in self._public_ids:  # no longer public: nothing left to follow
+            self._forget_followed(room_id)
         self._room_infos.pop(room_id, None)
         self.folder_removed.emit([room_id])
         self._tell(f"You no longer have access to the CoCat project {name}")
@@ -395,8 +394,10 @@ class CocatRsProvider(CatalogProvider):
         await self._learn_author()
         local = self._local_with_catalogues()
         self._local_ids = {i.id for i in local}
+        followed = [as_info(row) for row in self._remembered.followed]
+        self._public_ids = {info.id for info in followed}
         self._connected = True
-        await self._show_projects([*infos, *local], _default_project(infos))
+        await self._show_projects([*infos, *local, *followed], _default_project(infos))
         await self._offer_move()
         return True
 
@@ -487,6 +488,7 @@ class CocatRsProvider(CatalogProvider):
             self.folder_removed.emit([room_id])
         self._room_infos = {}
         self._local_ids = set()
+        self._public_ids = set()
         self._default_room_id = None
 
     async def join_room(self, room_id: str) -> None:
@@ -566,16 +568,11 @@ class CocatRsProvider(CatalogProvider):
 
     async def copy_public_catalogue(self) -> None:
         """Asks which public catalogue, and into which project: a new one, or one the person can edit."""
-        try:
-            public = await self._session.call(cocat_rs.raw.public_catalogues)
-        except Exception as error:
-            self.error_occurred.emit(f"Cannot list the public catalogues: {describe(error)}")
-            return
-        if not public:
-            self.error_occurred.emit("The server has no public catalogue yet.")
+        public = await self.public_listing()
+        if public is None:
             return
         chosen = questions.ask_choice("Copy a public catalogue", "Public catalogue:",
-                                      [_public_label(p) for p in public])
+                                      [public_label(p) for p in public])
         targets = [room_id for room_id in self._rooms if self._can_write(room_id)]
         target = None if chosen is None else questions.ask_choice(
             "Copy a public catalogue", "Copy into:",
@@ -650,6 +647,8 @@ class CocatRsProvider(CatalogProvider):
             actions += [sign_out,
                         action("New project…", lambda _: self._ask_and_create_project())]
             if not self._offline:
+                actions.append(action("Follow a public catalogue…",
+                                      lambda _: asyncio.ensure_future(self.follow_public_catalogue())))
                 actions.append(action("Copy a public catalogue…",
                                               lambda _: asyncio.ensure_future(self.copy_public_catalogue())))
         elif self._session is not None and self._session.signed_in:
@@ -667,6 +666,9 @@ class CocatRsProvider(CatalogProvider):
             return []
         if path[0] in self._local_ids:
             return [*self._move_actions(path[0]), *self._import_actions(path[0])]
+        if path[0] in self._public_ids:
+            history = [action("History…", lambda p: self._show_history(p[0]))] if self._online() else []
+            return [action("Unfollow", lambda p: self.unfollow(p[0])), *history]
         if path[0] in self._rooms:
             membership = action("Leave", lambda p: self._choose_to_leave(p[0]))
         else:
@@ -754,6 +756,8 @@ class CocatRsProvider(CatalogProvider):
             return None
         if info.id in self._local_ids and self._connected:
             return f"{info.name} (on this computer)"
+        if info.id in self._public_ids:
+            return f"{info.name} (public)"
         if info.role not in WRITE_ROLES:
             return f"{info.name} (read-only)"
         return f"{info.name} (default)" if info.id == self._default_room_id else info.name
@@ -771,6 +775,9 @@ class CocatRsProvider(CatalogProvider):
 
     def _project_tip(self, room_id: str) -> str:
         joined = room_id in self._rooms
+        if room_id in self._public_ids:
+            return tips.public_tip(self._followed_row(room_id) or {}, catalogues=len(self._catalogs_of(room_id)),
+                                   state=self.room_status(room_id) if joined else None)
         return tips.project_tip(self._room_infos[room_id], state=self.room_status(room_id) if joined else None,
                                 local=room_id in self._local_ids, default=room_id == self._default_room_id,
                                 catalogues=len(self._catalogs_of(room_id)))
