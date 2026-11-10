@@ -32,10 +32,13 @@ span selects its row there, which is today's detour.
    `menu_requested(QPoint global_pos)` signal, the only new signal needed, and opens the same menu.
    A chevron rather than a wheel: it reads "a menu opens here", not "settings".
 3. The event entries:
-   - Show in catalog browser (first version of "edit attributes"): the existing
-     `CatalogBrowser.highlight_event(event, catalog)`, which opens the catalogue and selects the
-     row, where the table edits attributes. If a form near the plot is still wanted later, build
-     it from `EventTableDelegate` (one row per attribute) so it edits exactly like the table;
+   - Edit attributes… (in the first version: Alexis wants editing from the plot): a small
+     popup next to the span, one row per attribute, built from `EventTableDelegate`
+     (`createEditor` / `setModelData`) and the catalogue's attribute specs, so it edits exactly
+     like the event table and cannot drift from it. Writes go through `provider.set_event_meta` /
+     `remove_event_meta`. Read-only (editors disabled) without `EDIT_EVENTS`. Adding an attribute
+     can wait; the table does it (`add_attribute_dialog.py`);
+   - Show in catalog browser: the existing `CatalogBrowser.highlight_event(event, catalog)`;
    - Zoom to event, padded 10 % each side so the edges stay visible and draggable;
    - Copy start and stop, ISO 8601 UTC, tab-separated (two spreadsheet cells);
    - Delete, through the existing `CatalogOverlay._on_span_delete_requested` (already checks
