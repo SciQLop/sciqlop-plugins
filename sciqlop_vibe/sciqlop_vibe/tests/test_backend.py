@@ -15,7 +15,7 @@ def test_backend_is_acp_shell_with_vibe_acp_command(monkeypatch):
     assert VibeBackend.supports_sessions is True
     assert VibeBackend.cli_label == "Mistral Vibe"
     backend = VibeBackend.__new__(VibeBackend)
-    assert backend.acp_command() == ["vibe-acp"]
+    assert backend.acp_command() == ["/usr/bin/vibe-acp"]
 
 
 def test_backend_constructs_without_cli_and_says_so_when_started(monkeypatch, tmp_path):
@@ -40,7 +40,7 @@ def test_fetch_models_lists_what_vibe_offers_after_the_default(monkeypatch):
         "mode": [("Plan", "plan")]})
     assert bk.fetch_models() == [("Default (Mistral Vibe)", None), ("Devstral 2", "devstral-2"),
                                  ("Mistral Medium", "mistral-medium")]
-    assert asked == [["vibe-acp"]]
+    assert asked == [["/usr/bin/vibe-acp"]]
 
 
 def test_fetch_models_without_cli_or_answer_returns_default_only(monkeypatch):
@@ -52,3 +52,36 @@ def test_fetch_models_without_cli_or_answer_returns_default_only(monkeypatch):
     monkeypatch.setattr(bk.shutil, "which", lambda name: None)
     monkeypatch.setattr(bk, "acp_config_options", lambda command: pytest.fail("no CLI: nothing to probe"))
     assert bk.fetch_models() == [("Default (Mistral Vibe)", None)]
+
+
+def _installed_by_uv(folder):
+    folder.mkdir(parents=True)
+    exe = folder / "vibe-acp"
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    return str(exe)
+
+
+def test_finds_vibe_in_uv_tool_bin_when_path_lacks_it(monkeypatch, tmp_path):
+    """An app started from the macOS Dock does not get the shell's PATH, so ~/.local/bin
+    (where `uv tool install` puts commands) is invisible to shutil.which."""
+    from sciqlop_vibe import backend as bk
+
+    for var in ("UV_TOOL_BIN_DIR", "XDG_BIN_HOME", "XDG_DATA_HOME"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(bk.shutil, "which", lambda name: None)
+    monkeypatch.setattr(bk.Path, "home", classmethod(lambda cls: tmp_path))
+    exe = _installed_by_uv(tmp_path / ".local" / "bin")
+    assert bk.VibeBackend.__new__(bk.VibeBackend).acp_command() == [exe]
+    monkeypatch.setattr(bk, "acp_config_options", lambda command: {"model": [("M", "m")]} if command == [exe] else {})
+    assert ("M", "m") in bk.fetch_models()
+
+
+def test_honours_uv_tool_bin_dir(monkeypatch, tmp_path):
+    from sciqlop_vibe import backend as bk
+
+    monkeypatch.setattr(bk.shutil, "which", lambda name: None)
+    monkeypatch.setattr(bk.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tmp_path / "tools"))
+    exe = _installed_by_uv(tmp_path / "tools")
+    assert bk.vibe_acp() == exe
