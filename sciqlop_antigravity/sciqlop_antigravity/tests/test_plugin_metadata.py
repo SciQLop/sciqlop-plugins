@@ -16,5 +16,5 @@ def test_plugin_json_parses_and_has_required_fields():
 
 def test_pyproject_declares_entry_point():
     pyproject = (_PLUGIN_DIR.parent / "pyproject.toml").read_text()
-    assert 'sciqlop_gemini = "sciqlop_gemini"' in pyproject
+    assert 'sciqlop_antigravity = "sciqlop_antigravity"' in pyproject
     assert "agent-client-protocol" in pyproject

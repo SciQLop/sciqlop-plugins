@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sciqlop-gemini"
+name = "sciqlop-antigravity"
 version = "0.1.0"
-description = "Gemini chat dock for SciQLop (drives the Gemini CLI over ACP)"
+description = "Antigravity chat dock for SciQLop (drives the Antigravity CLI, agy, over ACP)"
 requires-python = ">=3.10"
 dependencies = [
     "SciQLop>=0.13.0,<0.15.0",
@@ -15,10 +15,10 @@ dependencies = [
 ]
 
 [project.entry-points."sciqlop.plugins"]
-sciqlop_gemini = "sciqlop_gemini"
+sciqlop_antigravity = "sciqlop_antigravity"
 
 [tool.setuptools.packages.find]
-include = ["sciqlop_gemini*"]
+include = ["sciqlop_antigravity*"]
 
 [tool.setuptools.package-data]
-sciqlop_gemini = ["plugin.json", "resources/*"]
+sciqlop_antigravity = ["plugin.json", "resources/*"]

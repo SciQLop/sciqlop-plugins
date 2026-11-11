@@ -1,7 +1,7 @@
-"""Root conftest for the sciqlop_gemini plugin.
+"""Root conftest for the sciqlop_antigravity plugin.
 
 Stubs Qt and SciQLop modules in ``sys.modules`` before pytest imports
-the ``sciqlop_gemini`` package, so module-level imports in
+the ``sciqlop_antigravity`` package, so module-level imports in
 ``__init__.py`` (which match the convention of the other agent plugins)
 don't break collection in an environment where those modules aren't
 installed.

@@ -1,7 +1,7 @@
 {
-  "name": "Gemini Chat",
+  "name": "Antigravity Chat",
   "version": "0.1.0",
-  "description": "Embedded Gemini chat dock for SciQLop, powered by the Gemini CLI over ACP. Install it with `npm install -g @google/gemini-cli`, then run `gemini` once and sign in with Google (free tier).",
+  "description": "Embedded Antigravity chat dock for SciQLop, powered by Google's Antigravity CLI (agy) over ACP. Install agy from https://antigravity.google/cli, then run `agy` once and sign in with Google (free tier).",
   "authors": [
     {
       "name": "Alexis Jeandet",
