@@ -20,7 +20,7 @@ A SciQLop hook would serve every plugin that needs a CLI, and SciQLop already sh
 1. **Plugins declare their tools in `plugin.json`.**
    ```json
    "tools": [{"package": "mistral-vibe", "version": ">=3.1,<4",
-              "commands": ["vibe-acp", "vibe"], "python": ">=3.12", "kind": "uv"}]
+              "commands": ["vibe-acp", "vibe"], "python": ">=3.12,<3.15", "kind": "uv"}]
    ```
    - `python` and `kind` are optional. `kind` defaults to "uv", so opencode can move later
      with an "npm" kind, without a format change.
@@ -37,8 +37,11 @@ A SciQLop hook would serve every plugin that needs a CLI, and SciQLop already sh
    - Workspace archives leave `.tools` out.
    - A workspace reset keeps it.
 5. **The install command** is `uv tool install --native-tls [--python …] "<package><range>"`.
-   - It passes `--python` when the launcher's Python satisfies the tool. Otherwise uv
-     downloads one, and the install offer says so.
+   - It always passes `--python`: the launcher's Python when it fits the tool's `python`
+     range, else a uv-managed one in that range (the install offer says it downloads one).
+   - Never let uv pick on its own. On 2026-11-11, a plain `uv tool install mistral-vibe` on
+     macOS picked Python 3.15. Vibe pins `rpds-py==0.30.0`, which has no 3.15 wheel, so uv
+     built it from source, fetched Rust, and failed: PyO3 0.27 stops at 3.14.
    - It does not use `live_install`'s override and constraint files: the point is to keep the
      tool's pins out of SciQLop's stack.
 6. **A small API**, in `SciQLop/components/workspaces/backend/tools.py`:

@@ -26,7 +26,7 @@ def test_backend_constructs_without_cli_and_says_so_when_started(monkeypatch, tm
     monkeypatch.setattr(bk.shutil, "which", lambda name: None)
     ctx = BackendContext(main_window=None, tools=[], tempdir=tmp_path, confirm_cb=lambda *a: True)
     backend = bk.VibeBackend(ctx)  # must not raise
-    with pytest.raises(RuntimeError, match="uv tool install mistral-vibe"):
+    with pytest.raises(RuntimeError, match="uv tool install --python 3.13 mistral-vibe"):
         backend.acp_command()
 
 

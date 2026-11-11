@@ -28,7 +28,7 @@ class VibeBackend(AcpAgentBackend):
     def acp_command(self) -> List[str]:
         if shutil.which(COMMAND[0]) is None:
             raise RuntimeError("vibe-acp not found on PATH: install Mistral Vibe first "
-                               "(`uv tool install mistral-vibe`, then `vibe --setup`).")
+                               "(`uv tool install --python 3.13 mistral-vibe`, then `vibe --setup`).")
         return list(COMMAND)
 
     def check_prerequisites(self) -> None:
