@@ -85,3 +85,59 @@ def test_honours_uv_tool_bin_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("UV_TOOL_BIN_DIR", str(tmp_path / "tools"))
     exe = _installed_by_uv(tmp_path / "tools")
     assert bk.vibe_acp() == exe
+
+
+class _Missing(Exception):
+    pass
+
+
+def test_with_workspace_tools_vibe_runs_from_the_workspace(monkeypatch):
+    from sciqlop_vibe import backend as bk
+
+    monkeypatch.setattr(bk.shutil, "which", lambda name: "/usr/bin/vibe-acp")
+    monkeypatch.setattr(bk, "tool_command", lambda name: f"/ws/.tools/bin/{name}")
+    assert bk.vibe_acp() == "/ws/.tools/bin/vibe-acp"  # the workspace's copy, never PATH
+
+
+def test_a_missing_workspace_tool_reaches_the_dock_so_it_offers_the_install(monkeypatch, tmp_path):
+    from SciQLop.components.agents.backend import BackendContext
+    from sciqlop_vibe import backend as bk
+
+    def missing(name):
+        raise _Missing(name)
+    monkeypatch.setattr(bk, "tool_command", missing)
+    ctx = BackendContext(main_window=None, tools=[], tempdir=tmp_path, confirm_cb=lambda *a: True)
+    with pytest.raises(_Missing):
+        bk.VibeBackend(ctx)
+    assert bk.fetch_models() == [("Default (Mistral Vibe)", None)]
+
+
+def test_an_undeclared_tool_falls_back_to_path(monkeypatch):
+    """LookupError: no active plugin declares vibe-acp (e.g. a folder plugin not marked active)."""
+    from sciqlop_vibe import backend as bk
+
+    def undeclared(name):
+        raise LookupError(name)
+    monkeypatch.setattr(bk, "tool_command", undeclared)
+    monkeypatch.setattr(bk.shutil, "which", lambda name: "/usr/bin/vibe-acp")
+    assert bk.vibe_acp() == "/usr/bin/vibe-acp"
+
+
+def test_models_are_read_again_once_vibe_is_there(monkeypatch, tmp_path):
+    """After the dock's one-click install the backend is created again: the list read at load
+    (only "Default", Vibe was missing) must not stay until the next start."""
+    from SciQLop.components.agents.backend import BackendContext
+    from sciqlop_vibe import backend as bk
+
+    monkeypatch.setattr(bk, "tool_command", lambda name: f"/ws/.tools/bin/{name}")
+    monkeypatch.setattr(bk, "acp_config_options", lambda command: {"model": [("Medium", "mistral-medium-3.5")]})
+    monkeypatch.setattr(bk.VibeBackend, "model_choices", [("Default (Mistral Vibe)", None)])
+    bk.VibeBackend(BackendContext(main_window=None, tools=[], tempdir=tmp_path, confirm_cb=lambda *a: True))
+    assert ("Medium", "mistral-medium-3.5") in bk.VibeBackend.model_choices
+
+
+@pytest.fixture(autouse=True)
+def _no_workspace_tools_unless_a_test_says_so(monkeypatch):
+    from sciqlop_vibe import backend as bk
+    monkeypatch.setattr(bk, "tool_command", None)
+    monkeypatch.setattr(bk.VibeBackend, "model_choices", list(bk._DEFAULT_MODEL_CHOICES))

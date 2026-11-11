@@ -18,3 +18,9 @@ def test_pyproject_declares_entry_point():
     pyproject = (_PLUGIN_DIR.parent / "pyproject.toml").read_text()
     assert 'sciqlop_vibe = "sciqlop_vibe"' in pyproject
     assert "agent-client-protocol" in pyproject
+
+
+def test_plugin_json_declares_vibe_as_a_workspace_tool():
+    data = json.loads((_PLUGIN_DIR / "plugin.json").read_text())
+    [tool] = data["tools"]
+    assert tool["package"] == "mistral-vibe" and "vibe-acp" in tool["commands"]

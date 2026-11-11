@@ -4,6 +4,11 @@ All transport, tool-serving, streaming, permission and session machinery
 lives in `SciQLop.components.agents.acp`; this module supplies only what is
 Vibe-specific: the `vibe-acp` command and its model list. Auth belongs to the
 CLI: the user runs `vibe --setup` once, nothing to configure in SciQLop.
+
+Vibe cannot share the workspace venv (it pins agent-client-protocol and mcp
+versions SciQLop can't use). plugin.json declares it as a workspace tool, which
+SciQLop installs with uv on demand; older SciQLop has no such hook, so Vibe is
+then looked up where `uv tool install` puts it.
 """
 from __future__ import annotations
 
@@ -14,6 +19,11 @@ from typing import List, Optional
 
 from SciQLop.components.agents.acp import AcpAgentBackend
 from SciQLop.components.agents.acp.sessions import acp_config_options
+
+try:
+    from SciQLop.components.workspaces.backend.tools import tool_command
+except ImportError:  # SciQLop without workspace tools
+    tool_command = None
 
 COMMAND = "vibe-acp"
 _DEFAULT_MODEL_CHOICES: List[tuple[str, Optional[str]]] = [
@@ -35,10 +45,12 @@ class VibeBackend(AcpAgentBackend):
         return [exe]
 
     def check_prerequisites(self) -> None:
-        # Deliberately lenient, like KimiBackend: AcpAgentBackend.__init__ calls this,
-        # and raising here fails the load() of this and every later agent plugin.
-        # acp_command() is the gate, at spawn time, and its error shows in the chat.
-        return None
+        # With workspace tools, a missing Vibe raises ToolMissing here: the dock catches it
+        # from this constructor and offers the install. Older SciQLop let an exception from
+        # here fail every later agent plugin's load(), so stay lenient there; acp_command()
+        # is then the gate, at spawn time, and its error shows in the chat.
+        if vibe_acp() is not None and VibeBackend.model_choices == _DEFAULT_MODEL_CHOICES:
+            VibeBackend.model_choices = fetch_models()  # Vibe arrived after load: just installed
 
 
 def _uv_tool_bin_dirs() -> List[Path]:
@@ -52,6 +64,11 @@ def _uv_tool_bin_dirs() -> List[Path]:
 def vibe_acp() -> Optional[str]:
     """Absolute path to vibe-acp. PATH alone is not enough: an app started from the macOS
     Dock or Finder gets a minimal PATH without ~/.local/bin, where uv puts tool commands."""
+    if tool_command is not None:
+        try:
+            return tool_command(COMMAND)  # raises ToolMissing until the dock installs it
+        except LookupError:
+            pass  # no active plugin declares it, e.g. loaded from a folder outside the registry
     if found := shutil.which(COMMAND):
         return found
     name = COMMAND + (".exe" if os.name == "nt" else "")
@@ -66,7 +83,10 @@ def fetch_models() -> List[tuple[str, Optional[str]]]:
     `~/.vibe/config.toml`; asking it avoids re-deriving that merge here.
     """
     choices = list(_DEFAULT_MODEL_CHOICES)
-    exe = vibe_acp()
+    try:
+        exe = vibe_acp()
+    except Exception:  # ToolMissing: not installed in this workspace yet
+        return choices
     if exe is None:
         return choices
     models = acp_config_options([exe]).get("model", [])

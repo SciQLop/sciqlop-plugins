@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sciqlop-vibe"
-version = "0.1.2"
+version = "0.2.0"
 description = "Mistral Vibe chat dock for SciQLop (drives the Mistral Vibe CLI over ACP)"
 requires-python = ">=3.10"
 dependencies = [

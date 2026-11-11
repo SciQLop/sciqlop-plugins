@@ -1,6 +1,8 @@
 # Proposal: workspace tools, CLIs installed with uv per workspace
 
-Revised with the SciQLop session's review (2026-11-11, against SciQLop e22dabcaf). Not implemented.
+Revised with the SciQLop session's review (2026-11-11, against SciQLop e22dabcaf).
+**Implemented in SciQLop d08978788** (`SciQLop/components/workspaces/backend/tools.py`); sciqlop_vibe 0.2.0 uses it.
+Not done there yet: the update offer, removing unused tools, an npm kind.
 
 ## Why
 
@@ -20,7 +22,7 @@ A SciQLop hook would serve every plugin that needs a CLI, and SciQLop already sh
 1. **Plugins declare their tools in `plugin.json`.**
    ```json
    "tools": [{"package": "mistral-vibe", "version": ">=3.1,<4",
-              "commands": ["vibe-acp", "vibe"], "python": ">=3.12,<3.15", "kind": "uv"}]
+              "commands": ["vibe-acp", "vibe"], "python": ">=3.12,<3.15"}]
    ```
    - `python` and `kind` are optional. `kind` defaults to "uv", so opencode can move later
      with an "npm" kind, without a format change.
