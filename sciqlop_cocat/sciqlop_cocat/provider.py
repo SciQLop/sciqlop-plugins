@@ -920,6 +920,7 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
         if shown != [(e.uuid, e.start, e.stop) for e in members]:
             with self.remote_changes():
                 self._set_events(catalog, members)
+            self._emit_events_changed(catalog)  # _set_events is silent; the browser waits for this
 
     def catalogues_may_have_changed(self, room_id: str) -> None:
         """After a sync or a batch of remote changes: what cocat-rs does not report one by one."""

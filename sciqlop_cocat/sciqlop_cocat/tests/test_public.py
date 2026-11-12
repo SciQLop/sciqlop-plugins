@@ -67,6 +67,14 @@ def test_opening_one_downloads_it_and_shows_its_events(p, opened, qtbot):
     assert len(p.events(view)) == 1 and not p.is_loading(view)
 
 
+def test_the_browser_is_told_when_its_events_arrive(p, opened):
+    """The browser shows what events() returned at selection, then waits for events_changed."""
+    changed = []
+    p.events_changed.connect(lambda c: changed.append(c.uuid))
+    view = opened_once(p, opened)
+    assert view.uuid in changed
+
+
 def test_it_is_read_only_and_gets_no_folder_of_its_own(p, opened):
     folders = []
     p.folder_added.connect(folders.append)
