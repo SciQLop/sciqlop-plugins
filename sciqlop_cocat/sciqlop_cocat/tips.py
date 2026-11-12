@@ -25,7 +25,9 @@ ACTIONS = {
     "Import tscat catalogues": "Copy your tscat catalogues here; doing it again updates the same ones",
     "Open in browser": "This project in the CoCat web app",
     "Export…": "Write this catalogue as VOTable, tscat JSON or TFCat",
-    "Copy into a project…": "Copy this public catalogue into a project of yours, where you can edit it",
+    "Copy into a project…": "Copy this public catalogue into a project of yours, where you can edit it; or drag it onto a project",
+    "Submit as a public catalogue…": "Offer a copy of it to the server's curators, to list under Public "
+                                     "catalogues; or drag it onto Public catalogues",
     "Link into My catalogues": "Bookmark this catalogue in My catalogues > Linked; it stays in its own project",
     "Unlink": "Remove this link; the catalogue stays in its own project",
     "Unfollow": "Stop keeping this public catalogue up to date, and delete its copy on this computer; "
@@ -76,7 +78,8 @@ def provider_tip(description: str, signed_in_as: str | None, offline: bool) -> s
     return f"{description}\n{account}"
 
 
-PUBLIC_FOLDER = "The server's public catalogues, read-only and kept up to date. Select one to load it."
+PUBLIC_FOLDER = ("The server's public catalogues, read-only and kept up to date. Select one to load it, "
+                 "drag one onto a project to copy it there, or drag one of yours here to submit it.")
 
 
 def public_tip(row: dict, *, state: str | None, events: int) -> str:

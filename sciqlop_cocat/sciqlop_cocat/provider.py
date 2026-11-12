@@ -35,6 +35,7 @@ from .transfer import NeedsValueRange, export_catalogue, import_file, import_tsc
 from .remembered import Remembered
 from .public import PUBLIC, PUBLIC_FOLDER, Following, as_info
 from .links import Linking
+from .submission import Submitting
 from .sharing_dialog import describe, show_sharing_dialog
 from .convert import (
     SCHEMA_ATTR_PREFIX,
@@ -134,7 +135,7 @@ def _default_project(infos) -> str | None:
     return next((i.id for i in infos if i.personal), infos[0].id if infos else None)
 
 
-class CocatRsProvider(Following, Linking, CatalogProvider):
+class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
     NAME = PROVIDER_NAME
     DESCRIPTION = "Your catalogues, and the projects shared with you, through cocat-rs."
 
@@ -600,9 +601,11 @@ class CocatRsProvider(Following, Linking, CatalogProvider):
         target = questions.ask_choice(
             f"Copy {row['name']}", "Copy into:",
             ["A new project", *(self._room_infos[r].name for r in targets)])
-        if target is None:
-            return
-        project_id = targets[target - 1] if target else None
+        if target is not None:
+            await self._copy_public(row, targets[target - 1] if target else None)
+
+    async def _copy_public(self, row: dict, project_id: str | None) -> None:
+        """Into `project_id`, or a new project when None."""
         try:
             copied = await self._session.call(cocat_rs.raw.copy_public_catalogue, row["id"], project_id)
         except Exception as error:
@@ -718,7 +721,9 @@ class CocatRsProvider(Following, Linking, CatalogProvider):
         link = [action("Link into My catalogues", self.link_into_personal)] if self._can_link(catalog) else []
         if not self._online() or catalog.path[0] in self._local_ids:
             return [export, *link]
-        return [action("History…", lambda c: self._show_history(c.path[0], c)), export, *link]
+        submit = [action("Submit as a public catalogue…", lambda c: self.offer_submission(c))] \
+            if self._cannot_submit(catalog) is None else []
+        return [action("History…", lambda c: self._show_history(c.path[0], c)), export, *link, *submit]
 
     def _public_actions(self, catalog: Catalog) -> list[ProviderAction]:
         row = self._public_views[catalog.uuid]
@@ -970,6 +975,9 @@ class CocatRsProvider(Following, Linking, CatalogProvider):
 
     def _room_for_new_catalog(self, path: list[str] | None) -> str:
         if path:
+            if path[0] == PUBLIC:
+                raise PermissionError(f"{PUBLIC_FOLDER} are read-only: put the catalogue in one of your "
+                                      f"projects, then drag it onto {PUBLIC_FOLDER} to submit it")
             if path[0] not in self._rooms:
                 raise KeyError(f"Project '{path[0]}' is not joined")
             if not self._can_write(path[0]):
@@ -1006,6 +1014,12 @@ class CocatRsProvider(Following, Linking, CatalogProvider):
         self._forget_catalog(catalog)
 
     def move_catalog(self, catalog: Catalog, new_path: list[str]) -> None:
+        """SciQLop's tree calls it for every drop inside this provider: a public catalogue dropped
+        on a project is copied there, a catalogue dropped on Public catalogues is submitted."""
+        if catalog.uuid in self._public_views:
+            return self._drop_public(catalog, new_path)
+        if new_path and new_path[0] == PUBLIC:
+            return self.offer_submission(catalog, new_path[1] if len(new_path) > 1 else None)
         if list(catalog.path) == list(new_path):
             return
         if not new_path or new_path[0] != catalog.path[0]:
@@ -1020,6 +1034,16 @@ class CocatRsProvider(Following, Linking, CatalogProvider):
         elif SUBPATH_ATTR in cocat_cat.attributes:
             cocat_cat.remove_attributes([SUBPATH_ATTR])
         super().move_catalog(catalog, new_path)
+
+    def _drop_public(self, catalog: Catalog, new_path: list[str]) -> None:
+        row = self._public_views[catalog.uuid]
+        if new_path and new_path[0] == PUBLIC:
+            return
+        if new_path and not self._can_write(new_path[0]):
+            raise PermissionError(f"{self.folder_display_name(new_path[:1]) or new_path[0]} is read-only: "
+                                  f"drop {row['name']} on a project you can edit, or on {PROVIDER_NAME} "
+                                  f"for a new project")
+        asyncio.ensure_future(self._copy_public(row, new_path[0] if new_path else None))
 
     def _persist_attribute_spec(self, catalog: Catalog, key: str, spec) -> None:
         from SciQLop.core.knobs import spec_to_dict

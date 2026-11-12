@@ -55,10 +55,15 @@ are enabled.
    folder. Selecting one downloads it the first time (a big list, like LASCO's 43,000 events,
    takes a moment), then keeps it up to date, also at the next starts. Some follow an outside list
    (DONKI, CDAW, AMDA, ICMECAT, STIX, CACTus): their tooltip says where from and when it was
-   refreshed, and they change when the source does. Right-click one > Copy into a project… copies
-   it into a new project, or into one you can edit; Unfollow stops updating it and deletes the
-   copy on this computer.
-9. Open in browser (on a project, or on **Catalogs (cocat-rs)** for the app itself) opens the
+   refreshed, and they change when the source does. Drag one onto a project you can edit to copy
+   it there, or onto **Catalogs (cocat-rs)** to copy it into a new project (right-click > Copy
+   into a project… does the same). Unfollow stops updating it and deletes the copy on this
+   computer.
+9. To make one of your catalogues public, drag it onto **Public catalogues** (or right-click it >
+   Submit as a public catalogue…). A form asks for its title, folder, description and a note to
+   the curators. The curators review it; once they accept, a copy of it as it was when submitted
+   is listed for everyone, and yours stays as it is.
+10. Open in browser (on a project, or on **Catalogs (cocat-rs)** for the app itself) opens the
    CoCat web app, which also manages groups.
 
 ## Import and export

@@ -134,3 +134,79 @@ def test_one_no_longer_public_leaves_the_list(p, opened):
 def test_signed_out_lists_none(p):
     run(p.sign_out())
     assert not [c for c in p.catalogs() if c.path and c.path[0] == "public"]
+
+
+# ---- drag and drop ----
+
+def dropped(p, catalog, path):
+    """As SciQLop's tree does for a drop inside the provider, then lets the server calls run."""
+    async def scenario():
+        p.move_catalog(catalog, path)
+        for _ in range(3):
+            await asyncio.sleep(0)
+    run(scenario())
+
+
+def test_dropping_a_public_catalogue_on_a_project_copies_it_there(p, session):
+    dropped(p, listed(p), ["a"])
+    assert ("copy_public_catalogue", DONKI["id"], "a") in session.calls
+    assert listed(p).path == ["public", "DONKI"]
+
+
+def test_dropping_it_on_the_root_copies_it_into_a_new_project(p, session):
+    dropped(p, listed(p), [])
+    assert ("copy_public_catalogue", DONKI["id"], None) in session.calls and "copy-id" in p._rooms
+
+
+def test_it_cannot_be_dropped_on_a_project_i_only_read(p, session):
+    with pytest.raises(PermissionError):
+        p.move_catalog(listed(p), ["b"])
+    assert not session.calls
+
+
+@pytest.fixture
+def form(monkeypatch):
+    from sciqlop_cocat import submission
+    asked = []
+
+    def answer(filled):
+        monkeypatch.setattr(submission, "ask_submission",
+                            lambda name, folders, folder: asked.append((name, folders, folder)) or filled)
+    return answer, asked
+
+
+def test_dropping_my_catalogue_on_public_catalogues_submits_it_for_review(p, session, form):
+    answer, asked = form
+    answer({"title": "Shocks 2020", "folder": "MMS", "description": "By eye", "note": "Please"})
+    mine = p.create_catalog("shocks", ["a"])
+    dropped(p, mine, ["public", "MMS"])
+    assert asked == [("shocks", ["DONKI", "MMS"], "MMS")]  # the folder it was dropped on
+    assert ("submit_catalogue", "a", mine.uuid, "Shocks 2020", "MMS", "By eye", "Please") in session.calls
+    assert mine.path == ["a"]  # a submission is a copy: the catalogue stays mine
+
+
+def test_a_cancelled_form_submits_nothing(p, session, form):
+    answer, _ = form
+    answer(None)
+    dropped(p, p.create_catalog("shocks", ["a"]), ["public"])
+    assert not [c for c in session.calls if c[0] == "submit_catalogue"]
+
+
+def test_my_catalogues_offer_the_submission_from_their_menu_too(p):
+    mine = p.create_catalog("shocks", ["a"])
+    assert "Submit as a public catalogue…" in [a.name for a in p.actions(mine)]
+    assert "Submit as a public catalogue…" not in [a.name for a in p.actions(listed(p))]
+
+
+def test_the_form_starts_from_the_catalogue_name_and_leaves_out_what_is_empty(qapp, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from sciqlop_cocat.submission import ask_submission
+    monkeypatch.setattr(QDialog, "exec", lambda self: QDialog.DialogCode.Accepted)
+    assert ask_submission("shocks", ["MMS"]) == {"title": "shocks", "folder": None, "description": None,
+                                                 "note": None}
+    assert ask_submission("shocks", ["MMS"], "MMS")["folder"] == "MMS"
+
+
+def test_a_catalogue_of_another_provider_dropped_on_public_says_how_to_submit(p):
+    with pytest.raises(PermissionError, match="submit"):
+        p.create_catalog("from tscat", ["public"])
