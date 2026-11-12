@@ -219,3 +219,32 @@ def test_the_form_starts_from_the_catalogue_name_and_leaves_out_what_is_empty(qa
 def test_a_catalogue_of_another_provider_dropped_on_public_says_how_to_submit(p):
     with pytest.raises(PermissionError, match="submit"):
         p.create_catalog("from tscat", ["public"])
+
+
+# ---- nested folders ----
+
+AKR = {"id": "public.literature.wind-akr-bursts", "name": "AKR bursts", "folder": "Literature/Earth",
+       "source": "", "description": "", "role": "viewer", "changed": "", "count": 9031}
+
+
+@pytest.fixture
+def nested(make_provider):
+    session = server()
+    session.public = [*session.public, AKR]
+    provider = make_provider(session)
+    run(provider.connect())
+    return provider, session
+
+
+def test_a_folder_path_is_a_folder_in_a_folder(nested):
+    p, _ = nested
+    assert listed(p, "AKR bursts").path == ["public", "Literature", "Earth"]
+
+
+def test_dropping_on_a_nested_folder_submits_to_its_whole_path(nested, form):
+    p, session = nested
+    answer, asked = form
+    answer({"title": "Shocks 2020", "folder": "Literature/Earth", "description": None, "note": None})
+    mine = p.create_catalog("shocks", ["a"])
+    dropped(p, mine, ["public", "Literature", "Earth"])
+    assert asked[0][2] == "Literature/Earth"

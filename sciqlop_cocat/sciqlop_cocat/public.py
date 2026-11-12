@@ -22,6 +22,11 @@ PUBLIC_FOLDER = "Public catalogues"
 VIEW_PREFIX = "public/"  # a listed catalogue's uuid in SciQLop, before its own is known
 
 
+def folder_path(folder: str | None) -> list[str]:
+    """The server writes a folder as "Literature/Earth": one tree level per part."""
+    return [part for part in (folder or "").split("/") if part]
+
+
 def as_info(row: dict):
     return cocat_rs.ProjectInfo(row["id"], row["name"], "viewer")
 
@@ -63,7 +68,7 @@ class Following:
 
     def _wrap_public(self, row: dict) -> None:
         catalog = Catalog(uuid=VIEW_PREFIX + row["id"], name=row["name"], provider=self,
-                          path=[PUBLIC, *([row["folder"]] if row.get("folder") else [])])
+                          path=[PUBLIC, *folder_path(row.get("folder"))])
         self._public_views[catalog.uuid] = row
         self._catalogs[catalog.uuid] = catalog
         source = self._public_source(catalog)

@@ -1026,7 +1026,7 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
         if catalog.uuid in self._public_views:
             return self._drop_public(catalog, new_path)
         if new_path and new_path[0] == PUBLIC:
-            return self.offer_submission(catalog, new_path[1] if len(new_path) > 1 else None)
+            return self.offer_submission(catalog, "/".join(new_path[1:]) or None)
         if list(catalog.path) == list(new_path):
             return
         if not new_path or new_path[0] != catalog.path[0]:
