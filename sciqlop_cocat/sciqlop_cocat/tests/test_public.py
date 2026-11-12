@@ -112,16 +112,17 @@ def test_unfollow_deletes_its_copy_and_keeps_it_listed(p, opened, make_provider,
 
 def test_its_tooltip_says_where_it_comes_from_and_how_to_load_it(p, opened):
     text = p.node_tooltip(NodeType.CATALOG, catalog=listed(p))
-    assert "From NASA DONKI, refreshed 2026-11-10" in text and "select it to load it (40 events)" in text
+    assert "NASA DONKI" in text and "2026-11-10" in text and "select it to load it" in text and "40 events" in text
     assert "1 event" in p.node_tooltip(NodeType.CATALOG, catalog=opened_once(p, opened))
     assert "read-only" in p.node_tooltip(NodeType.FOLDER, ["public"])
+    assert text.startswith("<b>CMEs</b>") and "2 listed" in p.node_tooltip(NodeType.FOLDER, ["public"])
 
 
 def test_a_list_its_source_stopped_says_so():
     from sciqlop_cocat.tips import public_tip
     stopped = {**DONKI, "relay": {**DONKI["relay"], "published": False}}
-    assert "No longer published by NASA DONKI" in public_tip(stopped, state="synced", events=1)
-    assert "From" not in public_tip({**DONKI, "relay": None}, state="synced", events=1)
+    assert "NASA DONKI, no longer published" in public_tip(stopped, state="synced", events=[])
+    assert "Source" not in public_tip({**DONKI, "relay": None}, state="synced", events=[])
 
 
 def test_offline_only_the_opened_ones_are_listed(p, opened, make_provider):

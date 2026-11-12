@@ -68,7 +68,7 @@ def test_catalogues_say_their_size_author_and_rule(connected):
 
 
 def test_the_provider_says_who_is_signed_in(connected, make_provider):
-    assert "Signed in as me@h" in tip(connected, NodeType.PROVIDER)
+    assert "me@h" in tip(connected, NodeType.PROVIDER)
     signed_out = make_provider(FakeSession(signed_in=False))
     assert "Not signed in" in tip(signed_out, NodeType.PROVIDER)
 
@@ -130,3 +130,40 @@ def test_without_notice_it_falls_back_to_an_error(make_provider, monkeypatch):
     p.error_occurred.connect(errors.append)
     run(p.connect())
     assert "last session" in errors[0]
+
+
+# ---- rich tooltips ----
+
+def _event(start, stop):
+    import uuid
+    from SciQLop.components.catalogs import CatalogEvent
+    return CatalogEvent(uuid=str(uuid.uuid4()), start=start, stop=stop)
+
+
+def test_a_catalogue_tip_names_it_and_gives_the_span_of_its_events(connected):
+    from datetime import timedelta
+    from sciqlop_cocat.tests.conftest import HOUR, T0
+    p = connected
+    catalog = p.create_catalog("<shocks>", ["a"])
+    p.add_event(catalog, _event(T0, T0 + HOUR))
+    p.add_event(catalog, _event(T0 + timedelta(days=40), T0 + timedelta(days=40) + HOUR))
+    text = tip(p, NodeType.CATALOG, catalog=catalog)
+    assert text.startswith("<b>&lt;shocks&gt;</b>") and "2 events" in text
+    assert f"{T0:%Y-%m-%d} → {T0 + timedelta(days=40):%Y-%m-%d}" in text
+
+
+def test_a_copied_catalogue_says_where_it_comes_from():
+    from sciqlop_cocat.tips import catalogue_tip
+
+    class Copied:
+        name, author, created, rule, shape_axis, tags = "shocks", "me", None, None, None, ["mms", "bow"]
+        copied_from = [{"project_name": "Old", "catalogue_name": "first", "at": None, "by": None},
+                       {"project_name": "Team", "catalogue_name": "bow shocks", "at": None, "by": "ana"}]
+    text = catalogue_tip(Copied(), [])
+    assert "bow shocks in Team" in text and "ana" in text and "first" not in text
+    assert "bow, mms" in text
+
+
+def test_every_tip_is_rich_text(connected):
+    p = connected
+    assert tip(p, NodeType.PROVIDER).startswith("<") and "https://h" in tip(p, NodeType.PROVIDER)

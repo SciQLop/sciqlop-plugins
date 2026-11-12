@@ -802,18 +802,20 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
     def node_tooltip(self, node_type, path=None, catalog=None) -> str | None:
         if node_type == NodeType.PROVIDER:
             signed_in = self._session is not None and self._session.signed_in
-            return tips.provider_tip(self.DESCRIPTION, self._author if signed_in else None, self._offline)
+            return tips.provider_tip(self.DESCRIPTION, self._author if signed_in else None, self._offline,
+                                     server=getattr(self._session, "url", "") or "",
+                                     projects=len(set(self._room_infos) - self._public_ids))
         if node_type == NodeType.CATALOG and catalog is not None and catalog.uuid in self._links:
             return self.link_tip(catalog)
         if node_type == NodeType.CATALOG and catalog is not None and catalog.uuid in self._public_views:
             room_id = self._public_room_id(catalog)
-            return tips.public_tip(self._public_views[catalog.uuid], events=len(self._events.get(catalog.uuid, [])),
+            return tips.public_tip(self._public_views[catalog.uuid], events=self._events.get(catalog.uuid, []),
                                    state=self.room_status(room_id) if room_id in self._rooms else None)
         if node_type == NodeType.FOLDER and path == [PUBLIC]:
-            return tips.PUBLIC_FOLDER
+            return tips.public_folder_tip(len(self._public_views))
         if node_type == NodeType.CATALOG and catalog is not None:
             cocat_cat = self._cocat_catalogue(catalog)
-            return tips.catalogue_tip(cocat_cat, len(self._events.get(catalog.uuid, []))) if cocat_cat else None
+            return tips.catalogue_tip(cocat_cat, self._events.get(catalog.uuid, [])) if cocat_cat else None
         if node_type == NodeType.FOLDER and path and len(path) == 1 and path[0] in self._room_infos:
             return self._project_tip(path[0])
         return None

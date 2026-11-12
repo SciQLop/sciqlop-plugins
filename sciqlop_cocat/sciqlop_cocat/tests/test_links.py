@@ -97,7 +97,8 @@ def test_a_link_to_a_project_i_am_not_in_says_so(p, make_provider):
 def test_a_link_tooltip_says_where_it_comes_from(p):
     view = link(p, shocks_in_shared(p))
     text = p.node_tooltip(NodeType.CATALOG, catalog=view)
-    assert "Linked from Shared" in text and "edit it there" in text
+    assert "Linked from" in text and "Shared" in text and "edit it there" in text
+    assert text.startswith(f"<b>{view.name}</b>")
 
 
 def test_linking_twice_is_reported(p):

@@ -8,6 +8,8 @@ import cocat_rs
 
 from SciQLop.components.catalogs import Catalog
 
+from . import tips
+
 from .sharing_dialog import describe
 
 LINKED = "Linked"
@@ -87,11 +89,12 @@ class Linking:
 
     def link_tip(self, catalog: Catalog) -> str:
         link = self._links[catalog.uuid]
+        readable = self._linked_catalogue(catalog) is not None
+        return tips.link_tip(catalog.name, link, events=self._events.get(catalog.uuid, []) if readable else None,
+                             problem=None if readable else self._link_problem(link))
+
+    def _link_problem(self, link: dict) -> str:
         project = link["project_name"]
-        if self._linked_catalogue(catalog) is not None:
-            when = f" on {link['at']:%Y-%m-%d}" if link.get("at") else ""
-            return (f"Linked from {project}{when}" + (f" by {link['by']}" if link.get("by") else "")
-                    + f"\nRead-only here: edit it there")
         if link["project"] in self._room_infos and link["project"] not in self._rooms:
             return f"Join {project} to see it"
         if not self._connected:
