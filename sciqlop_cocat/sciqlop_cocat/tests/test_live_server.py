@@ -313,6 +313,10 @@ def test_a_saved_version_can_be_restored(qapp, server, tmp_path):
         CatalogRegistry.instance()._forget_for_tests(provider)
 
 
+def _listed(provider, public_id: str) -> dict:
+    return next(row for row in provider._public_views.values() if row["id"] == public_id)
+
+
 @pytest.mark.parametrize("into_new_project", [True, False])
 def test_a_public_catalogue_is_copied(qapp, server, tmp_path, monkeypatch, into_new_project):
     from sciqlop_cocat import questions
@@ -329,16 +333,15 @@ def test_a_public_catalogue_is_copied(qapp, server, tmp_path, monkeypatch, into_
     public.close()
     provider = CocatRsProvider(session=session, cache_dir=tmp_path / "cache")
     monkeypatch.setattr(questions, "ask_choice",
-                        lambda title, label, items: items.index("A new project" if into_new_project else
-                                                                "Personal") if label == "Copy into:" else 0)
+                        lambda title, label, items: items.index("A new project" if into_new_project else "Personal"))
 
     async def scenario():
         assert await provider.connect()
         await _until(lambda: provider.room_status(room_id) == "synced")
-        await provider.copy_public_catalogue()
-        await _until(lambda: _named(provider, "Bow shocks") is not None
-                     and len(provider.events(_named(provider, "Bow shocks"))) == 1)
-        copied = _named(provider, "Bow shocks")
+        await provider.copy_public_catalogue(_listed(provider, public_id))
+        copied = lambda: next((c for c in provider.catalogs() if c.name == "Bow shocks" and c.path[0] != "public"), None)
+        await _until(lambda: copied() is not None and len(provider.events(copied())) == 1)
+        copied = copied()
         assert (copied.path[0] != room_id) == into_new_project
         await provider.close()
 
@@ -418,10 +421,9 @@ def test_a_followed_public_catalogue_follows_the_curator_live(qapp, server, tmp_
 
     async def scenario():
         assert await reader.connect()
-        [row] = [r for r in await reader.public_listing() if r["id"] == public_id]
-        await reader.follow(row)
-        await _until(lambda: _named(reader, "Shocks") is not None)
-        catalog = _named(reader, "Shocks")
+        catalog = next(c for c in reader.catalogs() if reader._public_room_id(c) == public_id)
+        assert reader.events(catalog) == [] and reader.is_loading(catalog)  # opening it starts the download
+        await _until(lambda: not reader.is_loading(catalog))
         assert reader.capabilities(catalog) == set()
         event = published.create_event(start=T0, stop=T0 + HOUR, author=EMAIL)
         shocks.add_events([event.uuid])

@@ -46,8 +46,8 @@ class RoomListener:
     # ---- catalogues ----
 
     def catalogue_added(self, uuid):
-        if uuid in self._provider._catalogs or self._room is None:
-            return
+        if uuid in self._provider._catalogs or self._room is None or self._room_id in self._provider._public_ids:
+            return  # a public catalogue shows through its listed view, re-read once the changes are done
         try:
             cocat_cat = self._room.catalogue(uuid)
         except cocat_rs.NotFound:
@@ -172,4 +172,4 @@ class RoomListener:
         self._provider.room_role_changed(self._room_id, value)
 
     def changes_done(self):
-        self._provider.links_may_have_changed(self._room_id)
+        self._provider.catalogues_may_have_changed(self._room_id)

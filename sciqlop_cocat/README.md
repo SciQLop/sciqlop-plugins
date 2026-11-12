@@ -50,15 +50,14 @@ are enabled.
    removes members, invites someone by email or makes an invitation link, and revokes pending
    invitations. Refusals show the server's reason. Editors can share too, unless the owner
    unticks "Editors can share this project too" there.
-7. Right-click **Catalogs (cocat-rs)** > New project… creates a project you own. Copy a public
-   catalogue… copies one of the server's public catalogues into a new project, or into one
-   you can edit.
-8. Follow a public catalogue… shows one of them as its own read-only folder, "<name> (public)",
-   kept up to date by the server. Some follow an outside list (DONKI, CDAW, AMDA, ICMECAT, STIX,
-   CACTus): their tooltip says where from and when it was refreshed, and they change when the
-   source does, which a copy would not. SciQLop remembers what you follow; right-click > Unfollow
-   stops it and deletes the copy on this computer. The first opening of a big list (LASCO: about
-   43,000 events) downloads it once.
+7. Right-click **Catalogs (cocat-rs)** > New project… creates a project you own.
+8. **Public catalogues** lists every public catalogue of the server, read-only, grouped by their
+   folder. Selecting one downloads it the first time (a big list, like LASCO's 43,000 events,
+   takes a moment), then keeps it up to date, also at the next starts. Some follow an outside list
+   (DONKI, CDAW, AMDA, ICMECAT, STIX, CACTus): their tooltip says where from and when it was
+   refreshed, and they change when the source does. Right-click one > Copy into a project… copies
+   it into a new project, or into one you can edit; Unfollow stops updating it and deletes the
+   copy on this computer.
 9. Open in browser (on a project, or on **Catalogs (cocat-rs)** for the app itself) opens the
    CoCat web app, which also manages groups.
 

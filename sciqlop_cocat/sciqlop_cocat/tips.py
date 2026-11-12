@@ -15,7 +15,6 @@ ACTIONS = {
     "Connect": "Load your projects from the server",
     "Reconnect": "Try the server again now",
     "New project…": "A project of yours, which you can share",
-    "Copy a public catalogue…": "Copy one of the server's public catalogues into a project of yours",
     "Open CoCat in browser": "The CoCat web app, which also manages groups",
     "Leave": "Hide this project here; Join brings it back",
     "Join": "Load this project and keep it in sync",
@@ -26,10 +25,11 @@ ACTIONS = {
     "Import tscat catalogues": "Copy your tscat catalogues here; doing it again updates the same ones",
     "Open in browser": "This project in the CoCat web app",
     "Export…": "Write this catalogue as VOTable, tscat JSON or TFCat",
-    "Follow a public catalogue…": "Show one of the server's public catalogues here, read-only and kept up to date",
+    "Copy into a project…": "Copy this public catalogue into a project of yours, where you can edit it",
     "Link into My catalogues": "Bookmark this catalogue in My catalogues > Linked; it stays in its own project",
     "Unlink": "Remove this link; the catalogue stays in its own project",
-    "Unfollow": "Stop showing this public catalogue, and delete its copy on this computer",
+    "Unfollow": "Stop keeping this public catalogue up to date, and delete its copy on this computer; "
+                "it stays listed",
 }
 
 
@@ -76,8 +76,11 @@ def provider_tip(description: str, signed_in_as: str | None, offline: bool) -> s
     return f"{description}\n{account}"
 
 
-def public_tip(row: dict, *, state: str | None, catalogues: int) -> str:
-    """A followed public catalogue; `row` is the server's listing of it."""
+PUBLIC_FOLDER = "The server's public catalogues, read-only and kept up to date. Select one to load it."
+
+
+def public_tip(row: dict, *, state: str | None, events: int) -> str:
+    """A listed public catalogue; `row` is the server's listing of it, `state` None until it is loaded."""
     lines = ["Public catalogue: read-only, kept up to date by the server"]
     relay = row.get("relay")
     if relay:
@@ -85,7 +88,9 @@ def public_tip(row: dict, *, state: str | None, catalogues: int) -> str:
                      if relay.get("published", True) else f"No longer published by {relay['source']}")
     if row.get("description"):
         lines.append(row["description"])
-    lines.append(STATES.get(state, state) if state else "Not loaded")
     if state:
-        lines.append(_plural(catalogues, "catalogue"))
+        lines += [STATES.get(state, state), _plural(events, "event")]
+    else:
+        lines.append("Not loaded: select it to load it"
+                     + (f" ({_plural(row['count'], 'event')})" if row.get("count") is not None else ""))
     return "\n".join(lines)

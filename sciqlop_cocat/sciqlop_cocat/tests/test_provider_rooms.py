@@ -35,6 +35,7 @@ class FakeSession:
         self.sign_outs = 0
         self.reachable = True
         self.calls = []
+        self.public = []  # what the server lists as public catalogues
 
     async def start_sign_in(self):
         self.sign_in = FakeSignIn(self, self._sign_in_answer)
@@ -57,12 +58,12 @@ class FakeSession:
             if args[0] == "refused":
                 raise cocat_rs.Forbidden("no")
             return cocat_rs.ProjectInfo("new-id", args[0], "owner")
+        if function is cocat_rs.raw.public_catalogues:  # at every connect: not recorded
+            return self.public
         self.calls.append((function.__name__, *args, *kwargs.values()))
         if function == cocat_rs.Project.at:
             assert args == ("a", 3)
             return self.past
-        if function is cocat_rs.raw.public_catalogues:
-            return PUBLIC
         if function is cocat_rs.raw.copy_public_catalogue:
             return {"project_id": args[1] or "copy-id", "name": "Bow shocks", "catalogue": "u1"}
 
@@ -86,7 +87,7 @@ class RecordingRoom:
 
 PROJECT_ACTIONS = ["Leave", "Save version…", "History…", "Import…", "Import tscat catalogues", "Open in browser"]
 SHARED_ACTIONS = ["Leave", "History…", "Sharing…", "Open in browser"]  # a project shared with the person, read-only
-CONNECTED_ACTIONS = ["Sign out", "New project…", "Follow a public catalogue…", "Copy a public catalogue…", "Open CoCat in browser"]
+CONNECTED_ACTIONS = ["Sign out", "New project…", "Open CoCat in browser"]
 PUBLIC = [{"id": "public.bow-shocks", "name": "Bow shocks", "folder": "MMS", "source": "", "description": "",
            "role": "viewer", "changed": "", "count": 12}]
 
@@ -682,25 +683,23 @@ def test_read_only_projects_offer_no_import(make_provider, opened):
 def test_a_public_catalogue_is_copied_into_a_new_project(make_provider, opened, monkeypatch):
     from sciqlop_cocat import questions
     asked = []
-    answers = iter([0, 0])
-    monkeypatch.setattr(questions, "ask_choice", lambda title, label, items: asked.append(items) or next(answers))
+    monkeypatch.setattr(questions, "ask_choice", lambda title, label, items: asked.append(items) or 0)
     session = FakeSession(rooms=WRITABLE)
     p = make_provider(session)
     run(p.connect())
-    run(p.copy_public_catalogue())
-    assert asked == [["MMS / Bow shocks (12 events)"], ["A new project", "Mine", "Shared"]]
+    run(p.copy_public_catalogue(PUBLIC[0]))
+    assert asked == [["A new project", "Mine", "Shared"]]
     assert ("copy_public_catalogue", "public.bow-shocks", None) in session.calls
     assert "copy-id" in p._rooms and p.folder_display_name(["copy-id"]) == "Bow shocks"
 
 
 def test_a_public_catalogue_is_copied_into_a_chosen_project(make_provider, opened, monkeypatch):
     from sciqlop_cocat import questions
-    answers = iter([0, 2])
-    monkeypatch.setattr(questions, "ask_choice", lambda title, label, items: next(answers))
+    monkeypatch.setattr(questions, "ask_choice", lambda title, label, items: 2)
     session = FakeSession(rooms=WRITABLE)
     p = make_provider(session)
     run(p.connect())
-    run(p.copy_public_catalogue())
+    run(p.copy_public_catalogue(PUBLIC[0]))
     assert ("copy_public_catalogue", "public.bow-shocks", "c") in session.calls
     assert sorted(p._rooms) == ["a", "c"]  # the copy reaches the joined project as a remote change
 
