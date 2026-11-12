@@ -23,10 +23,31 @@ def test_projects_say_their_role_state_and_size(connected):
     p.create_catalog("shocks", ["a"])
     p.room_status_changed("a", "synced")
     mine = tip(p, NodeType.FOLDER, ["a"])
-    assert "Your own project" in mine and "Synced" in mine and "1 catalogue" in mine
+    assert "your own project" in mine and "Synced" in mine and "1 catalogue" in mine
     assert "owner" in mine
     team = tip(p, NodeType.FOLDER, ["b"])
     assert "viewer" in team and "read-only" in team
+
+
+def test_a_project_tip_is_formatted_and_counts_its_events_once(connected):
+    import uuid
+    from SciQLop.components.catalogs import CatalogEvent
+    from sciqlop_cocat.tests.conftest import HOUR, T0
+    p = connected
+    shocks, crossings = p.create_catalog("shocks", ["a"]), p.create_catalog("crossings", ["a"])
+    event = CatalogEvent(uuid=str(uuid.uuid4()), start=T0, stop=T0 + HOUR)
+    p.add_event(shocks, event)
+    p.add_event(crossings, CatalogEvent(uuid=event.uuid, start=T0, stop=T0 + HOUR))
+    p.room_status_changed("a", "synced")
+    text = tip(p, NodeType.FOLDER, ["a"])
+    assert text.startswith("<") and "<b>My catalogues</b>" in text
+    assert "2 catalogues" in text and "1 event" in text
+
+
+def test_a_project_name_is_escaped(make_provider):
+    p = make_provider(FakeSession(rooms=[cocat_rs.ProjectInfo("x", "A<B & C", "editor")]))
+    run(p.connect())
+    assert "A&lt;B &amp; C" in tip(p, NodeType.FOLDER, ["x"])
 
 
 def test_a_left_project_says_how_to_join(connected):

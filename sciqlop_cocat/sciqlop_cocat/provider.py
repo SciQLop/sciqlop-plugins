@@ -820,9 +820,13 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
 
     def _project_tip(self, room_id: str) -> str:
         joined = room_id in self._rooms
+        catalogs = self._catalogs_of(room_id)
+        own = [c for c in catalogs if c.uuid not in self._links]
         return tips.project_tip(self._room_infos[room_id], state=self.room_status(room_id) if joined else None,
                                 local=room_id in self._local_ids, default=room_id == self._default_room_id,
-                                catalogues=len(self._catalogs_of(room_id)))
+                                catalogues=len(catalogs), smart=sum(c.uuid in self._smart for c in own),
+                                linked=len(catalogs) - len(own),
+                                events=len({e.uuid for c in own for e in self._events.get(c.uuid, [])}))
 
     def node_icon(self, node_type, path=None):
         if node_type == NodeType.FOLDER:

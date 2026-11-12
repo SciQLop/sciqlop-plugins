@@ -1,6 +1,8 @@
 """What the tree's tooltips say about projects, catalogues and context-menu actions."""
 from __future__ import annotations
 
+from html import escape
+
 STATES = {
     "synced": "Synced with the server",
     "connecting": "Connecting…",
@@ -39,21 +41,39 @@ def _plural(count: int, word: str) -> str:
     return f"{count} {word}{'' if count == 1 else 's'}"
 
 
-def project_tip(info, *, state: str | None, local: bool, default: bool, catalogues: int) -> str:
+def _html(title: str, rows: list[tuple[str, str]], notes: list[str]) -> str:
+    """Qt shows a tooltip as rich text when it starts with a tag."""
+    table = "".join(f"<tr><td style='color:gray;padding-right:8px'>{label}</td><td>{value}</td></tr>"
+                    for label, value in rows)
+    hints = "".join(f"<br><i>{note}</i>" for note in notes)
+    return f"<b>{escape(title)}</b><table style='margin-top:4px'>{table}</table>{hints}"
+
+
+def _contents(catalogues: int, smart: int, linked: int, events: int) -> str:
+    kinds = [f"{smart} smart"] * bool(smart) + [f"{linked} linked"] * bool(linked)
+    detail = f" ({', '.join(kinds)})" if kinds else ""
+    return f"{_plural(catalogues, 'catalogue')}{detail}, {_plural(events, 'event')}"
+
+
+def project_tip(info, *, state: str | None, local: bool, default: bool, catalogues: int,
+                smart: int = 0, linked: int = 0, events: int = 0) -> str:
     """`state` is the sync state, or None when the project is not joined."""
+    rows, notes = [], []
     if local:
-        lines = ["Kept on this computer only"]
+        rows.append(("Stored", "on this computer only"))
     else:
-        access = "read-only" if info.role not in ("owner", "editor") else "you can edit it"
-        lines = [f"You are {info.role}: {access}",
-                 STATES.get(state, state) if state else "Not loaded: right-click > Join to load it"]
-    if info.personal:
-        lines.append("Your own project: only you see it")
-    if default:
-        lines.append("New catalogues go here unless you choose a project")
+        can_edit = info.role in ("owner", "editor")
+        rows.append(("Role", f"{info.role}, {'you can edit it' if can_edit else 'read-only'}"))
+        rows.append(("Sync", escape(STATES.get(state, state)) if state else "not loaded"))
+        rows.append(("Sharing", "your own project: only you see it" if info.personal else
+                     "editors can invite people" if info.editors_can_share else "owners invite people"))
     if state or local:
-        lines.append(_plural(catalogues, "catalogue"))
-    return "\n".join(lines)
+        rows.append(("Contains", _contents(catalogues, smart, linked, events)))
+    else:
+        notes.append("Right-click > Join to load it")
+    if default:
+        notes.append("New catalogues go here unless you choose a project")
+    return _html(info.name, rows, notes)
 
 
 def catalogue_tip(cocat_cat, events: int) -> str:
