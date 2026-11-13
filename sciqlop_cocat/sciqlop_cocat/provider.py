@@ -164,6 +164,7 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
         self._sign_in = None                   # the browser sign-in under way, cancelled on close
         self._stall_timers: dict[str, QTimer] = {}
         self._smart: set[str] = set()          # uuids of catalogues that have a rule
+        self._unreadable: dict[str, str] = {}  # uuid -> why this cocat-rs cannot read it (a newer rule form)
         self._smart_dirty: set[str] = set()    # room ids whose smart catalogues need a re-read
         self._remembered = Remembered(cache_dir)
         self._local_dir = local_dir            # projects kept on this computer only
@@ -817,6 +818,8 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
         if node_type == NodeType.FOLDER and path == [PUBLIC]:
             return tips.public_folder_tip(len(self._public_views))
         if node_type == NodeType.CATALOG and catalog is not None:
+            if catalog.uuid in self._unreadable:
+                return tips.unreadable_tip(catalog.name, self._unreadable[catalog.uuid])
             cocat_cat = self._cocat_catalogue(catalog)
             return tips.catalogue_tip(cocat_cat, self._events.get(catalog.uuid, [])) if cocat_cat else None
         if node_type == NodeType.FOLDER and path and len(path) == 1 and path[0] in self._room_infos:
@@ -910,13 +913,25 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
         catalog = Catalog(uuid=cocat_cat.uuid, name=cocat_cat.name, provider=self,
                           path=[room_id, *subpath_of(attributes)])
         self._catalogs[catalog.uuid] = catalog
-        self._note_rule(catalog, cocat_cat)
         specs = schema_specs(attributes)
         if specs:
             self._attribute_specs[catalog.uuid] = specs
-        self._set_events(catalog, self._read_members(catalog, cocat_cat))
+        self._set_events(catalog, self._readable_members(catalog, cocat_cat))
         self.catalog_added.emit(catalog)
         return catalog
+
+    def _readable_members(self, catalog: Catalog, cocat_cat) -> list[CocatRsEvent]:
+        """Its members, or none when this cocat-rs cannot read it: one such catalogue must not close
+        the whole project, and any rule form added later reaches older clients the same way."""
+        try:
+            self._note_rule(catalog, cocat_cat)
+            members = self._read_members(catalog, cocat_cat)
+        except Exception as error:
+            log.warning("Cannot read catalogue '%s': %s", catalog.name, error)
+            self._unreadable[catalog.uuid] = str(error)
+            return []
+        self._unreadable.pop(catalog.uuid, None)
+        return members
 
     def _note_rule(self, catalog: Catalog, cocat_cat) -> None:
         if cocat_cat.rule is None:
@@ -929,8 +944,7 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
         cocat_cat = self._cocat_catalogue(catalog)
         if cocat_cat is None:
             return
-        self._note_rule(catalog, cocat_cat)
-        members = self._read_members(catalog, cocat_cat)
+        members = self._readable_members(catalog, cocat_cat)
         shown = [(e.uuid, e.start, e.stop) for e in self._events.get(catalog.uuid, [])]
         if shown != [(e.uuid, e.start, e.stop) for e in members]:
             with self.remote_changes():
@@ -960,6 +974,7 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
 
     def _forget_catalog(self, catalog: Catalog) -> None:
         self._smart.discard(catalog.uuid)
+        self._unreadable.pop(catalog.uuid, None)
         self._catalogs.pop(catalog.uuid, None)
         self._attribute_specs.pop(catalog.uuid, None)
         CatalogProvider.remove_catalog(self, catalog)
@@ -985,7 +1000,7 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
             return set()
         if not catalog.path or not self._can_write(catalog.path[0]):
             return set()
-        if catalog.uuid in self._smart:
+        if catalog.uuid in self._smart or catalog.uuid in self._unreadable:
             return set(CAPABILITIES - EVENT_CAPABILITIES)
         return set(CAPABILITIES)
 

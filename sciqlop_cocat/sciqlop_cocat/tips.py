@@ -104,6 +104,11 @@ def _origin(cocat_cat) -> str:
     return f"{hop['catalogue_name']} in {hop['project_name']}{when}{by}"
 
 
+def unreadable_tip(name: str, error: str) -> str:
+    return _html(name, [("Cannot be read", error)],
+                 ["Made with a newer CoCat: update the plugin's cocat-rs to see its events"])
+
+
 def catalogue_tip(cocat_cat, events: list) -> str:
     shape = f"along {cocat_cat.shape_axis[0]} ({cocat_cat.shape_axis[1]})" if cocat_cat.shape_axis else ""
     rows = [("Events", _plural(len(events), "event")),

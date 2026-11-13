@@ -163,3 +163,66 @@ def test_a_smart_catalogue_reuses_the_intervals_it_already_shows(attached, room,
                                        meta={"tags": ["s"]}))
     qtbot.waitUntil(lambda: len(attached.events(smart)) == 2)
     assert attached.events(smart)[0] is first
+
+
+# ---- a catalogue this cocat-rs cannot read ----
+
+NEWER_RULE = "rule.filter: not a set: expected one of all, catalogue, filter"
+
+
+class _Unreadable:
+    """A catalogue whose rule a newer cocat-rs wrote: reading it raises, as an older cocat-rs does."""
+
+    def __init__(self, cocat_cat):
+        self._cat = cocat_cat
+
+    def __getattr__(self, name):
+        if name in ("rule", "event_arrays"):
+            raise ValueError(NEWER_RULE)
+        return getattr(self._cat, name)
+
+
+class _RoomWithOneUnreadable:
+    def __init__(self, room, bad_uuid):
+        self._room, self._bad = room, bad_uuid
+
+    def _wrap(self, cocat_cat):
+        return _Unreadable(cocat_cat) if cocat_cat.uuid == self._bad else cocat_cat
+
+    def catalogues(self):
+        return [self._wrap(c) for c in self._room.catalogues()]
+
+    def catalogue(self, uuid):
+        return self._wrap(self._room.catalogue(uuid))
+
+    def __getattr__(self, name):
+        return getattr(self._room, name)
+
+
+@pytest.fixture
+def one_unreadable(provider, room):
+    good = room.create_catalogue(name="good", author="me")
+    good.add_events([room.create_event(start=T0, stop=T0 + HOUR, author="me").uuid])
+    bad = room.create_catalogue(name="bad", author="other")
+    provider.attach_room("r", _RoomWithOneUnreadable(room, bad.uuid))
+    return provider, {c.name: c for c in provider.catalogs()}
+
+
+def test_a_catalogue_that_cannot_be_read_leaves_the_rest_of_the_project_open(one_unreadable):
+    provider, catalogs = one_unreadable
+    assert set(catalogs) == {"good", "bad"}
+    assert len(provider.events(catalogs["good"])) == 1 and provider.events(catalogs["bad"]) == []
+
+
+def test_it_says_why_and_offers_no_edit(one_unreadable):
+    from SciQLop.components.catalogs.backend.provider import NodeType
+    provider, catalogs = one_unreadable
+    tip = provider.node_tooltip(NodeType.CATALOG, catalog=catalogs["bad"])
+    assert "Cannot be read" in tip and "not a set" in tip and "update" in tip
+    assert provider.capabilities(catalogs["bad"]) & {Capability.EDIT_EVENTS, Capability.CREATE_EVENTS} == set()
+
+
+def test_re_reading_it_does_not_raise(one_unreadable):
+    provider, catalogs = one_unreadable
+    provider.reload_catalog(catalogs["bad"])
+    assert provider.events(catalogs["bad"]) == []
