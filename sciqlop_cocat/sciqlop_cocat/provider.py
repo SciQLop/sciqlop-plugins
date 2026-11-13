@@ -891,13 +891,19 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
             wrappers[uuid] = CocatRsEvent(uuid=uuid, start=start, stop=stop, meta=meta)
         return wrappers[uuid]
 
-    def _row_event(self, room_id: str, row) -> CocatRsEvent:
-        if row.derived:
-            return CocatRsEvent(uuid=row.uuid, start=row.start, stop=row.stop, meta=row.meta)
-        return self._wrapper(room_id, row.uuid, row.start, row.stop, row.meta)
+    def _row_event(self, room_id: str, row, shown: dict) -> CocatRsEvent:
+        if not row.derived:
+            return self._wrapper(room_id, row.uuid, row.start, row.stop, row.meta)
+        kept = shown.get(row.uuid)
+        if kept is not None and (kept.start, kept.stop, kept.meta) == (row.start, row.stop, row.meta):
+            return kept
+        return CocatRsEvent(uuid=row.uuid, start=row.start, stop=row.stop, meta=row.meta)
 
-    def _read_members(self, room_id: str, cocat_cat) -> list[CocatRsEvent]:
-        return [self._row_event(room_id, r) for r in rows_of(cocat_cat.event_arrays(attributes=True))]
+    def _read_members(self, catalog: Catalog, cocat_cat) -> list[CocatRsEvent]:
+        """Derived rows reuse the event already shown for them, so a re-read creates only what changed."""
+        shown = {e.uuid: e for e in self._events.get(catalog.uuid, [])}
+        room_id = self._events_room_id(catalog)
+        return [self._row_event(room_id, r, shown) for r in rows_of(cocat_cat.event_arrays(attributes=True))]
 
     def _wrap_catalogue(self, room_id: str, cocat_cat) -> Catalog:
         attributes = cocat_cat.attributes
@@ -908,7 +914,7 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
         specs = schema_specs(attributes)
         if specs:
             self._attribute_specs[catalog.uuid] = specs
-        self._set_events(catalog, self._read_members(room_id, cocat_cat))
+        self._set_events(catalog, self._read_members(catalog, cocat_cat))
         self.catalog_added.emit(catalog)
         return catalog
 
@@ -924,7 +930,7 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
         if cocat_cat is None:
             return
         self._note_rule(catalog, cocat_cat)
-        members = self._read_members(self._events_room_id(catalog), cocat_cat)
+        members = self._read_members(catalog, cocat_cat)
         shown = [(e.uuid, e.start, e.stop) for e in self._events.get(catalog.uuid, [])]
         if shown != [(e.uuid, e.start, e.stop) for e in members]:
             with self.remote_changes():

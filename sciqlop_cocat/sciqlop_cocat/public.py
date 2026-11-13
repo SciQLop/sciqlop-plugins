@@ -72,7 +72,7 @@ class Following:
         self._public_views[catalog.uuid] = row
         self._catalogs[catalog.uuid] = catalog
         source = self._public_source(catalog)
-        self._set_events(catalog, self._read_members(row["id"], source) if source is not None else [])
+        self._set_events(catalog, self._read_members(catalog, source) if source is not None else [])
         self.catalog_added.emit(catalog)
 
     def _public_room_id(self, catalog: Catalog) -> str | None:

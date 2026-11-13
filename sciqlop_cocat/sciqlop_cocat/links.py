@@ -51,7 +51,7 @@ class Linking:
         self._links[catalog.uuid] = link
         self._catalogs[catalog.uuid] = catalog
         source = self._linked_catalogue(catalog)
-        self._set_events(catalog, self._read_members(link["project"], source) if source is not None else [])
+        self._set_events(catalog, self._read_members(catalog, source) if source is not None else [])
         self.catalog_added.emit(catalog)
 
     def _linked_catalogue(self, catalog: Catalog):

@@ -151,3 +151,15 @@ def test_smart_catalogue_follows_local_edits(attached, room, qtbot):
     c = attached.create_catalog("plain", ["r"])
     attached.add_event(c, _new_event(tags=["s"]))
     qtbot.waitUntil(lambda: len(attached.events(smart)) == 1)
+
+
+def test_a_smart_catalogue_reuses_the_intervals_it_already_shows(attached, room, qtbot):
+    """A smart catalogue over public ones holds thousands of rows: one new QObject each per read is too many."""
+    c = attached.create_catalog("plain", ["r"])
+    attached.add_event(c, _new_event(tags=["s"]))
+    smart = _smart(attached, room)
+    [first] = attached.events(smart)
+    attached.add_event(c, CatalogEvent(uuid=str(_uuid.uuid4()), start=T0 + 10 * HOUR, stop=T0 + 11 * HOUR,
+                                       meta={"tags": ["s"]}))
+    qtbot.waitUntil(lambda: len(attached.events(smart)) == 2)
+    assert attached.events(smart)[0] is first
