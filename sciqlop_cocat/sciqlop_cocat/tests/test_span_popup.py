@@ -8,6 +8,8 @@ from sciqlop_cocat.tests.conftest import HOUR, T0
 from sciqlop_cocat.tests.test_provider_rooms import FakeSession, make_provider, opened, run  # noqa: F401
 
 event_menu = pytest.importorskip("SciQLop.components.catalogs.ui.event_menu")
+START_TITLE = getattr(pytest.importorskip("SciQLop.components.catalogs.ui.event_table"),
+                      "_FIXED_COLUMN_TITLES", ("start",))[0]  # "Start (UTC)" since SciQLop 6c23dbd08
 
 PROJECTS = [cocat_rs.ProjectInfo("a", "Mine", "owner", personal=True),
             cocat_rs.ProjectInfo("b", "Team", "viewer")]
@@ -70,7 +72,7 @@ def test_a_new_start_in_the_popup_is_stored_in_the_project(qtbot, provider, open
     catalog, event = an_event(provider, "a")
     popup = popup_for(qtbot, catalog, event)
     model = popup.view.model()
-    index = row(popup, "start")
+    index = row(popup, START_TITLE)
     later = T0 + HOUR / 2
     assert model.setData(index, later, Qt.ItemDataRole.EditRole)
     provider.flush_ranges()  # the plugin batches range edits for 100 ms

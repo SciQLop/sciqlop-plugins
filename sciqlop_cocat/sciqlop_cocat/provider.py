@@ -110,6 +110,9 @@ WRITE_ROLES = frozenset({"owner", "editor"})
 
 
 class CocatRsEvent(CatalogEvent):
+    """Never given a Qt parent: a parent would keep every event ever shown alive until exit, and
+    public catalogues hold tens of thousands. Python's references decide when it goes."""
+
     def apply_remote_range(self, start, stop) -> None:
         start, stop = make_utc_datetime(start), make_utc_datetime(stop)
         if (start, stop) == (self._start, self._stop):
@@ -885,12 +888,12 @@ class CocatRsProvider(Following, Linking, Submitting, CatalogProvider):
     def _wrapper(self, room_id: str, uuid: str, start, stop, meta: dict) -> CocatRsEvent:
         wrappers = self._wrappers.setdefault(room_id, {})
         if uuid not in wrappers:
-            wrappers[uuid] = CocatRsEvent(uuid=uuid, start=start, stop=stop, meta=meta, parent=self)
+            wrappers[uuid] = CocatRsEvent(uuid=uuid, start=start, stop=stop, meta=meta)
         return wrappers[uuid]
 
     def _row_event(self, room_id: str, row) -> CocatRsEvent:
         if row.derived:
-            return CocatRsEvent(uuid=row.uuid, start=row.start, stop=row.stop, meta=row.meta, parent=self)
+            return CocatRsEvent(uuid=row.uuid, start=row.start, stop=row.stop, meta=row.meta)
         return self._wrapper(room_id, row.uuid, row.start, row.stop, row.meta)
 
     def _read_members(self, room_id: str, cocat_cat) -> list[CocatRsEvent]:

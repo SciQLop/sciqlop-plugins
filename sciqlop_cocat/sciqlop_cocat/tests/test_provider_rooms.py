@@ -755,3 +755,25 @@ def test_a_tscat_catalogue_moved_to_the_root_stays_there(make_provider, opened, 
     p._rewrap_room("a")  # as when the project is shown afresh
     [flybys] = p.catalogs()
     assert flybys.path == ["a"]
+
+
+# ---- event lifetime: an event the plugin stops showing must be freed, not kept until exit ----
+
+def _live_events() -> int:
+    import gc
+    gc.collect()
+    return sum(isinstance(o, provider_module.CocatRsEvent) for o in gc.get_objects())
+
+
+def test_events_are_freed_once_no_longer_shown(make_provider):
+    p = make_provider(FakeSession(rooms=ROOMS))
+    run(p.connect())
+    before = _live_events()
+    room = p._rooms["a"]
+    big = room.create_catalogue(name="big", author="me")
+    big.add_events([room.create_event(start=T0, stop=T0 + HOUR, author="me").uuid for _ in range(200)])
+    for _ in range(3):  # an import or a role change shows the project afresh
+        p._rewrap_room("a")
+    assert _live_events() - before == 200
+    p.leave_room("a")
+    assert _live_events() == before
