@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sciqlop-claude"
-version = "0.2.3"
+version = "0.2.4"
 description = "Claude chat dock for SciQLop (powered by Claude Code CLI via the Claude Agent SDK)"
 requires-python = ">=3.10"
-dependencies = ["SciQLop>=0.13.0,<0.15.0", "claude-agent-sdk>=0.2.168"]
+dependencies = ["SciQLop>=0.13.0,<0.16.0", "claude-agent-sdk>=0.2.168"]
 
 [project.entry-points."sciqlop.plugins"]
 sciqlop_claude = "sciqlop_claude"

@@ -1,6 +1,6 @@
 {
   "name": "CDF Workbench",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Multi-function CDF file explorer for SciQLop",
   "authors": [
     {
@@ -10,7 +10,7 @@
     }
   ],
   "license": "MIT",
-  "python_dependencies": ["pycdfpp>=0.18.0", "httpx", "psutil", "pyyaml", "astralint", "SciQLop>=0.12.0,<0.15.0"],
+  "python_dependencies": ["pycdfpp>=0.18.0", "httpx", "psutil", "pyyaml", "astralint", "SciQLop>=0.12.0,<0.16.0"],
   "dependencies": [],
   "disabled": false
 }
