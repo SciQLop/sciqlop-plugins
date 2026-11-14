@@ -10,7 +10,7 @@
     }
   ],
   "license": "MIT",
-  "python_dependencies": ["cocat-rs>=0.8,<0.9", "numpy", "SciQLop>=0.13.1,<0.16.0"],
+  "python_dependencies": ["cocat-rs>=0.8,<0.11", "numpy", "SciQLop>=0.13.1,<0.16.0"],
   "dependencies": [],
   "disabled": false
 }

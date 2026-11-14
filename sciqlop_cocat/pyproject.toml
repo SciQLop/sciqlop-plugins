@@ -8,7 +8,7 @@ version = "0.10.5"
 description = "SciQLop catalogues kept on your computer or synced live with collaborators, through the cocat-rs client"
 requires-python = ">=3.10"
 dependencies = [
-    "cocat-rs>=0.8,<0.9",
+    "cocat-rs>=0.8,<0.11",
     "numpy",
     "SciQLop>=0.13.1,<0.16.0",
 ]
