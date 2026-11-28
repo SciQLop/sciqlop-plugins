@@ -1,7 +1,7 @@
 {
   "name": "Claude Chat",
   "version": "0.2.4",
-  "description": "Embedded Claude chat dock for SciQLop. Uses the Claude Code CLI's OAuth login — no API key required.",
+  "description": "Embedded Claude chat dock for SciQLop. Needs a Claude account (Pro, Max, Team or Enterprise): you sign in from SciQLop after the install, no API key and no terminal needed.",
   "authors": [
     {
       "name": "Alexis Jeandet",

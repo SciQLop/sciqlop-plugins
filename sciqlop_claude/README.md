@@ -3,19 +3,30 @@
 Embedded Claude chat dock for SciQLop.
 
 Uses the [Claude Agent SDK](https://docs.claude.com/en/api/agent-sdk/overview),
-which spawns the `claude` CLI as a subprocess. Credentials come from the user's
-existing Claude Code OAuth login — **no API key required**.
+which spawns the `claude` CLI as a subprocess. Credentials come from your
+Claude account's sign-in — **no API key required**.
 
 ## Requirements
 
-- A SciQLop workspace with `claude-agent-sdk` installed (handled by this
-  plugin's dependencies).
-- The `claude` CLI installed on PATH and logged in:
-  ```bash
-  # one-time
-  uv tool install claude-code
-  claude login
-  ```
+- A Claude account with a Pro, Max, Team or Enterprise plan.
+- Nothing else to install: `claude-agent-sdk`, one of this plugin's
+  dependencies, carries its own copy of the `claude` CLI. The plugin uses a
+  `claude` you installed yourself first, if there is one.
+
+## Signing in
+
+When the chat opens without a sign-in, SciQLop shows a **Sign in to Claude**
+window. Press *Sign in*: the browser opens the Claude sign-in page. If the page
+shows a code, paste it in the window. The window closes by itself once you are
+signed in. A reply refused for the sign-in ("Not logged in") offers it again.
+
+From a terminal instead, with a `claude` on your PATH:
+
+```bash
+claude auth login
+```
+
+The sign-in is kept in `~/.claude`, shared with every Claude Code on the machine.
 
 ## Install
 

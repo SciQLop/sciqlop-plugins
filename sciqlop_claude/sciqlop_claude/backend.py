@@ -7,6 +7,7 @@ import base64
 import os
 import shutil
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -132,12 +133,40 @@ def fetch_models(timeout: float = 10.0) -> List[tuple[str, Optional[str]]]:
     return choices or list(_DEFAULT_MODEL_CHOICES)
 
 
+def _windows() -> bool:
+    return os.name == "nt"
+
+
+def _on_path() -> Optional[str]:
+    """On Windows only a claude.exe, as the SDK does: it refuses npm's claude.cmd shim, and an
+    extensionless wrapper cannot be started. Only absolute PATH entries: not the working directory."""
+    if not _windows():
+        return shutil.which("claude")
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        exe = Path(directory) / "claude.exe"
+        if Path(directory).is_absolute() and os.path.isfile(exe):
+            return str(exe)
+    return None
+
+
+def _bundled_cli() -> Optional[str]:
+    """The CLI the claude-agent-sdk wheel carries, inside the workspace venv: what the chat runs
+    when nothing else is installed. Nothing puts it on PATH."""
+    if not _SDK_AVAILABLE:
+        return None
+    import claude_agent_sdk
+    path = Path(claude_agent_sdk.__file__).parent / "_bundled" / ("claude.exe" if _windows() else "claude")
+    return str(path) if path.is_file() else None
+
+
 def _well_known_candidates() -> List[str]:
     """Install locations invisible to GUI-launched processes.
 
     macOS apps started from Finder/Dock inherit a minimal PATH without
-    /opt/homebrew/bin or ~/.local/bin.
+    /opt/homebrew/bin or ~/.local/bin. On Windows, Anthropic's installer puts claude.exe in ~/.local/bin.
     """
+    if _windows():
+        return [str(Path.home() / ".local" / "bin" / "claude.exe")]
     candidates = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]
     home = Path.home()
     for sub in (".local/bin/claude", "bin/claude"):
@@ -172,16 +201,17 @@ def _shell_probe() -> Optional[str]:
 
 
 def resolve_claude_executable() -> Optional[str]:
-    """Absolute path to the claude binary, or None when not installed."""
-    on_path = shutil.which("claude")
+    """Absolute path to the claude binary, or None when not installed. A CLI the person installed
+    first; then the SDK's own; a login shell last, as it is slow."""
+    on_path = _on_path()
     if on_path is not None:
         return on_path
     for candidate in _well_known_candidates():
         if os.path.isfile(candidate) and (
-            os.name == "nt" or os.access(candidate, os.X_OK)
+            _windows() or os.access(candidate, os.X_OK)
         ):
             return candidate
-    return _shell_probe()
+    return _bundled_cli() or _shell_probe()
 
 
 def claude_cli_available() -> bool:
@@ -235,6 +265,8 @@ class ClaudeBackend:
     # workspace AGENTS.md; class default keeps partially-built
     # instances (tests, __new__) renderable
     _guidance: str = ""
+    _main_window = None
+    _sign_in_offered = False  # at the chat's opening; a refused reply offers it again anyway
 
     def __init__(self, ctx: BackendContext):
         if not _SDK_AVAILABLE:
@@ -650,8 +682,24 @@ class ClaudeBackend:
             return PermissionResultAllow(updated_input=tool_input)
         return PermissionResultDeny(message="user denied the tool call")
 
+    def on_activated(self) -> None:
+        """The chat opened on Claude: if the CLI has no sign-in, offer one, once per SciQLop session.
+        In a thread: finding the CLI may ask a login shell, and the status check starts the CLI."""
+        if ClaudeBackend._sign_in_offered:
+            return
+        ClaudeBackend._sign_in_offered = True
+        threading.Thread(target=self._offer_if_signed_out, daemon=True).start()
+
+    def _offer_if_signed_out(self) -> None:
+        from .sign_in import login_status
+        cli = resolve_claude_executable()
+        if cli is not None and login_status(cli) is False:
+            _offer_sign_in_later(self)
+
     def _decode_message(self, message) -> List[StreamBlock]:
         blocks: List[StreamBlock] = []
+        if isinstance(message, AssistantMessage) and getattr(message, "error", None) == "authentication_failed":
+            _offer_sign_in_later(self)  # "Not logged in · Please run /login": there is no terminal to run it in
         if isinstance(message, AssistantMessage):
             for block in getattr(message, "content", []) or []:
                 thinking = getattr(block, "thinking", None)
@@ -702,6 +750,22 @@ class ClaudeBackend:
                     if path:
                         out.append(ImageBlock(path=path))
         return out
+
+
+def _offer_sign_in_later(backend) -> None:
+    """From any thread: the dialog opens on the main thread, over SciQLop's window."""
+    from PySide6.QtCore import QTimer
+    window = backend._main_window
+    if window is None:
+        return
+
+    def offer():
+        from .sign_in import offer_sign_in
+        cli = resolve_claude_executable()
+        if cli is not None:
+            offer_sign_in(window, cli)
+
+    QTimer.singleShot(0, window, offer)
 
 
 def _iter_tool_results(message) -> list:
