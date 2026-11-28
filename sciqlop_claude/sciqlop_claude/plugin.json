@@ -1,6 +1,6 @@
 {
   "name": "Claude Chat",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "Embedded Claude chat dock for SciQLop. Needs a Claude account (Pro, Max, Team or Enterprise): you sign in from SciQLop after the install, no API key and no terminal needed.",
   "authors": [
     {
