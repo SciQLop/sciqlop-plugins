@@ -1,6 +1,6 @@
 {
   "name": "Mistral Vibe Chat",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Embedded Mistral Vibe chat dock for SciQLop, powered by the Mistral Vibe CLI over ACP. Delegates auth to the CLI (run `vibe --setup` once).",
   "authors": [
     {
@@ -11,7 +11,7 @@
   ],
   "license": "MIT",
   "python_dependencies": [
-    "SciQLop>=0.13.0,<0.16.0",
+    "SciQLop>=0.14.2.dev0,<0.16.0",
     "agent-client-protocol>=0.12.0",
     "mcp>=1.19.0,<2",
     "uvicorn>=0.30.0"

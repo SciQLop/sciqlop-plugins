@@ -137,7 +137,11 @@ def test_models_are_read_again_once_vibe_is_there(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
-def _no_workspace_tools_unless_a_test_says_so(monkeypatch):
+def _no_workspace_tools_unless_a_test_says_so(monkeypatch, tmp_path):
+    """Also hides uv's tool folders: a Vibe really installed in ~/.local/bin would be found."""
     from sciqlop_vibe import backend as bk
     monkeypatch.setattr(bk, "tool_command", None)
+    for var in ("UV_TOOL_BIN_DIR", "XDG_BIN_HOME", "XDG_DATA_HOME"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(bk.Path, "home", classmethod(lambda cls: tmp_path / "empty-home"))
     monkeypatch.setattr(bk.VibeBackend, "model_choices", list(bk._DEFAULT_MODEL_CHOICES))
