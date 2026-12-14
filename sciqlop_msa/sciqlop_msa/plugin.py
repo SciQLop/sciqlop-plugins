@@ -77,6 +77,7 @@ class MSAPlugin(QObject):
         self._setup_quicklook_menu()
         self._setup_fit_inspector()
         self._setup_flyby_navigation()
+        self._setup_login()
 
     def _setup_quicklook_menu(self):
         from .quicklooks import TEMPLATES, create_quicklook
@@ -130,6 +131,15 @@ class MSAPlugin(QObject):
         except Exception:
             log.exception("Failed to register the MSA flyby commands")
         register_flyby_panel_menu()
+
+    def _setup_login(self):
+        try:
+            from .credentials_ui import CredentialsDialog
+        except ImportError:
+            log.exception("This SciQLop cannot show the MSA login form; write ~/.netrc by hand")
+            return
+        self._menu.addSeparator()
+        self._menu.addAction("MSA data server login…", lambda: CredentialsDialog(self._main_window).exec())
 
     async def close(self):
         pass
