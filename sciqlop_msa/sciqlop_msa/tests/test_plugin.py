@@ -31,9 +31,10 @@ def products_model(monkeypatch):
 def test_archive_node_is_republished_after_inventory_update(monkeypatch, products_model):
     updates = []
     archive_inventory = object()
+    # Touching spz.inventories starts Speasy's providers, which would replace a fake set before it.
+    monkeypatch.setattr(spz.inventories.tree, "archive", archive_inventory, raising=False)
     monkeypatch.setitem(dataprovider.PROVIDERS, "archive",
                         SimpleNamespace(update_inventory=lambda: updates.append(True)))
-    monkeypatch.setattr(spz.inventories.tree, "archive", archive_inventory, raising=False)
 
     plugin.rebuild_speasy_inventory()
 
