@@ -26,6 +26,7 @@ def api(qapp):
     from SciQLop.core import extensions
     yield sciqlop_conjunctions.activate(PluginContext(PLUGIN, "0.1.0", None, frozenset()))
     extensions._EXTENSION_POINTS.pop(POINT, None)
+    extensions.get("sciqlop.docks").remove_owner(PLUGIN)
 
 
 def in_a_thread(qtbot, function):
@@ -51,6 +52,15 @@ def test_plugin_json_matches_the_code(api):
 def test_the_api_is_handed_to_notebooks_unproxied(api, qtbot):
     from SciQLop.user_api.threading import main_thread_safe
     assert in_a_thread(qtbot, lambda: main_thread_safe(api)) is api
+
+
+def test_the_panel_is_a_dock_built_anew_each_time(api, qtbot):
+    from SciQLop.core import extensions
+    dock = extensions.get("sciqlop.docks").get("sciqlop_conjunctions.panel")
+    first, second = dock.build(), dock.build()
+    for panel in (first, second):
+        qtbot.addWidget(panel)
+    assert first is not second and dock.placement == "center" and not dock.visible
 
 
 def mine(label):

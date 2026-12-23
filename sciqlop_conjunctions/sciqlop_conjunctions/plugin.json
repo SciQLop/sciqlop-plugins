@@ -30,6 +30,9 @@
       "sciqlop_conjunctions.radial_alignment",
       "sciqlop_conjunctions.reference_sun_distance",
       "sciqlop_conjunctions.same_plasma"
+    ],
+    "sciqlop.docks": [
+      "sciqlop_conjunctions.panel"
     ]
   },
   "disabled": false

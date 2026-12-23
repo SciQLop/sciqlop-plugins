@@ -1,0 +1,268 @@
+"""What a search found: the events, why each was found, and saving them."""
+from __future__ import annotations
+
+from typing import Iterable, Mapping, Optional
+
+import numpy as np
+from pydantic import ValidationError
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSplitter,
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+
+from . import catalog
+from .background import Task
+from .model import Condition, Event, Search, SearchResult
+from .presentation import Cell, closest_approaches, columns, default_name, explain, rows, summary
+
+_SORT_KEY = Qt.UserRole + 1
+_CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#ca8a04", "#db2777")]
+_LIMIT, _EVENT = QColor("#dc2626"), QColor(59, 130, 246, 50)
+_HOUR = 3600.0
+_PLOT_HEIGHT = 170  # below that, the axis labels leave no room for the curve
+
+
+class _Item(QTableWidgetItem):
+    """Sorts on its value, not on its text."""
+
+    def __init__(self, cell: Cell):
+        super().__init__(cell.text)
+        self.setData(_SORT_KEY, cell.key)
+        self.setToolTip(cell.text)
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        return self.data(_SORT_KEY) < other.data(_SORT_KEY)
+
+
+class EventTable(QTableWidget):
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setAccessibleName("Events found")
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.verticalHeader().hide()
+        self.horizontalHeader().setStretchLastSection(True)
+
+    def show_events(self, titles: list[str], cells: list[list[Cell]]) -> None:
+        self.setSortingEnabled(False)  # sorting while filling would scatter a row's cells
+        self.clear()
+        self.setColumnCount(len(titles))
+        self.setHorizontalHeaderLabels(titles)
+        self.setRowCount(len(cells))
+        for r, row in enumerate(cells):
+            for c, cell in enumerate(row):
+                self.setItem(r, c, _Item(cell))
+            self.item(r, 0).setData(Qt.UserRole, r)
+        self.sortByColumn(0, Qt.AscendingOrder)
+        self.setSortingEnabled(True)
+        self.resizeColumnsToContents()
+
+    def event_index(self) -> Optional[int]:
+        """Which event is selected, whatever the order shown."""
+        chosen = self.selectedItems()
+        return self.item(chosen[0].row(), 0).data(Qt.UserRole) if chosen else None
+
+
+class _Plot(QWidget):
+    """One condition's number against time for every partner, with its limit."""
+
+    def __init__(self, condition: Condition, limit, curves: Mapping[str, tuple[np.ndarray, np.ndarray]]):
+        from SciQLopPlots import SciQLopTimeSeriesPlot
+        super().__init__()
+        self._times = next(iter(curves.values()))[0]
+        self._numbers = {partner: numbers for partner, (_, numbers) in curves.items()}
+        self._bounds = [b for b in (limit.min, limit.max) if b is not None]
+        self.setMinimumHeight(_PLOT_HEIGHT)
+        self.plot = SciQLopTimeSeriesPlot()
+        self.plot.y_axis().set_label(f"{condition.quantity} ({condition.unit})" if condition.unit else condition.quantity)
+        for i, (partner, numbers) in enumerate(self._numbers.items()):
+            self.plot.line(self._times, numbers, [partner], [_CURVES[i % len(_CURVES)]])
+        self._limits = [self.plot.horizontal_line(b, color=_LIMIT) for b in self._bounds]
+        self._span = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.plot)
+
+    def _show_range(self, start: float, stop: float, partners: Iterable[str]) -> None:
+        from SciQLopPlots import SciQLopPlotRange
+        self.plot.x_axis().set_range(SciQLopPlotRange(start, stop))
+        shown = (self._times >= start) & (self._times <= stop)
+        seen = np.concatenate([self._numbers[p][shown] for p in partners])
+        reach = np.concatenate((seen[np.isfinite(seen)], self._bounds))
+        margin = 0.05 * float(np.ptp(reach)) or 1.0
+        self.plot.y_axis().set_range(SciQLopPlotRange(float(reach.min()) - margin, float(reach.max()) + margin))
+        self.plot.replot()
+
+    def show_everything(self) -> None:
+        self._show_range(float(self._times[0]), float(self._times[-1]), self._numbers)
+
+    def show_event(self, start: float, stop: float, partners: Iterable[str]) -> None:
+        from SciQLopPlots import SciQLopPlotRange
+        if self._span is None:
+            self._span = self.plot.vertical_span(SciQLopPlotRange(start, stop), color=_EVENT, read_only=True)
+        else:
+            self._span.set_range(SciQLopPlotRange(start, stop))
+        around = max(stop - start, _HOUR)
+        self._show_range(start - around, stop + around, partners)
+
+    def follow_theme(self, palette: QPalette) -> None:
+        from SciQLopPlots import SciQLopTheme
+        dark = palette.color(QPalette.Window).lightnessF() < 0.5
+        theme = SciQLopTheme.dark() if dark else SciQLopTheme.light()  # no parent: the plot takes ownership
+        theme.set_background(palette.color(QPalette.Base))
+        theme.set_foreground(palette.color(QPalette.Text))
+        self.plot.set_theme(theme)
+
+
+class CurvesView(QScrollArea):
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._shown: list[_Plot] = []
+        content = QWidget()
+        self._layout = QVBoxLayout(content)
+        self._layout.setContentsMargins(0, 0, 0, 0)
+        self.setWidget(content)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.NoFrame)
+
+    @property
+    def plots(self) -> list:
+        return [shown.plot for shown in self._shown]
+
+    def show_result(self, result: SearchResult, conditions: Mapping[str, Condition]) -> None:
+        for old in self._shown:
+            self._layout.removeWidget(old)
+            old.hide()
+            old.deleteLater()
+        self._shown = [_Plot(conditions[use.id], use.limit or conditions[use.id].default_limit,
+                             {partner: curves[use.id] for partner, curves in result.curves.items()})
+                       for use in result.search.conditions]
+        for new in self._shown:
+            self._layout.addWidget(new)
+            new.show_everything()
+        self._follow_theme()
+
+    def show_event(self, event: Event) -> None:
+        for shown in self._shown:
+            shown.show_event(event.start.timestamp(), event.stop.timestamp(), event.partners)
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.PaletteChange:
+            self._follow_theme()
+
+    def _follow_theme(self) -> None:
+        for shown in self._shown:
+            shown.follow_theme(self.palette())
+
+
+class SaveBar(QWidget):
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._result: Optional[SearchResult] = None
+        self.name = QLineEdit()
+        self.name.setAccessibleName("Catalog name")
+        self.name.textEdited.connect(lambda: self._say(""))
+        self.name.returnPressed.connect(lambda: self._save(replace=False))
+        self.save = QPushButton("Save as catalog")
+        self.save.clicked.connect(lambda: self._save(replace=False))
+        self.message = QLabel()
+        self.message.setWordWrap(True)
+        self.replace = QPushButton("Replace its events")
+        self.replace.clicked.connect(lambda: self._save(replace=True))
+        self.keep = QPushButton("Keep it")
+        self.keep.clicked.connect(lambda: self._say(""))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for widgets in ((QLabel("Catalog"), self.name, self.save), (self.message, self.replace, self.keep)):
+            row = QHBoxLayout()
+            for widget in widgets:
+                row.addWidget(widget, 1 if widget in (self.name, self.message) else 0)
+            layout.addLayout(row)
+        self._say("")
+
+    def offer(self, result: SearchResult, name: str) -> None:
+        self._result = result
+        self.name.setText(name)
+        self._say("")
+
+    def _say(self, text: str, ask: bool = False) -> None:
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
+        self.replace.setVisible(ask)
+        self.keep.setVisible(ask)
+
+    def _save(self, replace: bool) -> None:
+        try:
+            result = self._result.renamed(self.name.text().strip())
+        except ValidationError as e:
+            self._say(explain(e, Search))
+            return
+        self.save.setEnabled(False)
+        self._say("Saving…")
+        # in a thread, because saving waits there for a catalog that is still loading
+        task = Task(self).start(catalog.save_result, result, replace=replace)
+        task.succeeded.connect(self._on_saved)
+        task.failed.connect(self._on_not_saved)
+
+    def _on_saved(self, path: str) -> None:
+        self.save.setEnabled(True)
+        self._say(f"Saved in {path.replace('//', ' › ')}")
+
+    def _on_not_saved(self, error: Exception) -> None:
+        self.save.setEnabled(True)
+        if isinstance(error, FileExistsError):
+            self._say("There is already a catalog with this name.", ask=True)
+        else:
+            self._say(f"Not saved: {error}")
+
+
+class ResultsView(QWidget):
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.result: Optional[SearchResult] = None
+        self.title = QLabel("Choose spacecraft and conditions, then find when they hold.")
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.table = EventTable()
+        self.table.itemSelectionChanged.connect(self._show_selected)
+        self.curves = CurvesView()
+        self.save_bar = SaveBar()
+        self._split = QSplitter(Qt.Vertical)
+        self._split.addWidget(self.table)
+        self._split.addWidget(self.curves)
+        self._split.setStretchFactor(1, 2)
+        layout = QVBoxLayout(self)
+        for widget in (self.title, self.notice, self._split, self.save_bar):
+            layout.addWidget(widget, 1 if widget is self._split else 0)
+        for widget in (self.notice, self._split, self.save_bar):
+            widget.hide()
+
+    def show_result(self, result: SearchResult, conditions: Mapping[str, Condition]) -> None:
+        self.result = result
+        self.title.setText(summary(result))
+        notice = "\n".join([*result.warnings, *closest_approaches(result, conditions)])
+        self.notice.setText(notice)
+        self.notice.setVisible(bool(notice))
+        self.table.blockSignals(True)
+        self.table.show_events([c.title for c in columns(result, conditions)], rows(result, conditions))
+        self.table.blockSignals(False)
+        self.table.setVisible(bool(result.events))
+        self.curves.show_result(result, conditions)
+        self._split.show()
+        self.save_bar.setVisible(bool(result.events))
+        if result.events:
+            self.save_bar.offer(result, default_name(result.search, conditions))
+            self.table.selectRow(0)
+            self._show_selected()
+
+    def selected(self) -> Optional[Event]:
+        index = self.table.event_index()
+        return None if index is None else self.result.events[index]
+
+    def _show_selected(self) -> None:
+        event = self.selected()
+        if event is not None:
+            self.curves.show_event(event)

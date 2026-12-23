@@ -2,6 +2,7 @@
 
 
 def activate(ctx):
+    from SciQLop.core.docks import Dock
     from .api import ConjunctionsApi
     from .conditions import BUILTIN
     from .model import Condition
@@ -9,4 +10,12 @@ def activate(ctx):
                                 doc="Conditions a conjunction search can use: a number against time, and a limit.")
     for condition in BUILTIN:
         ctx.contribute(point.id, condition)
-    return ConjunctionsApi(point)
+    api = ConjunctionsApi(point)
+    ctx.contribute("sciqlop.docks", Dock(id="sciqlop_conjunctions.panel", title="Conjunctions",
+                                         build=lambda: _panel(api), visible=False, toolbar=True))
+    return api
+
+
+def _panel(api):
+    from .panel import ConjunctionsPanel
+    return ConjunctionsPanel(api)

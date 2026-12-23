@@ -74,17 +74,28 @@ def _params(condition: Condition, use: ConditionUse) -> BaseModel:
         raise InvalidSearch(f"wrong parameters for {condition.id}: {e}") from e
 
 
+def attribute_keys(search: Search, conditions: Mapping[str, Condition]) -> dict[str, str]:
+    """What the event attributes of each condition start with: its short name, unless two conditions share it."""
+    names = Counter(conditions[u.id].short_name for u in search.conditions)
+    return {u.id: conditions[u.id].short_name if names[conditions[u.id].short_name] == 1 else u.id.replace(".", "_")
+            for u in search.conditions}
+
+
+def partner_prefix(search: Search, partner: str) -> str:
+    """What the attributes about one partner start with, when an event is about several."""
+    return f"{partner.replace(' ', '_')}_" if search.match == "all" else ""
+
+
 def _checks(search: Search, conditions: Mapping[str, Condition]) -> list[_Check]:
     unknown = [u.id for u in search.conditions if u.id not in conditions]
     if unknown:
         raise InvalidSearch(f"no condition named {', '.join(unknown)}; available: {', '.join(sorted(conditions))}")
-    names = Counter(conditions[u.id].short_name for u in search.conditions)
+    keys = attribute_keys(search, conditions)
 
     def check(use: ConditionUse) -> _Check:
         condition = conditions[use.id]
-        key = condition.short_name if names[condition.short_name] == 1 else condition.id.replace(".", "_")
         params = _params(condition, use)
-        return _Check(condition, use.limit or condition.default_limit, params, condition.variants(params), key)
+        return _Check(condition, use.limit or condition.default_limit, params, condition.variants(params), keys[use.id])
 
     return [check(use) for use in search.conditions]
 
@@ -172,13 +183,15 @@ def _closest(check: _Check, evaluation: _Outcome, times: np.ndarray, span: Span)
     return float(numbers[best]), float(when[best])
 
 
-def _range_attributes(check: _Check, outcome: _Outcome, times: np.ndarray, span: Span, when: float) -> dict[str, Any]:
-    """Which value of a parameter known within a range gives the closest value, and whether they all agree at some time."""
+def _range_attributes(check: _Check, outcome: _Outcome, times: np.ndarray, span: Span) -> dict[str, Any]:
+    """The value of a parameter known within a range that the event needs as it starts and as it stops, and whether
+    any value would do at some time in between."""
     if len(check.variants) == 1:
         return {}
     inside = (times >= span.start) & (times <= span.stop)
-    best = check.variants[outcome.variant[np.abs(times - when).argmin()]].model_dump(mode="json")
-    return {f"{check.key}_closest_{name}": best[name] for name in check.ranges()} | {
+    needed = {edge: check.variants[outcome.variant[np.abs(times - when).argmin()]].model_dump(mode="json")
+              for edge, when in (("start", span.start), ("stop", span.stop))}
+    return {f"{check.key}_{edge}_{name}": best[name] for edge, best in needed.items() for name in check.ranges()} | {
         f"{check.key}_whole_range": bool((outcome.worst_margin[inside] >= 0).any())}
 
 
@@ -189,7 +202,7 @@ def _partner_attributes(checks: list[_Check], evaluations: list[_Outcome], times
     for check, evaluation in zip(checks, evaluations):
         value, when = _closest(check, evaluation, times, span)
         attributes |= {f"{check.key}_closest": value, f"{check.key}_closest_time": _iso(when)}
-        attributes |= _range_attributes(check, evaluation, times, span, when)
+        attributes |= _range_attributes(check, evaluation, times, span)
         if evaluation.partner_times is not None and np.isfinite(evaluation.partner_times).any():
             start, stop = _at([span.start, span.stop], times, evaluation.partner_times)
             prefix = f"{check.key}_" if several_delays else ""
@@ -218,7 +231,7 @@ def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[
     for check in checks:
         attributes |= {f"{check.key}_{name}": value for name, value in check.params.model_dump(mode="json", exclude_none=True).items()}
     for partner, its_evaluations in evaluations.items():
-        prefix = f"{partner.replace(' ', '_')}_" if search.match == "all" else ""
+        prefix = partner_prefix(search, partner)
         found = _partner_attributes(checks, its_evaluations, times, span)
         attributes |= {prefix + name: value for name, value in found.items()}
     return Event(_datetime(span.start), _datetime(span.stop), partners, attributes)

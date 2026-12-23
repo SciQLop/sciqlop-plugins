@@ -123,6 +123,11 @@ class ConjunctionsApi:
         return {body: tuple(datetime.fromtimestamp(t, tz=timezone.utc) for t in coverage)
                 for body, coverage in bodies_3dview().items()}
 
+    def reload_bodies(self) -> None:
+        """Asks 3DView again, when it was down as Speasy started. Blocks."""
+        import speasy
+        speasy.update_inventories()
+
     def find(self, search: Search, orbits: Optional[MockOrbits] = None,
              progress: Optional[Callable[[float], None]] = None,
              cancel: Optional[Callable[[], bool]] = None) -> SearchResult:

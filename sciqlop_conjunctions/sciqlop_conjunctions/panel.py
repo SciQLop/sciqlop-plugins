@@ -1,0 +1,140 @@
+"""The Conjunctions dock: fill the form, look at the events, save them."""
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
+                               QWidget)
+
+from .api import ConjunctionsApi
+from .background import Task
+from .form import SearchForm
+from .model import ConjunctionError, InvalidSearch, SearchResult
+from .results import ResultsView
+
+
+class ConjunctionsPanel(QWidget):
+    def __init__(self, api: ConjunctionsApi, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowTitle("Conjunctions")
+        self._api = api
+        self._task: Optional[Task] = None
+        self._has_bodies = False
+        self.form = SearchForm(api.conditions)
+        self.form.message.connect(self._say)
+        self.message = QLabel()
+        self.message.setWordWrap(True)
+        self.message.setAccessibleName("Message")
+        self.retry_button = QPushButton("Try again")
+        self.retry_button.clicked.connect(self._reload_bodies)
+        self.find_button = QPushButton("Find conjunctions")
+        self.find_button.setDefault(True)
+        self.find_button.clicked.connect(self._find)
+        self.progress = QProgressBar()
+        self.progress.setAccessibleName("Search progress")
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.clicked.connect(self._cancel)
+        self.results = ResultsView()
+        self._lay_out()
+        self._say("")
+        self.retry_button.hide()
+        self._show_searching(False)
+
+    def _lay_out(self) -> None:
+        scroll = QScrollArea(widgetResizable=True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setWidget(self.form)
+        running = QHBoxLayout()
+        running.addWidget(self.progress, 1)
+        running.addWidget(self.cancel_button)
+        left = QWidget()
+        left.setMinimumWidth(340)
+        layout = QVBoxLayout(left)
+        layout.addWidget(scroll, 1)
+        layout.addWidget(self.message)
+        layout.addWidget(self.retry_button)
+        layout.addWidget(self.find_button)
+        layout.addLayout(running)
+        split = QSplitter()
+        split.addWidget(left)
+        split.addWidget(self.results)
+        split.setStretchFactor(1, 1)
+        split.setChildrenCollapsible(False)
+        split.setSizes([380, 900])
+        QVBoxLayout(self).addWidget(split)
+
+    @property
+    def searching(self) -> bool:
+        return self._task is not None
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._has_bodies:
+            self._load_bodies()
+
+    def _load_bodies(self) -> None:
+        try:
+            self.form.set_bodies(self._api.bodies())
+        except ConjunctionError as e:
+            self._say(str(e))
+            self.retry_button.show()
+            return
+        self._has_bodies = True
+        self.retry_button.hide()
+        self._say("")
+
+    def _reload_bodies(self) -> None:
+        self.retry_button.setEnabled(False)
+        self._say("Asking 3DView…")
+        task = Task(self).start(self._api.reload_bodies)
+        task.succeeded.connect(self._on_reloaded)
+        task.failed.connect(self._on_reloaded)
+
+    def _on_reloaded(self, _) -> None:
+        self.retry_button.setEnabled(True)
+        self._load_bodies()
+
+    def _say(self, text: str) -> None:
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
+
+    def _show_searching(self, searching: bool) -> None:
+        self.find_button.setVisible(not searching)
+        self.progress.setVisible(searching)
+        self.cancel_button.setVisible(searching)
+        self.progress.setValue(0)
+
+    def _find(self) -> None:
+        try:
+            search = self.form.search()
+        except InvalidSearch as e:
+            self._say(str(e))
+            return
+        self._say("")
+        self._show_searching(True)
+        self._task = task = Task(self)
+        task.progressed.connect(self._on_progress)
+        task.succeeded.connect(self._on_found)
+        task.failed.connect(self._on_failed)
+        task.start(self._api.find, search, progress=task.progress, cancel=task.abandoned)
+
+    def _cancel(self) -> None:
+        self._task.abandon()
+        self._end()
+
+    def _end(self) -> None:
+        self._task = None
+        self._show_searching(False)
+
+    def _on_progress(self, fraction: float) -> None:
+        self.progress.setValue(round(100 * fraction))
+
+    def _on_found(self, result: SearchResult) -> None:
+        self._end()
+        self.results.show_result(result, {c.id: c for c in self._api.conditions()})
+
+    def _on_failed(self, error: Exception) -> None:
+        self._end()
+        self._say(str(error) if isinstance(error, ConjunctionError) else f"The search failed: {error!r}")

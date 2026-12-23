@@ -1,0 +1,133 @@
+"""What the panel shows of a search, as text and plain data. No Qt here."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Mapping, Optional
+
+import numpy as np
+from pydantic import BaseModel, ValidationError
+
+from .engine import attribute_keys, partner_prefix
+from .model import Condition, Event, Limit, Search, SearchResult
+
+Conditions = Mapping[str, Condition]
+
+_NOTES = {"truncated": "cut by the period or missing data", "has_gap": "orbit missing inside", "predicted": "prediction"}
+
+
+@dataclass(frozen=True)
+class Column:
+    title: str
+    attributes: tuple[str, ...] = ()  # of the event, after the partner's prefix
+
+
+@dataclass(frozen=True)
+class Cell:
+    text: str
+    key: Any  # what the column sorts on
+
+
+def number(value: float) -> str:
+    return "< 0.001" if 0 < abs(value) < 0.001 else f"{value:.4g}"
+
+
+def _with_unit(title: str, unit: Optional[str]) -> str:
+    return f"{title} ({unit})" if unit else title
+
+
+def duration(seconds: float) -> str:
+    for unit, size in (("d", 86400.0), ("h", 3600.0)):
+        if seconds >= 2 * size:
+            return f"{seconds / size:.1f} {unit}"
+    return f"{seconds / 60:.1f} min"
+
+
+def limit_text(limit: Limit, unit: str) -> str:
+    if limit.min is None:
+        return f"at most {limit.max:g} {unit}"
+    if limit.max is None:
+        return f"at least {limit.min:g} {unit}"
+    return f"from {limit.min:g} to {limit.max:g} {unit}"
+
+
+def default_name(search: Search, conditions: Conditions) -> str:
+    partners = ", ".join(search.partners) if len(search.partners) <= 3 else f"{len(search.partners)} others"
+    labels = ", ".join(conditions[use.id].label.lower() for use in search.conditions)
+    return f"{search.reference} with {partners} - {labels}".replace("/", "-")
+
+
+def _range_columns(condition: Condition, key: str, events: tuple[Event, ...], prefix: str) -> list[Column]:
+    fields = condition.params.model_fields.items()
+    return [Column(_with_unit(f.title or name, (f.json_schema_extra or {}).get("unit")), (f"{key}_start_{name}", f"{key}_stop_{name}"))
+            for name, f in fields if events and f"{prefix}{key}_start_{name}" in events[0].attributes]
+
+
+def _condition_columns(result: SearchResult, conditions: Conditions) -> list[Column]:
+    used = [conditions[use.id] for use in result.search.conditions]
+    keys = attribute_keys(result.search, conditions)
+    shared = len({c.quantity for c in used}) < len(used)
+    prefix = partner_prefix(result.search, result.search.partners[0])
+    found = []
+    for c in used:
+        quantity = f"{c.label}: {c.quantity.lower()}" if shared else c.quantity
+        found += [Column(_with_unit(quantity, c.unit), (f"{keys[c.id]}_closest",)),
+                  *_range_columns(c, keys[c.id], result.events, prefix)]
+    return found
+
+
+def columns(result: SearchResult, conditions: Conditions) -> list[Column]:
+    return [Column("Start (UTC)"), Column("Stop (UTC)"), Column("Duration"), Column("Partner"),
+            *_condition_columns(result, conditions), Column("Notes")]
+
+
+def _value_cell(search: Search, event: Event, attributes: tuple[str, ...]) -> Cell:
+    """One value per partner; a value that changes from the start to the stop of the event shows both."""
+    values = [[event.attributes[partner_prefix(search, p) + a] for a in attributes] for p in event.partners]
+    return Cell(" / ".join(" to ".join(map(number, v)) for v in values), values[0][0])
+
+
+def _row(result: SearchResult, event: Event, attributes: list[tuple[str, ...]]) -> list[Cell]:
+    seconds = (event.stop - event.start).total_seconds()
+    partners = ", ".join(event.partners)
+    notes = "; ".join(text for name, text in _NOTES.items() if event.attributes[name])
+    return [Cell(f"{event.start:%Y-%m-%d %H:%M}", event.start.timestamp()),
+            Cell(f"{event.stop:%Y-%m-%d %H:%M}", event.stop.timestamp()),
+            Cell(duration(seconds), seconds), Cell(partners, partners),
+            *(_value_cell(result.search, event, a) for a in attributes), Cell(notes, notes)]
+
+
+def rows(result: SearchResult, conditions: Conditions) -> list[list[Cell]]:
+    attributes = [c.attributes for c in columns(result, conditions) if c.attributes]
+    return [_row(result, event, attributes) for event in result.events]
+
+
+def summary(result: SearchResult) -> str:
+    count = len(result.events)
+    return "No event" if count == 0 else f"{count} event{'s' if count > 1 else ''}"
+
+
+def closest_approaches(result: SearchResult, conditions: Conditions) -> list[str]:
+    """When nothing was found, how near each condition came to its limit."""
+    if result.events:
+        return []
+    lines = []
+    for use in result.search.conditions:
+        condition = conditions[use.id]
+        limit = use.limit or condition.default_limit
+        for partner, curves in result.curves.items():
+            times, numbers = curves[use.id]
+            if np.isfinite(numbers).any():
+                nearest = int(np.nanargmax(limit.margin(numbers)))
+                day = np.datetime64(int(times[nearest]), "s").astype("datetime64[D]")
+                lines.append(f"Closest to {partner}: {condition.quantity.lower()} {number(numbers[nearest])} {condition.unit} on {day}, "
+                             f"the limit is {limit_text(limit, condition.unit)}")
+    return lines
+
+
+def explain(error: ValidationError, model: type[BaseModel]) -> str:
+    """The error in the words of the form: field titles instead of names."""
+    def line(e) -> str:
+        message = e["msg"].removeprefix("Value error, ")
+        field = model.model_fields.get(str(e["loc"][0])) if e["loc"] else None
+        return f"{field.title or e['loc'][0]}: {message}" if field else message
+    return "\n".join(line(e) for e in error.errors())

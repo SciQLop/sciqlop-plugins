@@ -30,7 +30,16 @@ Dependencies: `speasy`
 ### Conjunctions
 
 Finds when spacecraft are radially aligned, see the same plasma, are magnetically connected or are close to each
-other, and saves the intervals as a catalog. Needs SciQLop 0.15. For now it is used from a notebook:
+other, and saves the intervals as a catalog. Needs SciQLop 0.15.
+
+**Without code**: open *Conjunctions* from the toolbar or the View menu.
+
+1. Choose a reference and one or several partners. Type the first letters of a name to find it.
+2. Choose the period and the conditions. An event is found when all the conditions hold.
+3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue.
+4. Name the catalog and save it.
+
+**From a notebook**:
 
 ```python
 c = plugins.sciqlop_conjunctions
@@ -65,7 +74,9 @@ Limits to know:
 
 - Orbits have one point every 10 minutes, so shorter events can be missed.
 - It is meant for the solar wind, not for close conjunctions around a planet.
-- The wind speed is a constant (400 km/s unless you change it), and the magnetic connection is a Parker spiral.
+- The magnetic connection is a Parker spiral, and the wind has the same speed everywhere: 400 km/s unless you change it.
+  Give a range when you don't know it: `c.parker_connection(wind_speed=300, wind_speed_max=600)`. An event is found if any speed
+  of the range works, and it says which speed it needs as it starts and as it stops, to compare with a measurement.
 
 Dependencies: `speasy`
 

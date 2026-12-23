@@ -307,8 +307,7 @@ def test_a_wind_speed_range_finds_what_any_speed_finds():
     a = event.attributes
     assert (a["parker_connection_wind_speed"], a["parker_connection_wind_speed_max"]) == (300, 600)
     assert a["parker_connection_whole_range"] is False
-    needed = run(use(PARKER, wind_speed=a["parker_connection_closest_wind_speed"])).events[0]
-    assert needed.start < datetime.fromisoformat(a["parker_connection_closest_time"]) < needed.stop
+    assert (a["parker_connection_start_wind_speed"], a["parker_connection_stop_wind_speed"]) == pytest.approx((600, 300))
 
 
 def test_whole_range_is_true_when_every_speed_agrees_at_some_time():
@@ -318,7 +317,7 @@ def test_whole_range_is_true_when_every_speed_agrees_at_some_time():
 
 def test_one_wind_speed_adds_no_range_attribute():
     event, = run(use(PLASMA)).events
-    assert not [k for k in event.attributes if "range" in k or "wind_speed_max" in k or "closest_wind" in k]
+    assert not [k for k in event.attributes if "range" in k or "wind_speed_max" in k or "start_wind" in k]
 
 
 @pytest.mark.parametrize("limit, expected", [({"max": 5}, 1.0), ({"min": 0}, 3.0)])
@@ -329,7 +328,7 @@ def test_the_most_favourable_variant_depends_on_the_limit(limit, expected):
                      evaluate=lambda r, p, t, params: Evaluation(np.full(len(t), params.offset)), params=Offset,
                      variants=lambda _: [Offset(offset=o) for o in (1, 2, 3)])
     event, = run({"id": "other.offset", "limit": limit}, conditions=_with(mine), days=1).events
-    assert event.attributes["offset_closest"] == event.attributes["offset_closest_offset"] == expected
+    assert event.attributes["offset_closest"] == event.attributes["offset_start_offset"] == expected
 
 
 def test_the_result_keeps_the_curves():

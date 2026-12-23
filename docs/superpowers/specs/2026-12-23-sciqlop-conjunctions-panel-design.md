@@ -16,9 +16,8 @@ Measured wind speed; whether instruments have data during an event; searches sav
 
 - `same_plasma(wind_speed=300, wind_speed_max=600)`. Without `wind_speed_max`, one speed, as before.
 - An event is found when the condition holds for **at least one** speed of the range.
-- Its attributes say `<condition>_closest_wind_speed` (the speed that gives the closest value, to compare with a measurement)
-  and `<condition>_whole_range` (true if, at some time during the event, it holds for every speed;
-  at the edges it only just holds for one).
+- Its attributes say which speed it needs as it starts and as it stops (`<condition>_start_wind_speed`, `_stop_wind_speed`), to
+  compare with a measurement, and `<condition>_whole_range`: true if, at some time during the event, any speed would do.
 - 41 speeds are tried, equally spaced in travel time because that is what moves the spiral evenly.
 - It is generic: a condition may declare `variants(params) -> [params, ...]`. The engine evaluates each, keeps the most favourable
   at each time according to the limit, and remembers the least favourable. A plugin's condition can use it for any uncertainty.

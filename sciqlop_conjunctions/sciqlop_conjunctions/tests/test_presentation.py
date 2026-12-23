@@ -1,0 +1,106 @@
+from datetime import datetime, timezone
+
+import pytest
+from pydantic import ValidationError
+
+from sciqlop_conjunctions import engine
+from sciqlop_conjunctions.conditions import BUILTIN, WindParams
+from sciqlop_conjunctions.model import Limit, Search
+from sciqlop_conjunctions.orbits import CircularOrbit
+from sciqlop_conjunctions.presentation import (closest_approaches, columns, default_name, duration, explain, limit_text,
+                                               number, rows, summary)
+
+T0 = datetime(2024, 1, 1, tzinfo=timezone.utc).timestamp()
+ORBITS = {"R": CircularOrbit(1, 0, T0), "A": CircularOrbit(0.5, 1, T0), "B": CircularOrbit(0.72, 5.4, T0)}
+CONDITIONS = {c.id: c for c in BUILTIN}
+
+
+def find(*uses, partners=("A",), stop="2024-12-01", **kwargs):
+    conditions = [{"id": f"sciqlop_conjunctions.{name}", "params": params} for name, params in uses]
+    search = Search(name="s", reference="R", partners=partners, start="2024-01-01", stop=stop, conditions=conditions, **kwargs)
+    return engine.find(search, CONDITIONS, ORBITS.__getitem__, now=datetime(2024, 7, 1, tzinfo=timezone.utc))
+
+
+RADIAL, PARKER = ("radial_alignment", {}), ("parker_connection", {})
+
+
+def test_default_name_says_what_was_searched():
+    assert default_name(find(RADIAL).search, CONDITIONS) == "R with A - radially aligned"
+    both = find(RADIAL, PARKER, partners=("A", "B")).search
+    assert default_name(both, CONDITIONS) == "R with A, B - radially aligned, magnetically connected"
+    many = both.model_copy(update={"partners": ("A", "B", "C", "D/E")})
+    assert default_name(many, CONDITIONS) == "R with 4 others - radially aligned, magnetically connected"
+    assert "/" not in default_name(both.model_copy(update={"partners": ("D/E",)}), CONDITIONS)
+
+
+@pytest.mark.parametrize("seconds, text", [(90, "1.5 min"), (3 * 3600, "3.0 h"), (47 * 3600, "47.0 h"), (5.55 * 86400, "5.5 d")])
+def test_durations_use_the_unit_that_reads_best(seconds, text):
+    assert duration(seconds) == text
+
+
+@pytest.mark.parametrize("limit, text", [
+    (Limit(max=5), "at most 5 deg"), (Limit(min=175), "at least 175 deg"), (Limit(min=1, max=2.5), "from 1 to 2.5 deg")])
+def test_limits_read_as_words(limit, text):
+    assert limit_text(limit, "deg") == text
+
+
+def test_a_row_per_event_with_the_closest_values():
+    result = find(RADIAL)
+    assert [c.title for c in columns(result, CONDITIONS)] == ["Start (UTC)", "Stop (UTC)", "Duration", "Partner", "Angle (deg)", "Notes"]
+    row, = rows(result, CONDITIONS)
+    assert [cell.text for cell in row][:4] == ["2024-06-14 04:39", "2024-06-19 17:50", "5.5 d", "A"]
+    assert float(row[4].text.strip("< ")) < 0.01
+    assert row[4].key == result.events[0].attributes["radial_alignment_closest"]
+    assert row[2].key == pytest.approx(5.549 * 86400, abs=100)
+
+
+def test_the_wind_speed_an_event_needs_has_its_column():
+    result = find(("parker_connection", {"wind_speed": 300, "wind_speed_max": 600}))
+    titles = [c.title for c in columns(result, CONDITIONS)]
+    assert titles[4:6] == ["Angle (deg)", "Solar wind speed (km/s)"]
+    assert rows(result, CONDITIONS)[0][5].text == "600 to 300"
+
+
+def test_several_conditions_with_the_same_quantity_are_told_apart():
+    titles = [c.title for c in columns(find(RADIAL, PARKER), CONDITIONS)]
+    assert titles[4:6] == ["Radially aligned: angle (deg)", "Magnetically connected: angle (deg)"]
+
+
+def test_all_partners_at_once_show_one_value_each():
+    result = find(("distance", {}), partners=("A", "B"), match="all").search
+    result = engine.find(result.model_copy(update={"conditions": (result.conditions[0].model_copy(update={"limit": Limit(max=3)}),)}),
+                         CONDITIONS, ORBITS.__getitem__)
+    row = rows(result, CONDITIONS)[0]
+    assert row[3].text == "A, B" and len(row[4].text.split(" / ")) == 2
+
+
+def test_notes_say_what_to_be_careful_about():
+    cut, = rows(find(RADIAL, stop="2024-06-16"), CONDITIONS)
+    assert cut[-1].text == "cut by the period or missing data"
+    future, = rows(find(RADIAL), CONDITIONS)
+    assert future[-1].text == ""
+    later = find(RADIAL, partners=("B",), stop="2026-12-01")
+    assert "prediction" in rows(later, CONDITIONS)[-1][-1].text
+
+
+@pytest.mark.parametrize("value, text", [(2.7e-5, "< 0.001"), (0.0, "0"), (3.14159, "3.142"), (-0.5, "-0.5")])
+def test_tiny_numbers_are_not_shown_with_false_precision(value, text):
+    assert number(value) == text
+
+
+def test_summary_counts_events():
+    assert summary(find(RADIAL)) == "1 event"
+    assert summary(find(RADIAL, stop="2024-02-01")) == "No event"
+
+
+def test_finding_nothing_says_how_close_it_got():
+    line, = closest_approaches(find(RADIAL, stop="2024-06-01"), CONDITIONS)
+    assert line.startswith("Closest to A: angle ") and line.endswith("deg on 2024-06-01, the limit is at most 5 deg")
+    assert closest_approaches(find(RADIAL), CONDITIONS) == []
+
+
+def test_validation_errors_read_without_pydantic():
+    with pytest.raises(ValidationError) as e:
+        WindParams(wind_speed="fast", wind_speed_max=-1)
+    text = explain(e.value, WindParams)
+    assert "Solar wind speed: " in text and "Up to: " in text and "pydantic" not in text and "Value error" not in text

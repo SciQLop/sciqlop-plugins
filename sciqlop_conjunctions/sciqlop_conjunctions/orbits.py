@@ -117,7 +117,7 @@ def _hints(name: str, known: Iterable[str]) -> list[str]:
     return list(dict.fromkeys((*_abbreviated_by(short, known), *close)))[:3] if short else []
 
 
-def _unknown_body(name: str, known: Iterable[str]) -> InvalidSearch:
+def unknown_body(name: str, known: Iterable[str]) -> InvalidSearch:
     hints = _hints(name, known)
     hint = f"did you mean {' or '.join(hints)}?" if hints else "see bodies() for the ones it has"
     return InvalidSearch(f"3DView has no spacecraft or body named {name!r}: {hint}")
@@ -137,7 +137,7 @@ class ThreeDViewOrbits:
 
     def __call__(self, body: str) -> OrbitLike:
         if body not in self._coverage:
-            raise _unknown_body(body, self._coverage)
+            raise unknown_body(body, self._coverage)
         return partial(self._positions, body)
 
     def _positions(self, body: str, times: np.ndarray, frame: str) -> np.ndarray:
