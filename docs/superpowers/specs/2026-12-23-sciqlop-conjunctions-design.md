@@ -1,6 +1,6 @@
 # sciqlop_conjunctions: design
 
-Status: draft, waiting for approval.
+Status: approved 2026-12-23, "at least for a start".
 Scope: the whole idea, but only **step 1 (API and search engine)** is designed in full.
 Step 2 (the UI) gets its own design, with mockups, once step 1 works.
 
