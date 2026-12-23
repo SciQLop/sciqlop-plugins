@@ -10,7 +10,7 @@ and a spacecraft at 0.5 AU, going from 400 to 600 km/s moves the magnetic connec
 
 ## Not in this step
 
-Searching with the measured wind speed; whether instruments other than the plasma ones have data during an event; searches saved in the panel; conjunctions around a planet.
+Whether instruments other than the plasma ones have data during an event; conjunctions around a planet.
 
 ## A range of wind speeds
 
@@ -32,7 +32,20 @@ for the spiral (exact, but only works for that condition).
 - A box in the panel, off by default, or `with_measured_wind(result)` in a notebook. It does not change which events are found.
 - Each event gets the median speed measured at each spacecraft, and which fraction of the event was measured, so it also says
   whether there is plasma data. At the partner, it looks at the time the plasma or the field line is there.
+- The conditions that depend on the wind are computed again with these speeds: `<condition>_with_measured_wind` and
+  `<condition>_measured_wind_agrees`. Each spacecraft has its own spiral; the plasma travels at the mean of both speeds. When only
+  one is measured, it is used for both.
+- Decided for the user: the range finds candidates (one speed is enough), and the measurement confirms them. Requiring every speed
+  would miss real conjunctions; searching with the measurement only would miss all the times without data.
 - NASA's hourly merged data on CDAWeb, for 12 bodies (`measurements.py`). Others, JUICE for one, are named in a warning.
+
+## Around the search
+
+- The last 15 searches are kept in SciQLop's data folder and the last one is back in the form at start.
+- An event can be shown in any plot panel, at the time of the reference or of the partner. The panel's zoom limit is raised when
+  the event is longer, or only its middle would be shown.
+- One click gives the period when the orbits are known, and one adds the spacecraft that measured the solar wind in the period.
+- All events are marked on the curves (up to 200), the selected one is stronger.
 
 ## The window never freezes
 

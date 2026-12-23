@@ -34,10 +34,12 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 
 **Without code**: open *Conjunctions* from the toolbar or the View menu.
 
-1. Choose a reference and one or several partners. Type the first letters of a name to find it.
+1. Choose a reference and one or several partners. Type the first letters of a name to find it, or add the usual solar wind
+   spacecraft at once.
 2. Choose the period and the conditions. An event is found when all the conditions hold.
 3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue.
-4. Name the catalog and save it.
+4. *Show in a plot panel* sets the time range of one of your plots to the event, as the reference or as the partner sees it.
+5. Name the catalog and save it. *Recent searches* brings a search back, also after a restart.
 
 **From a notebook**:
 
@@ -77,7 +79,9 @@ Limits to know:
 - The magnetic connection is a Parker spiral, and the wind has the same speed everywhere: 400 km/s unless you change it.
   Give a range when you don't know it: `c.parker_connection(wind_speed=300, wind_speed_max=600)`. An event is found if any speed
   of the range works, and it says which speed it needs as it starts and as it stops, to compare with a measurement.
-- `c.with_measured_wind(result)`, or the box in the panel, adds the speed measured at each spacecraft (hourly data from CDAWeb).
+- `c.with_measured_wind(result)`, or the box in the panel, adds the speed measured at each spacecraft (hourly data from CDAWeb),
+  and the angle it gives. No event is removed: the table says when the measured wind does not agree. It is one median speed per
+  event, so be careful with long events.
 
 Dependencies: `speasy`
 
