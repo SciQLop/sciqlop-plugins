@@ -38,12 +38,16 @@ class CircularOrbit:
         return self.radius_au * AU_KM * np.stack([np.cos(longitude), np.sin(longitude), 0 * longitude], axis=-1)
 
 
+def _spacing(sampled: np.ndarray) -> float:
+    return float(np.median(np.diff(sampled))) if len(sampled) > 1 else np.nan
+
+
 def _in_a_gap(times: np.ndarray, sampled: np.ndarray, spacing: float) -> np.ndarray:
     after = np.clip(np.searchsorted(sampled, times), 1, len(sampled) - 1)
     return sampled[after] - sampled[after - 1] > 2 * spacing
 
 
-def interpolate(times: np.ndarray, samples: Samples) -> np.ndarray:
+def interpolate(times: np.ndarray, samples: Samples, spacing: Optional[float] = None) -> np.ndarray:
     """Straight lines between samples; NaN outside them and inside their gaps.
 
     One missing sample is not a gap: in 20 minutes the line is at most 0.01 degree off, even close to the Sun."""
@@ -51,8 +55,22 @@ def interpolate(times: np.ndarray, samples: Samples) -> np.ndarray:
     if len(sampled) < 2:
         return np.full((len(times), 3), np.nan)
     interpolated = np.stack([np.interp(times, sampled, axis, left=np.nan, right=np.nan) for axis in positions.T], axis=-1)
-    interpolated[_in_a_gap(times, sampled, float(np.median(np.diff(sampled))))] = np.nan
+    interpolated[_in_a_gap(times, sampled, _spacing(sampled) if spacing is None else spacing)] = np.nan
     return interpolated
+
+
+def _merged(chunks: list[Samples]) -> Samples:
+    times, first = np.unique(np.concatenate([t for t, _ in chunks]), return_index=True)
+    return times, np.concatenate([p for _, p in chunks])[first]
+
+
+@dataclass(frozen=True)
+class _Track:
+    """An orbit over the chunks first..last, ready to interpolate."""
+    first: int
+    last: int
+    samples: Samples
+    spacing: float
 
 
 def _utc(epoch: float) -> datetime:
@@ -133,6 +151,7 @@ class ThreeDViewOrbits:
         self._coverage = bodies_3dview() if coverage is None else coverage
         self._on_chunk = on_chunk
         self._chunks: dict[tuple[str, str, int], Samples] = {}
+        self._tracks: dict[tuple[str, str], _Track] = {}
         self._warned: set[str] = set()
 
     def __call__(self, body: str) -> OrbitLike:
@@ -144,14 +163,17 @@ class ThreeDViewOrbits:
         known = times[np.isfinite(times)]
         if len(known) == 0:
             return np.full((len(times), 3), np.nan)
-        samples = self._samples(body, frame, known.min(), known.max() + STEP)
-        self._warn_if_coarse(body, samples[0])
-        return interpolate(times, samples)
+        track = self._track(body, frame, int(known.min() // CHUNK), int((known.max() + STEP) // CHUNK))
+        self._warn_if_coarse(body, track.spacing)
+        return interpolate(times, track.samples, track.spacing)
 
-    def _samples(self, body: str, frame: str, start: float, stop: float) -> Samples:
-        chunks = [self._chunk(body, frame, i) for i in range(int(start // CHUNK), int(stop // CHUNK) + 1)]
-        times, first = np.unique(np.concatenate([t for t, _ in chunks]), return_index=True)
-        return times, np.concatenate([p for _, p in chunks])[first]
+    def _track(self, body: str, frame: str, first: int, last: int) -> _Track:
+        """Merged once and kept: sorting blocks the other threads, and so the window, and conditions ask many times."""
+        kept = self._tracks.get((body, frame))
+        if kept is None or first < kept.first or last > kept.last:
+            samples = _merged([self._chunk(body, frame, i) for i in range(first, last + 1)])
+            kept = self._tracks[body, frame] = _Track(first, last, samples, _spacing(samples[0]))
+        return kept
 
     def _chunk(self, body: str, frame: str, index: int) -> Samples:
         key = (body, frame, index)
@@ -171,11 +193,8 @@ class ThreeDViewOrbits:
         self._on_chunk()
         return _NO_SAMPLES if samples is None else samples
 
-    def _warn_if_coarse(self, body: str, sampled: np.ndarray) -> None:
-        if body in self._warned or len(sampled) < 2:
-            return
-        spacing = float(np.median(np.diff(sampled)))
-        if spacing > 1.5 * STEP:
+    def _warn_if_coarse(self, body: str, spacing: float) -> None:
+        if body not in self._warned and spacing > 1.5 * STEP:
             self._warned.add(body)
             self.warnings.append(f"{body}: 3DView gave one position every {spacing / 60:.0f} min instead of "
                                  f"{STEP / 60:.0f}: short events may be missed")

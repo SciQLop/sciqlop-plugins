@@ -1,0 +1,125 @@
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from sciqlop_conjunctions import engine
+from sciqlop_conjunctions.conditions import BUILTIN
+from sciqlop_conjunctions.measurements import fetch_speed, with_measured_wind
+from sciqlop_conjunctions.model import Search
+from sciqlop_conjunctions.orbits import AU_KM, CircularOrbit
+
+T0 = datetime(2024, 1, 1, tzinfo=timezone.utc).timestamp()
+DAY = 86400.0
+ORBITS = {"Earth": CircularOrbit(1, 0, T0), "Solar Orbiter": CircularOrbit(0.5, 1, T0),
+          "Parker Solar Probe": CircularOrbit(0.72, 5.4, T0), "JUICE": CircularOrbit(0.6, 2, T0)}
+
+
+def find(condition="radial_alignment", partners=("Solar Orbiter",), stop="2024-12-01", **kwargs):
+    search = Search(name="s", reference="Earth", partners=partners, start="2024-01-01", stop=stop,
+                    conditions=[{"id": f"sciqlop_conjunctions.{condition}"}], **kwargs)
+    return engine.find(search, {c.id: c for c in BUILTIN}, ORBITS.__getitem__)
+
+
+def hourly(speed):
+    """An archive where a body's speed is `speed(times)`."""
+    asked = []
+
+    def fetch(body, start, stop):
+        asked.append((body, start, stop))
+        times = np.arange(start - start % 3600, stop + 3600, 3600.0)
+        return times, speed(times)
+    fetch.asked = asked
+    return fetch
+
+
+def test_the_median_speed_and_how_much_was_measured():
+    result = find()
+    event, = result.events
+    middle = (event.start.timestamp() + event.stop.timestamp()) / 2
+    fetch = hourly(lambda t: np.where(t < middle, 350.0, np.nan))
+    a = with_measured_wind(result, fetch).events[0].attributes
+    assert a["reference_measured_wind_speed"] == a["partner_measured_wind_speed"] == 350
+    assert a["reference_measured_fraction"] == pytest.approx(0.5, abs=0.01)
+    assert "reference_measured_wind_speed" not in event.attributes
+
+
+def test_the_partner_is_looked_at_when_it_sees_the_plasma():
+    result = find("same_plasma")
+    a = with_measured_wind(result, hourly(lambda t: (t - T0) / DAY)).events[0].attributes
+    delay = 0.5 * AU_KM / 400 / DAY
+    assert a["reference_measured_wind_speed"] - a["partner_measured_wind_speed"] == pytest.approx(delay, abs=0.05)
+
+
+def test_no_measurement_is_said_without_inventing_a_speed():
+    a = with_measured_wind(find(), hourly(lambda t: np.full(len(t), np.nan))).events[0].attributes
+    assert a["reference_measured_fraction"] == 0 and "reference_measured_wind_speed" not in a
+    a = with_measured_wind(find(), lambda *_: None).events[0].attributes
+    assert a["partner_measured_fraction"] == 0
+
+
+def test_a_spacecraft_without_a_product_is_named_and_not_asked():
+    fetch = hourly(lambda t: 0 * t + 400)
+    result = with_measured_wind(find(partners=("JUICE", "Solar Orbiter")), fetch)
+    assert {body for body, *_ in fetch.asked} == {"Earth", "Solar Orbiter"} and len(fetch.asked) == 2
+    assert any("JUICE" in w and "wind" in w for w in result.warnings)
+    juice = next(e for e in result.events if e.partners == ("JUICE",)).attributes
+    assert "reference_measured_wind_speed" in juice and "partner_measured_fraction" not in juice
+
+
+def test_a_failed_download_is_a_warning_and_the_rest_is_kept():
+    good = hourly(lambda t: 0 * t + 400)
+
+    def fetch(body, start, stop):
+        if body == "Earth":
+            raise OSError("server is down")
+        return good(body, start, stop)
+    result = with_measured_wind(find(), fetch)
+    assert any("Earth" in w and "server is down" in w for w in result.warnings)
+    assert result.events[0].attributes["partner_measured_wind_speed"] == 400
+
+
+def test_all_partners_at_once_have_their_own_speed():
+    result = find("latitude_difference", ("Solar Orbiter", "Parker Solar Probe"), match="all")
+    a = with_measured_wind(result, hourly(lambda t: 0 * t + 400)).events[0].attributes
+    assert a["Solar_Orbiter_partner_measured_wind_speed"] == a["Parker_Solar_Probe_partner_measured_wind_speed"] == 400
+
+
+def test_a_short_event_uses_the_nearest_hour():
+    result = find()
+    event = result.events[0]
+    from dataclasses import replace
+    short = replace(result, events=(replace(event, stop=event.start + timedelta(minutes=5)),))
+    a = with_measured_wind(short, hourly(lambda t: 0 * t + 410)).events[0].attributes
+    assert a["reference_measured_wind_speed"] == 410
+
+
+def test_nothing_found_asks_nothing():
+    fetch = hourly(lambda t: t)
+    result = find(stop="2024-02-01")
+    assert with_measured_wind(result, fetch) == result and fetch.asked == []
+
+
+def test_speasy_answers_are_cleaned(monkeypatch):
+    import speasy
+    times = np.array(["2024-01-01T00", "2024-01-01T01", "2024-01-01T02"], dtype="datetime64[ns]")
+    values = np.array([[400.0], [-1e31], [np.nan]])
+    monkeypatch.setattr(speasy, "get_data", lambda *a, **k: SimpleNamespace(time=times, values=values, unit="km/s"))
+    got_times, speeds = fetch_speed("Earth", T0, T0 + 7200)
+    assert got_times.tolist() == [T0, T0 + 3600, T0 + 7200]
+    np.testing.assert_array_equal(speeds, [400, np.nan, np.nan])
+    monkeypatch.setattr(speasy, "get_data", lambda *a, **k: None)
+    assert fetch_speed("Earth", T0, T0 + 7200) is None
+
+
+def test_an_archive_that_ends_during_the_event_did_not_measure_it_all():
+    result = find()
+    event, = result.events
+    middle = (event.start.timestamp() + event.stop.timestamp()) / 2
+
+    def fetch(body, start, stop):
+        times = np.arange(start, middle, 3600.0)
+        return times, np.full(len(times), 400.0)
+    a = with_measured_wind(result, fetch).events[0].attributes
+    assert a["reference_measured_fraction"] == pytest.approx(0.5, abs=0.01)

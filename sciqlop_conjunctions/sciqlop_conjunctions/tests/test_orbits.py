@@ -206,3 +206,18 @@ def test_coverage_dates_without_a_time_zone_are_utc(monkeypatch):
     flat = SimpleNamespace(cdpp3dview=SimpleNamespace(parameters={"X": body}))
     monkeypatch.setattr(speasy.inventories, "flat_inventories", flat)
     assert bodies_3dview() == {"X": (1704067200.0, 1704153600.0)}
+
+
+def test_pieces_are_merged_once_for_overlapping_requests(monkeypatch):
+    from sciqlop_conjunctions import orbits
+    merges = []
+    merge = orbits._merged
+    monkeypatch.setattr(orbits, "_merged", lambda chunks: merges.append(1) or merge(chunks))
+    orbit = orbit_of(FakeServer())
+    wide = np.arange(5 * DAY, 95 * DAY, STEP)
+    first = orbit(wide, "HCI")
+    np.testing.assert_array_equal(orbit(wide[100:-100], "HCI"), first[100:-100])
+    np.testing.assert_array_equal(orbit(wide, "HCI"), first)
+    assert len(merges) == 1
+    assert np.isfinite(orbit(np.array([125 * DAY]), "HCI")).all()
+    np.testing.assert_array_equal(orbit(wide, "HCI"), first)
