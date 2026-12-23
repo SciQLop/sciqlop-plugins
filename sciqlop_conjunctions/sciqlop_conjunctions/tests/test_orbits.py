@@ -1,0 +1,167 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from sciqlop_conjunctions.model import Cancelled, InvalidSearch, OrbitError
+from sciqlop_conjunctions.orbits import CHUNK, STEP, CircularOrbit, ThreeDViewOrbits, bodies_3dview, fetch_3dview
+
+DAY = 86400.0
+EARTH = CircularOrbit(1.0, 0.0)
+ALWAYS = {"Earth": (0.0, 1000 * CHUNK)}
+
+
+class FakeServer:
+    """Serves the circular Earth orbit, minus an optional hole, and remembers what it was asked."""
+
+    def __init__(self, step=STEP, hole=(0.0, 0.0)):
+        self.calls, self.step, self.hole = [], step, hole
+
+    def __call__(self, body, start, stop, frame):
+        self.calls.append((body, start, stop, frame))
+        times = np.arange(start, stop, self.step)
+        times = times[(times < self.hole[0]) | (times >= self.hole[1])]
+        return times, EARTH(times, frame)
+
+
+def orbit_of(server, coverage=ALWAYS, **kwargs):
+    return ThreeDViewOrbits(server, coverage, **kwargs)("Earth")
+
+
+def test_positions_match_the_source():
+    times = np.arange(10 * DAY, 12 * DAY, 777.0)
+    np.testing.assert_allclose(orbit_of(FakeServer())(times, "HCI"), EARTH(times, "HCI"), atol=1)
+
+
+def test_chunks_are_fetched_once_per_frame():
+    server, times = FakeServer(), np.array([DAY, 2 * DAY])
+    orbit = orbit_of(server)
+    orbit(times, "HCI"), orbit(times, "HCI")
+    assert [c[3] for c in server.calls] == ["HCI"]
+    orbit(times, "HEEQ")
+    assert [c[3] for c in server.calls] == ["HCI", "HEEQ"]
+
+
+def test_every_call_covers_one_aligned_chunk():
+    server = FakeServer()
+    orbit_of(server)(np.array([0.5, 2.5]) * CHUNK, "HCI")
+    assert [(start, stop) for _, start, stop, _ in server.calls] == [
+        (0, CHUNK), (CHUNK, 2 * CHUNK), (2 * CHUNK, 3 * CHUNK)]
+
+
+def test_nothing_is_fetched_outside_coverage():
+    server = FakeServer()
+    orbit = orbit_of(server, {"Earth": (1.5 * CHUNK, 1.75 * CHUNK)})
+    positions = orbit(np.array([0.5, 1.6, 2.5]) * CHUNK, "HCI")
+    assert np.isnan(positions).all(axis=1).tolist() == [True, False, True]
+    assert [(start, stop) for _, start, stop, _ in server.calls] == [(1.5 * CHUNK, 1.75 * CHUNK)]
+
+
+def test_a_gap_in_the_samples_is_nan_not_a_straight_line():
+    orbit = orbit_of(FakeServer(hole=(5 * DAY, 6 * DAY)))
+    positions = orbit(np.array([4.9, 5.5, 6.1]) * DAY, "HCI")
+    assert np.isnan(positions).all(axis=1).tolist() == [False, True, False]
+
+
+def test_chunk_boundaries_leave_no_gap():
+    orbit = orbit_of(FakeServer())
+    assert np.isfinite(orbit(np.arange(CHUNK - 3 * STEP, CHUNK + 3 * STEP, 60.0), "HCI")).all()
+    assert np.isfinite(orbit_of(FakeServer())(np.array([CHUNK - 1.0]), "HCI")).all()
+
+
+def test_nan_times_give_nan_positions():
+    positions = orbit_of(FakeServer())(np.array([DAY, np.nan]), "HCI")
+    assert np.isfinite(positions[0]).all() and np.isnan(positions[1]).all()
+    assert np.isnan(orbit_of(FakeServer())(np.array([np.nan]), "HCI")).all()
+
+
+def test_no_data_from_the_server_is_nan():
+    assert np.isnan(orbit_of(lambda *_: None)(np.array([DAY]), "HCI")).all()
+
+
+def test_fetch_errors_name_the_body():
+    def down(*_):
+        raise RuntimeError("server is down")
+
+    with pytest.raises(OrbitError, match="Earth.*server is down") as error:
+        orbit_of(down)(np.array([DAY]), "HCI")
+    assert error.value.body == "Earth"
+
+
+def test_on_chunk_runs_after_each_fetch_and_can_stop_it():
+    server, seen = FakeServer(), []
+
+    def stop_at_the_second():
+        seen.append(len(server.calls))
+        if len(seen) == 2:
+            raise Cancelled()
+
+    with pytest.raises(Cancelled):
+        orbit_of(server, on_chunk=stop_at_the_second)(np.array([0.5, 3.5]) * CHUNK, "HCI")
+    assert seen == [1, 2]
+
+
+def test_coarse_samples_warn_once():
+    orbits = ThreeDViewOrbits(FakeServer(step=3600.0), ALWAYS)
+    orbit = orbits("Earth")
+    orbit(np.array([DAY]), "HCI"), orbit(np.array([40 * DAY]), "HCI")
+    assert len(orbits.warnings) == 1
+    assert "Earth" in orbits.warnings[0] and "60 min" in orbits.warnings[0]
+
+
+def test_usual_samples_do_not_warn():
+    orbits = ThreeDViewOrbits(FakeServer(), ALWAYS)
+    orbits("Earth")(np.array([DAY]), "HCI")
+    assert orbits.warnings == []
+
+
+@pytest.mark.parametrize("typed, meant", [
+    ("Juice", "JUICE"), ("SolarOrbiter", "Solar Orbiter"), ("Solar Orbitr", "Solar Orbiter")])
+def test_unknown_body_suggests_the_right_name(typed, meant):
+    server = FakeServer()
+    with pytest.raises(InvalidSearch, match=f"{typed}.*{meant}"):
+        ThreeDViewOrbits(server, {"JUICE": (0, 1), "Solar Orbiter": (0, 1)})(typed)
+    assert server.calls == []
+
+
+def _speasy_answers(monkeypatch, answer):
+    import speasy
+    asked = []
+
+    def get_data(*args, **kwargs):
+        asked.append((args, kwargs))
+        return answer
+
+    monkeypatch.setattr(speasy, "get_data", get_data)
+    return asked
+
+
+def test_fetch_3dview_asks_speasy_for_the_body_in_the_frame(monkeypatch):
+    answer = SimpleNamespace(time=np.array([0, 600], "datetime64[s]").astype("datetime64[ns]"), unit="km",
+                             values=np.ones((2, 3), dtype=np.float32))
+    asked = _speasy_answers(monkeypatch, answer)
+    times, positions = fetch_3dview("JUICE", 0.0, DAY, "HCI")
+    assert asked == [(("cdpp3dview/JUICE", datetime(1970, 1, 1, tzinfo=timezone.utc),
+                       datetime(1970, 1, 2, tzinfo=timezone.utc)), {"coordinate_frame": "HCI", "sampling": "600"})]
+    assert times.tolist() == [0, 600] and positions.dtype == np.float64 and positions.shape == (2, 3)
+
+
+def test_fetch_3dview_keeps_none_and_refuses_other_units(monkeypatch):
+    _speasy_answers(monkeypatch, None)
+    assert fetch_3dview("JUICE", 0.0, DAY, "HCI") is None
+    _speasy_answers(monkeypatch, SimpleNamespace(time=np.array([], "datetime64[ns]"), unit="AU", values=np.ones((0, 3))))
+    with pytest.raises(OrbitError, match="AU"):
+        fetch_3dview("JUICE", 0.0, DAY, "HCI")
+
+
+def test_bodies_3dview_leaves_out_rotation_matrices(monkeypatch):
+    import speasy
+
+    def index(uid):
+        return SimpleNamespace(spz_uid=lambda: uid, start_date="1970-01-01T00:00:00Z", stop_date="1970-01-02T00:00:00.500Z")
+
+    flat = SimpleNamespace(cdpp3dview=SimpleNamespace(
+        parameters={"a": index("Solar Orbiter"), "b": index("Transforms/HCI")}))
+    monkeypatch.setattr(speasy.inventories, "flat_inventories", flat)
+    assert bodies_3dview() == {"Solar Orbiter": (0.0, DAY + 0.5)}
