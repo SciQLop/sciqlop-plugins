@@ -46,7 +46,7 @@ def test_limits_read_as_words(limit, text):
 
 def test_a_row_per_event_with_the_closest_values():
     result = find(RADIAL)
-    assert [c.title for c in columns(result, CONDITIONS)] == ["Start (UTC)", "Stop (UTC)", "Duration", "Partner", "Angle (deg)", "Notes"]
+    assert [c.title for c in columns(result, CONDITIONS)] == ["Start (UTC)", "Stop (UTC)", "Duration", "Partner", "Smallest angle (deg)", "Notes"]
     row, = rows(result, CONDITIONS)
     assert [cell.text for cell in row][:4] == ["2024-06-14 04:39", "2024-06-19 17:50", "5.5 d", "A"]
     assert float(row[4].text.strip("< ")) < 0.01
@@ -57,13 +57,13 @@ def test_a_row_per_event_with_the_closest_values():
 def test_the_wind_speed_an_event_needs_has_its_column():
     result = find(("parker_connection", {"wind_speed": 300, "wind_speed_max": 600}))
     titles = [c.title for c in columns(result, CONDITIONS)]
-    assert titles[4:6] == ["Angle (deg)", "Solar wind speed (km/s)"]
+    assert titles[4:6] == ["Smallest angle (deg)", "Solar wind speed needed, start to stop (km/s)"]
     assert rows(result, CONDITIONS)[0][5].text == "600 to 300"
 
 
 def test_several_conditions_with_the_same_quantity_are_told_apart():
     titles = [c.title for c in columns(find(RADIAL, PARKER), CONDITIONS)]
-    assert titles[4:6] == ["Radially aligned: angle (deg)", "Magnetically connected: angle (deg)"]
+    assert titles[4:6] == ["Radially aligned: smallest angle (deg)", "Magnetically connected: smallest angle (deg)"]
 
 
 def test_all_partners_at_once_show_one_value_each():
@@ -83,7 +83,7 @@ def test_notes_say_what_to_be_careful_about():
     assert "prediction" in rows(later, CONDITIONS)[-1][-1].text
 
 
-@pytest.mark.parametrize("value, text", [(2.7e-5, "< 0.001"), (0.0, "0"), (3.14159, "3.142"), (-0.5, "-0.5")])
+@pytest.mark.parametrize("value, text", [(2.7e-5, "< 0.001"), (0.0, "0"), (3.14159, "3.14"), (-0.5, "-0.5")])
 def test_tiny_numbers_are_not_shown_with_false_precision(value, text):
     assert number(value) == text
 
@@ -113,7 +113,7 @@ def test_nothing_found_although_each_condition_holds_at_times():
 
 def test_numbers_and_other_values_have_a_text():
     from sciqlop_conjunctions.presentation import number
-    assert (number(0.0001), number(3.14159), number("fast"), number(True)) == ("< 0.001", "3.142", "fast", "True")
+    assert (number(0.0001), number(3.14159), number("fast"), number(True)) == ("< 0.001", "3.14", "fast", "True")
 
 
 def measured(result, fraction=1.0):
@@ -129,7 +129,7 @@ def test_measured_wind_has_its_columns():
     titles = [c.title for c in columns(result, CONDITIONS)]
     assert titles[-3:-1] == ["Measured wind at the reference (km/s)", "Measured wind at the partner (km/s)"]
     row = [cell.text for cell in rows(result, CONDITIONS)[0]]
-    assert row[-3:-1] == ["401.2", "350"]
+    assert row[-3:-1] == ["401", "350"]
 
 
 def test_little_or_no_measured_wind_is_said():
@@ -162,3 +162,16 @@ def test_a_delayed_event_can_be_looked_at_from_both_places():
         result.events[0].attributes["partner_start"][:19])
     alone, = moments(find(RADIAL).search, find(RADIAL).events[0])
     assert alone.body == "R"
+
+
+def test_numbers_have_the_digits_an_orbit_deserves():
+    from sciqlop_conjunctions.presentation import number
+    assert [number(v) for v in (0.012345, 4.5678, 45.678, 438.71, 1234.5, 0.0)] == ["0.0123", "4.57", "45.7", "439", "1234", "0"]
+
+
+def test_titles_say_which_value_of_the_event_is_shown():
+    from sciqlop_conjunctions.engine import find as engine_find
+    search = find(RADIAL).search
+    opposite = search.model_copy(update={"conditions": (search.conditions[0].model_copy(update={"limit": Limit(min=175)}),)})
+    titles = [c.title for c in columns(engine_find(opposite, CONDITIONS, ORBITS.__getitem__), CONDITIONS)]
+    assert "Largest angle (deg)" in titles

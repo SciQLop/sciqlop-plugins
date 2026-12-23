@@ -1,6 +1,7 @@
 """What a search found: the events, why each was found, and saving them."""
 from __future__ import annotations
 
+from textwrap import wrap
 from typing import Iterable, Mapping, Optional
 
 import numpy as np
@@ -17,7 +18,9 @@ from .presentation import Cell, as_text, closest_approaches, columns, default_na
 
 _SORT_KEY = Qt.UserRole + 1
 _CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#ca8a04", "#db2777")]
-_LIMIT, _EVENT = QColor("#dc2626"), QColor(59, 130, 246, 50)
+_LIMIT, _EVENT, _SELECTED = QColor("#dc2626"), QColor(59, 130, 246, 22), QColor(59, 130, 246, 70)
+_MOST_MARKED = 200  # simplify: beyond, no event is marked; one drawn item each would slow the plot down
+_TITLE_WIDTH = 24
 _HOUR = 3600.0
 _PLOT_HEIGHT = 170  # below that, the axis labels leave no room for the curve
 
@@ -44,11 +47,15 @@ class EventTable(QTableWidget):
         self.verticalHeader().hide()
         self.horizontalHeader().setStretchLastSection(True)
 
+    @staticmethod
+    def _on_several_lines(title: str) -> str:
+        return "\n".join(wrap(title, _TITLE_WIDTH))
+
     def show_events(self, titles: list[str], cells: list[list[Cell]]) -> None:
         self.setSortingEnabled(False)  # sorting while filling would scatter a row's cells
         self.clear()
         self.setColumnCount(len(titles))
-        self.setHorizontalHeaderLabels(titles)
+        self.setHorizontalHeaderLabels([self._on_several_lines(t) for t in titles])
         self.setRowCount(len(cells))
         for r, row in enumerate(cells):
             for c, cell in enumerate(row):
@@ -67,7 +74,8 @@ class EventTable(QTableWidget):
 class _Plot(QWidget):
     """One condition's number against time for every partner, with its limit."""
 
-    def __init__(self, condition: Condition, limit, curves: Mapping[str, tuple[np.ndarray, np.ndarray]]):
+    def __init__(self, condition: Condition, limit, curves: Mapping[str, tuple[np.ndarray, np.ndarray]],
+                 events: tuple[Event, ...]):
         from SciQLopPlots import SciQLopTimeSeriesPlot
         super().__init__()
         self._times = next(iter(curves.values()))[0]
@@ -79,11 +87,16 @@ class _Plot(QWidget):
         for i, (partner, numbers) in enumerate(self._numbers.items()):
             self.plot.line(self._times, numbers, [partner], [_CURVES[i % len(_CURVES)]])
         self._limits = [self.plot.horizontal_line(b, color=_LIMIT) for b in self._bounds]
-        self._span = None
+        self.spans = [self._span(event) for event in events] if len(events) <= _MOST_MARKED else []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(QLabel(condition.label))
         layout.addWidget(self.plot, 1)
+
+    def _span(self, event: Event):
+        from SciQLopPlots import SciQLopPlotRange
+        span = SciQLopPlotRange(event.start.timestamp(), event.stop.timestamp())
+        return self.plot.vertical_span(span, color=_EVENT, read_only=True)
 
     def _show_range(self, start: float, stop: float, partners: Iterable[str]) -> None:
         from SciQLopPlots import SciQLopPlotRange
@@ -98,14 +111,12 @@ class _Plot(QWidget):
     def show_everything(self) -> None:
         self._show_range(float(self._times[0]), float(self._times[-1]), self._numbers)
 
-    def show_event(self, start: float, stop: float, partners: Iterable[str]) -> None:
-        from SciQLopPlots import SciQLopPlotRange
-        if self._span is None:
-            self._span = self.plot.vertical_span(SciQLopPlotRange(start, stop), color=_EVENT, read_only=True)
-        else:
-            self._span.set_range(SciQLopPlotRange(start, stop))
+    def show_event(self, index: int, event: Event) -> None:
+        for i, span in enumerate(self.spans):
+            span.set_color(_SELECTED if i == index else _EVENT)
+        start, stop = event.start.timestamp(), event.stop.timestamp()
         around = max(stop - start, _HOUR)
-        self._show_range(start - around, stop + around, partners)
+        self._show_range(start - around, stop + around, event.partners)
 
     def follow_theme(self, palette: QPalette) -> None:
         from SciQLopPlots import SciQLopTheme
@@ -131,13 +142,18 @@ class CurvesView(QScrollArea):
     def plots(self) -> list:
         return [shown.plot for shown in self._shown]
 
+    @property
+    def marked(self) -> list[list]:
+        """The marks of the events, for each plot."""
+        return [shown.spans for shown in self._shown]
+
     def show_result(self, result: SearchResult, conditions: Mapping[str, Condition]) -> None:
         for old in self._shown:
             self._layout.removeWidget(old)
             old.hide()
             old.deleteLater()
         self._shown = [_Plot(conditions[use.id], use.limit or conditions[use.id].default_limit,
-                             {partner: curves[use.id] for partner, curves in result.curves.items()})
+                             {partner: curves[use.id] for partner, curves in result.curves.items()}, result.events)
                        for use in result.search.conditions]
         for new in self._shown:
             self._layout.addWidget(new)
@@ -148,9 +164,9 @@ class CurvesView(QScrollArea):
         for shown in self._shown:
             shown.show_everything()
 
-    def show_event(self, event: Event) -> None:
+    def show_event(self, index: int, event: Event) -> None:
         for shown in self._shown:
-            shown.show_event(event.start.timestamp(), event.stop.timestamp(), event.partners)
+            shown.show_event(index, event)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -302,7 +318,7 @@ class ResultsView(QWidget):
     def _show_selected(self) -> None:
         event = self.selected()
         if event is not None:
-            self.curves.show_event(event)
+            self.curves.show_event(self.table.event_index(), event)
 
     def _copy(self) -> None:
         QGuiApplication.clipboard().setText(as_text(*self._shown))

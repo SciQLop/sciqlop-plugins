@@ -31,9 +31,12 @@ class Column:
 
 
 def number(value: Any) -> str:
+    """Three digits: an orbit every 10 minutes gives no more."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return str(value)
-    return "< 0.001" if 0 < abs(value) < 0.001 else f"{value:.4g}"
+    if 0 < abs(value) < 0.001:
+        return "< 0.001"
+    return f"{value:.0f}" if abs(value) >= 100 else f"{value:.3g}"
 
 
 def unit_of(field: FieldInfo) -> str:
@@ -71,11 +74,11 @@ def default_name(search: Search, conditions: Conditions) -> str:
 
 def _range_columns(condition: Condition, key: str, events: tuple[Event, ...], prefix: str) -> list[Column]:
     fields = condition.params.model_fields.items()
-    return [Column(_with_unit(f.title or name, unit_of(f)), (f"{key}_start_{name}", f"{key}_stop_{name}"))
+    return [Column(_with_unit(f"{f.title or name} needed, start to stop", unit_of(f)), (f"{key}_start_{name}", f"{key}_stop_{name}"))
             for name, f in fields if events and f"{prefix}{key}_start_{name}" in events[0].attributes]
 
 
-def _confirmed_columns(quantity: str, condition: Condition, key: str, events: tuple[Event, ...]) -> list[Column]:
+def _confirmed_columns(title: str, condition: Condition, key: str, events: tuple[Event, ...]) -> list[Column]:
     name = f"{key}_with_measured_wind"
     if not any(attribute.endswith(name) for event in events for attribute in event.attributes):
         return []
@@ -84,7 +87,12 @@ def _confirmed_columns(quantity: str, condition: Condition, key: str, events: tu
         known = [event.attributes.get(partner_prefix(search, p) + name) for p in event.partners]
         return Cell(" / ".join("not known" if v is None else number(v) for v in known),
                     float("inf") if known[0] is None else known[0])
-    return [Column(_with_unit(f"{quantity} with the measured wind", condition.unit), cell=cell)]
+    return [Column(_with_unit(title, condition.unit), cell=cell)]
+
+
+def _lead(condition: Condition, shared: bool, text: str) -> str:
+    """Starts a title, with the condition's name when two conditions give the same quantity."""
+    return f"{condition.label}: {text}" if shared else text[0].upper() + text[1:]
 
 
 def _condition_columns(result: SearchResult, conditions: Conditions) -> list[Column]:
@@ -93,11 +101,12 @@ def _condition_columns(result: SearchResult, conditions: Conditions) -> list[Col
     shared = len({c.quantity for c in used}) < len(used)
     prefix = partner_prefix(result.search, result.search.partners[0])
     found = []
-    for c in used:
-        quantity = f"{c.label}: {c.quantity.lower()}" if shared else c.quantity
-        found += [Column(_with_unit(quantity, c.unit), (f"{keys[c.id]}_closest",)),
+    for use, c in zip(result.search.conditions, used):
+        extreme = "largest" if (use.limit or c.default_limit).max is None else "smallest"
+        quantity = c.quantity.lower()
+        found += [Column(_with_unit(_lead(c, shared, f"{extreme} {quantity}"), c.unit), (f"{keys[c.id]}_closest",)),
                   *_range_columns(c, keys[c.id], result.events, prefix),
-                  *_confirmed_columns(quantity, c, keys[c.id], result.events)]
+                  *_confirmed_columns(_lead(c, shared, f"{quantity} with the measured wind"), c, keys[c.id], result.events)]
     return found
 
 

@@ -673,3 +673,24 @@ def test_an_event_is_shown_in_a_plot_panel_as_each_spacecraft_sees_it(qtbot, pan
     name, start, stop = plots[0]
     seen = panel.results.selected().attributes["partner_start"]
     assert name == "Panel B" and start.isoformat()[:19] == seen[:19]
+
+
+def test_every_event_is_marked_and_the_selected_one_stands_out(qtbot, panel):
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"))
+    search(qtbot, panel)
+    shown, = panel.results.curves.marked
+    assert len(shown) == len(panel.results.result.events) > 1
+    for row in range(panel.results.table.rowCount()):
+        panel.results.table.selectRow(row)
+        index = panel.results.table.event_index()
+        strong = [i for i, span in enumerate(shown) if span.color().alpha() > 40]
+        assert strong == [index]
+
+
+def test_wide_titles_are_on_several_lines(qtbot, panel):
+    fill(panel)
+    panel.form.add_condition("sciqlop_conjunctions.same_plasma").field("wind_speed_max").setText("600")
+    search(qtbot, panel)
+    table = panel.results.table
+    titles = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
+    assert max(len(line) for t in titles for line in t.split("\n")) <= 24

@@ -272,7 +272,7 @@ class PartnerList(QWidget):
         self._list = QListWidget()
         self._list.setAccessibleName("Partners")
         self._list.setSelectionMode(QListWidget.ExtendedSelection)
-        self._list.setMaximumHeight(90)
+        self._list.setMaximumHeight(72)
         self._remove = QToolButton(text="Remove selected")
         self._remove.clicked.connect(self._remove_selected)
         self._list.itemSelectionChanged.connect(self._show_remove)
