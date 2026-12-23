@@ -71,6 +71,18 @@ def _range_columns(condition: Condition, key: str, events: tuple[Event, ...], pr
             for name, f in fields if events and f"{prefix}{key}_start_{name}" in events[0].attributes]
 
 
+def _confirmed_columns(quantity: str, condition: Condition, key: str, events: tuple[Event, ...]) -> list[Column]:
+    name = f"{key}_with_measured_wind"
+    if not any(attribute.endswith(name) for event in events for attribute in event.attributes):
+        return []
+
+    def cell(search: Search, event: Event) -> Cell:
+        known = [event.attributes.get(partner_prefix(search, p) + name) for p in event.partners]
+        return Cell(" / ".join("not known" if v is None else number(v) for v in known),
+                    float("inf") if known[0] is None else known[0])
+    return [Column(_with_unit(f"{quantity} with the measured wind", condition.unit), cell=cell)]
+
+
 def _condition_columns(result: SearchResult, conditions: Conditions) -> list[Column]:
     used = [conditions[use.id] for use in result.search.conditions]
     keys = attribute_keys(result.search, conditions)
@@ -80,7 +92,8 @@ def _condition_columns(result: SearchResult, conditions: Conditions) -> list[Col
     for c in used:
         quantity = f"{c.label}: {c.quantity.lower()}" if shared else c.quantity
         found += [Column(_with_unit(quantity, c.unit), (f"{keys[c.id]}_closest",)),
-                  *_range_columns(c, keys[c.id], result.events, prefix)]
+                  *_range_columns(c, keys[c.id], result.events, prefix),
+                  *_confirmed_columns(quantity, c, keys[c.id], result.events)]
     return found
 
 
@@ -118,10 +131,19 @@ def _value_cell(search: Search, event: Event, attributes: tuple[str, ...]) -> Ce
     return Cell(" / ".join(" to ".join(map(number, v)) for v in values), values[0][0])
 
 
+def _notes(event: Event) -> list[str]:
+    def values(end: str) -> list[bool]:
+        return [value for name, value in event.attributes.items() if name.endswith(end)]
+    robust, agrees = values("_whole_range"), values("_measured_wind_agrees")
+    return [*(text for name, text in _NOTES.items() if event.attributes[name]),
+            *(["holds for any speed of the range"] if robust and all(robust) else []),
+            *(["not with the measured wind"] if not all(agrees) else [])]
+
+
 def _row(result: SearchResult, event: Event, shown: list[Column]) -> list[Cell]:
     seconds = (event.stop - event.start).total_seconds()
     partners = ", ".join(event.partners)
-    notes = "; ".join(text for name, text in _NOTES.items() if event.attributes[name])
+    notes = "; ".join(_notes(event))
     return [Cell(f"{event.start:%Y-%m-%d %H:%M}", event.start.timestamp()),
             Cell(f"{event.stop:%Y-%m-%d %H:%M}", event.stop.timestamp()),
             Cell(duration(seconds), seconds), Cell(partners, partners),

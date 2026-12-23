@@ -98,6 +98,19 @@ def parker_connection(reference: OrbitLike, partner: OrbitLike, times: np.ndarra
                              _sun_footpoint(partner(times, FRAME), params.wind_speed)))
 
 
+def same_plasma_with_wind(reference: OrbitLike, partner: OrbitLike, times: np.ndarray,
+                          reference_speed: float, partner_speed: float) -> np.ndarray:
+    """With the mean speed, as the wind changes on its way."""
+    mean = WindParams(wind_speed=(reference_speed + partner_speed) / 2)
+    return same_plasma(reference, partner, times, mean).value
+
+
+def parker_connection_with_wind(reference: OrbitLike, partner: OrbitLike, times: np.ndarray,
+                                reference_speed: float, partner_speed: float) -> np.ndarray:
+    return _angle(_sun_footpoint(reference(times, FRAME), reference_speed),
+                  _sun_footpoint(partner(times, FRAME), partner_speed))
+
+
 def distance(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
     return Evaluation(_norm(reference(times, FRAME) - partner(times, FRAME)) / AU_KM)
 
@@ -140,14 +153,14 @@ SAME_PLASMA = Condition(
     description="The solar wind that passes one spacecraft also passes the other, earlier or later. "
                 "The wind is assumed radial, at a constant speed.",
     quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=same_plasma, params=WindParams,
-    variants=WindParams.variants)
+    variants=WindParams.variants, with_wind=same_plasma_with_wind)
 
 PARKER_CONNECTION = Condition(
     id="sciqlop_conjunctions.parker_connection", label="Magnetically connected",
     description="Both spacecraft are on the same Parker spiral. An estimate from geometry: it ignores the magnetic "
                 "polarity and the real structure of the wind.",
     quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=parker_connection, params=WindParams,
-    variants=WindParams.variants)
+    variants=WindParams.variants, with_wind=parker_connection_with_wind)
 
 DISTANCE = Condition(
     id="sciqlop_conjunctions.distance", label="Distance",

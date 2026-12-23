@@ -135,3 +135,19 @@ def test_measured_wind_has_its_columns():
 def test_little_or_no_measured_wind_is_said():
     assert [c.text for c in rows(measured(find(RADIAL), 0), CONDITIONS)[0]][-2] == "none"
     assert [c.text for c in rows(measured(find(RADIAL), 0.25), CONDITIONS)[0]][-2] == "350 (25% of the time)"
+
+
+def test_the_angle_with_the_measured_wind_is_shown_and_disagreement_is_noted():
+    from dataclasses import replace
+    result = find(("parker_connection", {"wind_speed": 300, "wind_speed_max": 600}))
+    result = replace(result, events=tuple(replace(e, attributes=e.attributes | {
+        "parker_connection_with_measured_wind": 7.5, "parker_connection_measured_wind_agrees": False}) for e in result.events[:1]))
+    titles = [c.title for c in columns(result, CONDITIONS)]
+    row = [c.text for c in rows(result, CONDITIONS)[0]]
+    assert row[titles.index("Angle with the measured wind (deg)")] == "7.5"
+    assert "not with the measured wind" in row[-1]
+
+
+def test_an_event_that_any_wind_speed_gives_is_noted():
+    result = find(("parker_connection", {"wind_speed": 390, "wind_speed_max": 410}))
+    assert "any speed of the range" in rows(result, CONDITIONS)[0][-1].text

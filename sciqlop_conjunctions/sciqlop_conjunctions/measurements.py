@@ -7,8 +7,9 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
-from .engine import partner_prefix
-from .model import Event, SearchResult
+from .engine import Orbits, attribute_keys, partner_prefix
+from .model import Condition, Event, Search, SearchResult
+from .orbits import STEP
 
 SPEED_PRODUCTS: Mapping[str, str] = {
     "Earth": "OMNI_COHO1HR_MERGED_MAG_PLASMA/V",
@@ -88,17 +89,71 @@ def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed) -> tup
     return samples, warnings
 
 
-def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed) -> SearchResult:
-    """The same result, whose events also have the median speed measured at each spacecraft and the fraction measured."""
+def _event_times(event: Event) -> np.ndarray:
+    start, stop = event.start.timestamp(), event.stop.timestamp()
+    return np.linspace(start, stop, max(2, int((stop - start) / STEP) + 1))
+
+
+def _speeds(attributes: Mapping[str, Any], prefix: str) -> Optional[tuple[float, float]]:
+    """At the reference and at the partner; one stands for the other where it is not measured."""
+    known = [attributes.get(f"{start}_measured_wind_speed") for start in ("reference", f"{prefix}partner")]
+    if known == [None, None]:
+        return None
+    return known[0] or known[1], known[1] or known[0]
+
+
+def _confirmed(search: Search, event: Event, conditions: Mapping[str, Condition], orbits: Orbits) -> Event:
+    """The event, with the number each condition gives for the measured speeds, and whether it is within the limit."""
+    keys = attribute_keys(search, conditions)
+    found: dict[str, Any] = {}
+    for partner in event.partners:
+        prefix = partner_prefix(search, partner)
+        speeds = _speeds(event.attributes, prefix)
+        for use in search.conditions if speeds else ():
+            condition, limit = conditions[use.id], use.limit or conditions[use.id].default_limit
+            if condition.with_wind is None:
+                continue
+            numbers = condition.with_wind(orbits(search.reference), orbits(partner), _event_times(event), *speeds)
+            if np.isfinite(numbers).any():
+                best = numbers[np.nanargmax(limit.margin(numbers))]
+                closest = numbers[limit.best(numbers)] if limit.margin(best) >= 0 else best
+                found |= {f"{prefix}{keys[use.id]}_with_measured_wind": float(closest),
+                          f"{prefix}{keys[use.id]}_measured_wind_agrees": bool(limit.margin(best) >= 0)}
+    return replace(event, attributes=event.attributes | found)
+
+
+def _all_confirmed(search: Search, events: list[Event], conditions: Mapping[str, Condition], orbits: Orbits
+                   ) -> tuple[list[Event], list[str]]:
+    """An event that cannot be confirmed is kept as it is, for instance when the wind is slower than the spacecraft."""
+    done, problems = [], {}
+    for event in events:
+        try:
+            done.append(_confirmed(search, event, conditions, orbits))
+        except Exception as e:
+            done.append(event)
+            problems.setdefault(str(e), event)
+    return done, [f"{', '.join(event.partners)} on {event.start:%Y-%m-%d}: could not check with the measured wind: {problem}"
+                  for problem, event in problems.items()]
+
+
+def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed,
+                       conditions: Optional[Mapping[str, Condition]] = None,
+                       orbits: Optional[Orbits] = None) -> SearchResult:
+    """The same result, whose events also have the median speed measured at each spacecraft and the fraction measured.
+
+    With `conditions` and `orbits`, also what the conditions that depend on the wind give for these speeds."""
     looked_at = [_looked_at(result, event) for event in result.events]
     intervals: dict[str, list[Interval]] = {}
     for spacecraft in looked_at:
         for body, interval in spacecraft.values():
             intervals.setdefault(body, []).append(interval)
     samples, warnings = _download(intervals, fetch)
-    events = tuple(
+    events = [
         replace(event, attributes=event.attributes | {
             f"{prefix}_{name}": value for prefix, (body, interval) in spacecraft.items() if body in samples
             for name, value in _measured(samples[body], interval).items()})
-        for event, spacecraft in zip(result.events, looked_at))
-    return replace(result, events=events, warnings=(*result.warnings, *warnings))
+        for event, spacecraft in zip(result.events, looked_at)]
+    if conditions is not None and orbits is not None:
+        events, problems = _all_confirmed(result.search, events, conditions, orbits)
+        warnings += problems
+    return replace(result, events=tuple(events), warnings=(*result.warnings, *warnings))

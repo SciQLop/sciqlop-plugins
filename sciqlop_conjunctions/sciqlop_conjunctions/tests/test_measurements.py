@@ -123,3 +123,58 @@ def test_an_archive_that_ends_during_the_event_did_not_measure_it_all():
         return times, np.full(len(times), 400.0)
     a = with_measured_wind(result, fetch).events[0].attributes
     assert a["reference_measured_fraction"] == pytest.approx(0.5, abs=0.01)
+
+
+BY_ID = {c.id: c for c in BUILTIN}
+WIDE = {"wind_speed": 300, "wind_speed_max": 800}
+
+
+def confirmed(condition, speeds, **kwargs):
+    """The first event, looked at with the speed measured at each body."""
+    search = Search(name="s", reference="Earth", partners=("Solar Orbiter",), start="2024-01-01", stop="2024-12-01",
+                    conditions=[{"id": f"sciqlop_conjunctions.{condition}", "params": WIDE}])
+    result = engine.find(search, BY_ID, ORBITS.__getitem__)
+    fetch = lambda body, start, stop: hourly(lambda t: np.full(len(t), speeds[body]))(body, start, stop)
+    return with_measured_wind(result, fetch, BY_ID, ORBITS.__getitem__).events[0].attributes
+
+
+@pytest.mark.parametrize("condition", ["parker_connection", "same_plasma"])
+def test_the_measured_speed_gives_the_angle_of_a_search_at_that_speed(condition):
+    a = confirmed(condition, {"Earth": 450.0, "Solar Orbiter": 450.0})
+    alone = Search(name="s", reference="Earth", partners=("Solar Orbiter",), start="2024-01-01", stop="2024-12-01",
+                   conditions=[{"id": f"sciqlop_conjunctions.{condition}", "params": {"wind_speed": 450}}])
+    event, = engine.find(alone, BY_ID, ORBITS.__getitem__).events
+    assert a[f"{condition}_with_measured_wind"] == pytest.approx(event.attributes[f"{condition}_closest"], abs=0.01)
+    assert a[f"{condition}_measured_wind_agrees"] is True
+
+
+def test_each_spacecraft_has_its_own_spiral():
+    same = confirmed("parker_connection", {"Earth": 400.0, "Solar Orbiter": 400.0})
+    other = confirmed("parker_connection", {"Earth": 300.0, "Solar Orbiter": 800.0})
+    assert same["parker_connection_measured_wind_agrees"] is True
+    assert other["parker_connection_with_measured_wind"] > same["parker_connection_with_measured_wind"]
+
+
+def test_one_measured_spacecraft_is_enough_and_none_confirms_nothing():
+    nan = float("nan")
+    one = confirmed("parker_connection", {"Earth": 400.0, "Solar Orbiter": nan})
+    both = confirmed("parker_connection", {"Earth": 400.0, "Solar Orbiter": 400.0})
+    assert one["parker_connection_with_measured_wind"] == both["parker_connection_with_measured_wind"]
+    none = confirmed("parker_connection", {"Earth": nan, "Solar Orbiter": nan})
+    assert "parker_connection_with_measured_wind" not in none and "parker_connection_measured_wind_agrees" not in none
+
+
+def test_conditions_without_wind_are_not_confirmed():
+    result = find()
+    a = with_measured_wind(result, hourly(lambda t: 0 * t + 400), BY_ID, ORBITS.__getitem__).events[0].attributes
+    assert not any("agrees" in name for name in a)
+
+
+def test_an_event_that_cannot_be_confirmed_is_kept_with_a_warning():
+    result = find("same_plasma")
+
+    def orbits(body):
+        raise OSError("no more orbits")
+    after = with_measured_wind(result, hourly(lambda t: 0 * t + 400), BY_ID, orbits)
+    assert len(after.events) == len(result.events) and after.events[0].attributes["reference_measured_wind_speed"] == 400
+    assert any("no more orbits" in w for w in after.warnings) and len(after.warnings) == len(set(after.warnings))

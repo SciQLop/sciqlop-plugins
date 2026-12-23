@@ -137,5 +137,5 @@ def test_cancel_also_stops_the_calculation(c):
 
 def test_measured_wind_warnings_are_logged(c, caplog):
     with caplog.at_level(logging.WARNING):
-        result = c.with_measured_wind(c.find(search(c), orbits=ORBITS))
+        result = c.with_measured_wind(c.find(search(c), orbits=ORBITS), orbits=ORBITS)
     assert result.warnings and all(w in caplog.text for w in result.warnings)
