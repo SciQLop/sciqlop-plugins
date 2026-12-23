@@ -111,3 +111,24 @@ def test_cocat_keeps_every_attribute(cocat_project):
     event, = read(path)
     assert (event.start_time, event.stop_time) == (START, START + timedelta(days=5))
     assert {k: event.meta.get(k) for k in ATTRIBUTES} == ATTRIBUTES
+
+
+def test_only_events_that_overlap_one_of_the_catalog_are_kept(provider):
+    from sciqlop_conjunctions.api import ConjunctionsApi
+    from .test_api import ORBITS, Conditions, search
+    from sciqlop_conjunctions.conditions import BUILTIN
+    from SciQLop.user_api.catalogs import catalogs
+    c = ConjunctionsApi(Conditions(*BUILTIN))
+    every = c.find(search(c, stop="2027-01-01"), orbits=ORBITS).events
+    assert len(every) > 2
+    second = every[1]
+    catalogs.save("In memory//CMEs", [(second.stop - timedelta(minutes=1), second.stop + timedelta(days=1)),
+                                      (every[2].stop + timedelta(hours=1), every[2].stop + timedelta(hours=2))])
+    found = c.find(search(c, stop="2027-01-01", during="In memory//CMEs"), orbits=ORBITS)
+    assert [e.start for e in found.events] == [second.start]
+    assert "In memory//CMEs" in catalog.paths()
+
+
+def test_a_catalog_that_is_gone_is_named(provider):
+    with pytest.raises(ConjunctionError, match="no catalog named 'In memory//gone'"):
+        catalog.intervals("In memory//gone")

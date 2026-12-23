@@ -232,3 +232,13 @@ def test_the_notes_of_an_event_make_a_sentence():
     best = datetime.fromisoformat(event.attributes["radial_alignment_closest_time"])
     assert about(event) == f"Best match on {best:%Y-%m-%d} at {best:%H:%M} UTC."
     assert about(with_wind(False).events[0]).endswith(" UTC. Does not hold with the measured wind; prediction.")
+
+
+def test_a_search_during_a_catalog_says_so():
+    from sciqlop_conjunctions.presentation import default_name, search_text
+    result = find(RADIAL, during="Catalogs (cocat-rs)//My catalogues//CMEs")
+    assert search_text(result.search, CONDITIONS).endswith(": radially aligned, during CMEs")
+    assert default_name(result.search, CONDITIONS).endswith(" - radially aligned, during CMEs")
+    from dataclasses import replace
+    line, = closest_approaches(replace(result, events=()), CONDITIONS)
+    assert line.endswith("holds at times, but never during an event of CMEs")

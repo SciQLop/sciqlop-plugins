@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDateTimeEdit, 
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
+from . import catalog
 from .conditions import RADIAL_ALIGNMENT
 from .model import Condition, ConditionUse, InvalidSearch, Limit, Search
 from .orbits import unknown_body
@@ -110,6 +111,32 @@ def _choices(values: list[tuple[str, Any]], default: Any) -> QComboBox:
         combo.addItem(text, value)
     _choose(combo, values, default)
     return combo
+
+
+class _CatalogBox(QComboBox):
+    """The catalogs SciQLop knows when it is opened."""
+
+    def __init__(self):
+        super().__init__()
+        self.setAccessibleName("Only during")
+        self.setToolTip("Keeps only the conjunctions that overlap an event of this catalog, such as a list of CMEs, "
+                        "at the time the reference sees them")
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.choose(None)
+
+    def _offer(self, paths: list[str], chosen: Optional[str]) -> None:
+        self.clear()
+        self.addItem("Any time", None)
+        for path in dict.fromkeys([*paths, *([chosen] if chosen else [])]):
+            self.addItem(" / ".join(path.split("//")[1:]), path)
+        self.setCurrentIndex(max(0, self.findData(chosen)) if chosen else 0)
+
+    def choose(self, path: Optional[str]) -> None:
+        self._offer([], path)
+
+    def showPopup(self) -> None:
+        self._offer(catalog.paths(), self.currentData())
+        super().showPopup()
 
 
 class _Field:
@@ -375,6 +402,7 @@ class SearchForm(QWidget):
         self.match.addItem("with any of the partners", "any")
         self.match.addItem("with all the partners at once", "all")
         self.start, self.stop = _moment("From"), _moment("To")
+        self.during = _steady(_CatalogBox())
         self.merge_gap = _hours("Join events closer than", "Two events separated by less than this become one")
         self.min_duration = _hours("Ignore events shorter than", "Events shorter than this are left out")
         self.measured_wind = QCheckBox("Look up the measured solar wind speed")
@@ -407,6 +435,7 @@ class SearchForm(QWidget):
         who.addRow("From (UTC)", self.start)
         who.addRow("To (UTC)", self.stop)
         who.addRow("", self.all_dates)
+        who.addRow("Only during", self.during)
         events = QFormLayout()
         events.addRow("Join events closer than", self.merge_gap)
         events.addRow("Ignore events shorter than", self.min_duration)
@@ -460,6 +489,7 @@ class SearchForm(QWidget):
             self.partners.add(partner)
         self.match.setCurrentIndex(self.match.findData(search.match))
         self.set_period(search.start, search.stop)
+        self.during.choose(search.during)
         self.merge_gap.setValue(search.merge_gap / _HOUR)
         self.min_duration.setValue(search.min_duration / _HOUR)
         for box in list(self.conditions):
@@ -515,6 +545,7 @@ class SearchForm(QWidget):
             return Search(name="search", reference=_known_name(reference, self._bodies) or reference,
                           partners=self.partners.names(), start=_to_datetime(self.start), stop=_to_datetime(self.stop), match=self.match.currentData(),
                           conditions=[box.use() for box in self.conditions],
-                          merge_gap=self.merge_gap.value() * _HOUR, min_duration=self.min_duration.value() * _HOUR)
+                          merge_gap=self.merge_gap.value() * _HOUR, min_duration=self.min_duration.value() * _HOUR,
+                          during=self.during.currentData())
         except ValidationError as e:
             raise InvalidSearch(explain(e, Search)) from e

@@ -104,6 +104,8 @@ class Search(_Data):
     conditions: tuple[ConditionUse, ...] = Field(min_length=1)
     merge_gap: float = Field(0.0, ge=0)
     min_duration: float = Field(0.0, ge=0)
+    during: Optional[str] = None
+    """The path of a SciQLop catalog: only what overlaps one of its events, as the reference sees it, is kept."""
 
     @model_validator(mode="after")
     def _is_consistent(self):

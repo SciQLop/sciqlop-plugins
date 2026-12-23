@@ -934,3 +934,34 @@ def test_examples_wait_for_the_orbits(qtbot, api, monkeypatch):
     qtbot.addWidget(p)
     p.show()
     assert p.results.examples == []
+
+
+def test_a_search_can_be_limited_to_the_events_of_a_catalog(qtbot, panel, monkeypatch):
+    from sciqlop_conjunctions import catalog
+    known = ["Provider//Mine//CMEs"]
+    monkeypatch.setattr(catalog, "paths", lambda: known)
+    monkeypatch.setattr(catalog, "intervals", lambda path: [(0.0, 1.0)])
+    fill(panel)
+    during = panel.form.during
+    assert panel.form.search().during is None
+    during.showPopup()
+    during.hidePopup()
+    assert [during.itemText(i) for i in range(during.count())] == ["Any time", "Mine / CMEs"]
+    during.setCurrentIndex(1)
+    assert panel.form.search().during == "Provider//Mine//CMEs"
+    known.append("Provider//Mine//Another")
+    during.showPopup()
+    during.hidePopup()
+    assert during.count() == 3 and panel.form.search().during == "Provider//Mine//CMEs"
+    search(qtbot, panel)
+    assert panel.results.result.events == ()
+
+
+def test_a_recent_search_brings_back_its_catalog(panel):
+    from sciqlop_conjunctions.model import Search
+    fill(panel)
+    asked = Search.model_validate({**panel.form.search().model_dump(), "during": "Provider//Mine//CMEs"})
+    panel.form.show_search(asked)
+    assert panel.form.search().during == "Provider//Mine//CMEs"
+    panel.form.show_search(asked.model_copy(update={"during": None}))
+    assert panel.form.search().during is None

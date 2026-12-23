@@ -69,9 +69,17 @@ def _partners_text(search: Search) -> str:
     return ", ".join(search.partners) if len(search.partners) <= 3 else f"{len(search.partners)} others"
 
 
+def _during_text(search: Search) -> str:
+    return f", during {_catalog_name(search)}" if search.during else ""
+
+
+def _catalog_name(search: Search) -> str:
+    return search.during.rsplit("//", 1)[-1]
+
+
 def default_name(search: Search, conditions: Conditions) -> str:
     labels = ", ".join(conditions[use.id].label.lower() for use in search.conditions)
-    return f"{search.reference} with {_partners_text(search)} - {labels}".replace("/", "-")
+    return f"{search.reference} with {_partners_text(search)} - {labels}{_during_text(search)}".replace("/", "-")
 
 
 def _range_columns(condition: Condition, key: str, events: tuple[Event, ...], prefix: str) -> list[Column]:
@@ -220,7 +228,7 @@ def as_text(titles: list[str], cells: list[list[Cell]]) -> str:
 def search_text(search: Search, conditions: Conditions) -> str:
     known = {use.id: conditions[use.id].label.lower() for use in search.conditions if use.id in conditions}
     labels = ", ".join(known.get(use.id, use.id) for use in search.conditions)
-    return (f"{search.reference} with {_partners_text(search)}, {search.start:%Y-%m-%d} to {search.stop:%Y-%m-%d}: {labels}")
+    return (f"{search.reference} with {_partners_text(search)}, {search.start:%Y-%m-%d} to {search.stop:%Y-%m-%d}: {labels}{_during_text(search)}")
 
 
 def summary(result: SearchResult) -> str:
@@ -231,9 +239,10 @@ def summary(result: SearchResult) -> str:
 def _why_none(search: Search) -> str:
     """What is missing when each condition holds at times and yet nothing was found."""
     alone = len(search.conditions) == 1 and (search.match == "any" or len(search.partners) == 1)
-    if alone:
-        return "but never for long enough"
-    return "but never at the same time as the rest" + (" for long enough" if search.min_duration else "")
+    reasons = [*([] if alone else ["at the same time as the rest"]),
+               *(["for long enough"] if search.min_duration or (alone and not search.during) else []),
+               *([f"during an event of {_catalog_name(search)}"] if search.during else [])]
+    return "but never " + " ".join(reasons)
 
 
 def _closest_approach(search: Search, condition: Condition, limit: Limit, partner: str,
