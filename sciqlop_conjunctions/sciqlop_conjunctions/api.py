@@ -49,6 +49,14 @@ def _after_each_chunk(expected: int, progress: Optional[Callable[[float], None]]
     return on_chunk
 
 
+def _logged(warnings: tuple[str, ...], source: engine.Orbits) -> tuple[str, ...]:
+    """The search's warnings and those of the source of orbits, once logged."""
+    every = (*warnings, *getattr(source, "warnings", ()))
+    for warning in every:
+        log.warning(warning)
+    return every
+
+
 def _variable(condition: Condition, times: np.ndarray, numbers: np.ndarray) -> SpeasyVariable:
     from speasy.core.data_containers import DataContainer, VariableTimeAxis
     from speasy.products.variable import SpeasyVariable
@@ -124,9 +132,7 @@ class ConjunctionsApi:
         source = _mock_source(orbits) if orbits is not None else ThreeDViewOrbits(
             on_chunk=_after_each_chunk(_expected_chunks(search), progress, cancel))
         result = engine.find(search, self._by_id(), source)
-        result = dataclasses.replace(result, warnings=(*result.warnings, *getattr(source, "warnings", ())))
-        for warning in result.warnings:
-            log.warning(warning)
+        result = dataclasses.replace(result, warnings=_logged(result.warnings, source))
         if progress is not None:
             progress(1.0)
         return result
@@ -135,5 +141,7 @@ class ConjunctionsApi:
         """Each condition's number against time, by partner then condition id: shows why an event was found or not."""
         source = _mock_source(orbits) if orbits is not None else ThreeDViewOrbits()
         by_id = self._by_id()
+        curves, warnings = engine.values(search, by_id, source)
+        _logged(warnings, source)
         return {partner: {id: _variable(by_id[id], *numbers) for id, numbers in by_condition.items()}
-                for partner, by_condition in engine.values(search, by_id, source).items()}
+                for partner, by_condition in curves.items()}

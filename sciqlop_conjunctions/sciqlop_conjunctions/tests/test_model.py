@@ -24,13 +24,14 @@ def test_times_without_zone_are_utc_and_others_are_converted():
 @pytest.mark.parametrize("change", [
     {"stop": "2023-01-01"}, {"partners": []}, {"partners": ["Earth", "Earth"]}, {"partners": ["JUICE"]},
     {"conditions": []}, {"conditions": OK["conditions"] * 2}, {"merge_gap": -1}, {"min_duration": -1},
-    {"name": ""}, {"name": "a//b"}, {"name": "JUICE/Earth"}, {"match": "some"}, {"stpe": 60}])
+    {"name": ""}, {"name": "a//b"}, {"name": "JUICE/Earth"}, {"match": "some"}, {"stpe": 60},
+    {"merge_gap": float("nan")}, {"min_duration": float("inf")}])
 def test_bad_searches_are_refused(change):
     with pytest.raises(ValidationError):
         Search(**{**OK, **change})
 
 
-@pytest.mark.parametrize("bad", [{}, {"min": 2, "max": 1}])
+@pytest.mark.parametrize("bad", [{}, {"min": 2, "max": 1}, {"max": float("nan")}, {"min": float("-inf")}])
 def test_limit_needs_a_bound_in_order(bad):
     with pytest.raises(ValidationError):
         Limit(**bad)

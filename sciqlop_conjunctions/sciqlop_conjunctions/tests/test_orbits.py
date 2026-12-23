@@ -173,3 +173,19 @@ def test_3dview_unavailable_is_said_plainly(monkeypatch, flat):
     monkeypatch.setattr(speasy.inventories, "flat_inventories", flat)
     with pytest.raises(ConjunctionError, match="3DView.*update_inventories"):
         bodies_3dview()
+
+
+BODIES = ("Parker Solar Probe", "Solar Orbiter", "SOHO", "BepiColombo", "Stereo-A", "Stereo-B", "JUICE", "Polar", "Sun")
+
+
+@pytest.mark.parametrize("typed, first_hint", [
+    ("PSP", "Parker Solar Probe"), ("Parker", "Parker Solar Probe"), ("Bepi", "BepiColombo"), ("SolO", "Solar Orbiter"),
+    ("STA", "Stereo-A"), ("Sohoo", "SOHO")])
+def test_usual_short_names_suggest_the_full_one(typed, first_hint):
+    with pytest.raises(InvalidSearch, match=f"did you mean {first_hint}"):
+        ThreeDViewOrbits(FakeServer(), {b: (0, 1) for b in BODIES})(typed)
+
+
+def test_a_name_like_nothing_known_points_to_the_list():
+    with pytest.raises(InvalidSearch, match=r"bodies\(\)"):
+        ThreeDViewOrbits(FakeServer(), {b: (0, 1) for b in BODIES})("Xylophone")

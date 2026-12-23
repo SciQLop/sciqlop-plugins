@@ -114,3 +114,10 @@ def test_values_are_speasy_variables(c):
     assert v.shape == (145, 1) and v.unit == "deg" and v.name == "Angle"
     assert v.time[0] == np.datetime64("2024-01-01T00:00:00")
     assert v.values[0, 0] == pytest.approx(np.degrees(1))
+
+
+def test_values_log_coarse_orbits(c, server, caplog):
+    server.step = 3600.0
+    with caplog.at_level(logging.WARNING):
+        c.values(search(c, stop="2024-02-01"))
+    assert "60 min" in caplog.text

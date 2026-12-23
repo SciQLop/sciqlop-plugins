@@ -1,10 +1,12 @@
 """Where spacecraft are: from 3DView, or on made-up circular orbits."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from difflib import get_close_matches
 from functools import partial
+from os.path import commonprefix
 from typing import Callable, Iterable, Mapping, Optional
 
 import numpy as np
@@ -85,10 +87,37 @@ def _simplified(name: str) -> str:
     return "".join(c for c in name.lower() if c.isalnum())
 
 
-def _unknown_body(name: str, known: Iterable[str]) -> InvalidSearch:
+def _words_left(short: str, words: list[str]) -> Optional[int]:
+    """How many words an abbreviation leaves out at the end, or None if it isn't one.
+
+    An abbreviation is made of the beginnings of the first words: PSP, SolO and Parker are."""
+    if not short:
+        return len(words)
+    if not words:
+        return None
+    starts = range(1, len(commonprefix([short, words[0]])) + 1)
+    left = [n for n in (_words_left(short[i:], words[1:]) for i in starts) if n is not None]
+    return min(left, default=None)
+
+
+def _abbreviated_by(short: str, known: Iterable[str]) -> list[str]:
+    left = {name: _words_left(short, re.findall(r"[a-z0-9]+", name.lower())) for name in known}
+    return sorted((name for name, n in left.items() if n is not None), key=left.get)
+
+
+def _hints(name: str, known: Iterable[str]) -> list[str]:
+    """Known names it may stand for, the most likely first."""
     by_simplified = {_simplified(k): k for k in known}
-    close = [by_simplified[s] for s in get_close_matches(_simplified(name), by_simplified, n=3)]
-    hint = f"did you mean {' or '.join(close)}?" if close else "see bodies() for the ones it has"
+    short = _simplified(name)
+    if short in by_simplified:
+        return [by_simplified[short]]
+    close = (by_simplified[s] for s in get_close_matches(short, by_simplified, n=3))
+    return list(dict.fromkeys((*_abbreviated_by(short, known), *close)))[:3] if short else []
+
+
+def _unknown_body(name: str, known: Iterable[str]) -> InvalidSearch:
+    hints = _hints(name, known)
+    hint = f"did you mean {' or '.join(hints)}?" if hints else "see bodies() for the ones it has"
     return InvalidSearch(f"3DView has no spacecraft or body named {name!r}: {hint}")
 
 

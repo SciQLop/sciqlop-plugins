@@ -100,15 +100,15 @@ def _evaluate_all(checks: list[_Check], reference: OrbitLike, partner: OrbitLike
     return [_evaluate(check, reference, partner, times) for check in checks]
 
 
-def _evaluate_partners(search: Search, checks: list[_Check], orbits: Mapping[str, OrbitLike], times: np.ndarray
-                       ) -> tuple[dict[str, list[Evaluation]], list[OrbitError]]:
-    """The evaluations of each partner, and the errors of those without an orbit. Raises when nothing can be found."""
+def _evaluate_partners(search: Search, checks: list[_Check], orbits: Mapping[str, OrbitLike], times: np.ndarray,
+                       all_needed: bool) -> tuple[dict[str, list[Evaluation]], list[OrbitError]]:
+    """The evaluations of each partner, and the errors of those without an orbit. Raises when too few are left."""
     evaluations, errors = {}, []
     for partner in search.partners:
         try:
             evaluations[partner] = _evaluate_all(checks, orbits[search.reference], orbits[partner], times)
         except OrbitError as e:
-            if e.body != partner or search.match == "all":
+            if e.body != partner or all_needed:
                 raise
             errors.append(e)
     if not evaluations:
@@ -160,12 +160,19 @@ def _end_of_day(now: datetime) -> datetime:
     return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
 
 
+def _has_gap(evaluations: Mapping[str, list[Evaluation]], times: np.ndarray, span: Span) -> bool:
+    """Whether a number is unknown somewhere in the span, which merging can put there."""
+    inside = (times >= span.start) & (times <= span.stop)
+    return any(bool(np.isnan(e.value[inside]).any()) for its in evaluations.values() for e in its)
+
+
 def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[Evaluation]], times: np.ndarray,
            span: Span, known_until: datetime) -> Event:
     partners = tuple(evaluations)
     attributes: dict[str, Any] = {
         "search": search.name, "reference": search.reference, "partners": ", ".join(partners),
-        "truncated": span.cut_start or span.cut_stop, "predicted": _datetime(span.stop) > known_until}
+        "truncated": span.cut_start or span.cut_stop, "has_gap": _has_gap(evaluations, times, span),
+        "predicted": _datetime(span.stop) > known_until}
     for check in checks:
         attributes |= {f"{check.key}_{name}": value for name, value in check.params.model_dump(mode="json").items()}
     for partner, its_evaluations in evaluations.items():
@@ -183,9 +190,10 @@ def _events(search: Search, checks: list[_Check], evaluations: Mapping[str, list
     return [_event(search, checks, evaluations, times, span, known_until) for span in spans]
 
 
-def _missing_orbit_warnings(orbits: Mapping[str, _Recorded]) -> list[str]:
-    return [f"{body}: no orbit from {_datetime(s.start):%Y-%m-%d} to {_datetime(s.stop):%Y-%m-%d}"
-            for body, orbit in orbits.items() for s in _joined(orbit.missing)]
+def _warnings(errors: list[OrbitError], orbits: Mapping[str, _Recorded]) -> tuple[str, ...]:
+    missing = (f"{body}: no orbit from {_datetime(s.start):%Y-%m-%d} to {_datetime(s.stop):%Y-%m-%d}"
+               for body, orbit in orbits.items() for s in _joined(orbit.missing))
+    return *map(str, errors), *missing
 
 
 def _joined(spans: list[Span]) -> list[Span]:
@@ -197,29 +205,34 @@ def _joined(spans: list[Span]) -> list[Span]:
     return joined
 
 
+def _recorded(search: Search, orbits: Orbits) -> dict[str, _Recorded]:
+    return {body: _Recorded(orbits(body)) for body in (search.reference, *search.partners)}
+
+
 def find(search: Search, conditions: Mapping[str, Condition], orbits: Orbits,
          now: Optional[datetime] = None) -> SearchResult:
     """The intervals when the search's conditions hold. `conditions` are keyed by id; `orbits` gives a body's orbit."""
     checks = _checks(search, conditions)
-    recorded = {body: _Recorded(orbits(body)) for body in (search.reference, *search.partners)}
-    times = _times(search)
-    evaluations, errors = _evaluate_partners(search, checks, recorded, times)
+    recorded, times = _recorded(search, orbits), _times(search)
+    evaluations, errors = _evaluate_partners(search, checks, recorded, times, all_needed=search.match == "all")
     groups = [evaluations] if search.match == "all" else [{p: e} for p, e in evaluations.items()]
     known_until = _end_of_day(now or datetime.now(timezone.utc))
     events = [event for group in groups for event in _events(search, checks, group, times, known_until)]
     return SearchResult(search=search, events=tuple(sorted(events, key=lambda e: e.start)),
-                        warnings=(*map(str, errors), *_missing_orbit_warnings(recorded)),
+                        warnings=_warnings(errors, recorded),
                         failed=tuple(e.body for e in errors))
 
 
-def values(search: Search, conditions: Mapping[str, Condition], orbits: Orbits
-           ) -> dict[str, dict[str, tuple[np.ndarray, np.ndarray]]]:
-    """Each condition's number against time, by partner then condition id."""
-    checks, times = _checks(search, conditions), _times(search)
-    by_body = {body: orbits(body) for body in (search.reference, *search.partners)}
+Curves = dict[str, dict[str, tuple[np.ndarray, np.ndarray]]]
 
-    def of_partner(partner: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-        evaluations = _evaluate_all(checks, by_body[search.reference], by_body[partner], times)
-        return {check.condition.id: (times, e.value) for check, e in zip(checks, evaluations)}
 
-    return {partner: of_partner(partner) for partner in search.partners}
+def values(search: Search, conditions: Mapping[str, Condition], orbits: Orbits) -> tuple[Curves, tuple[str, ...]]:
+    """Each condition's number against time, by partner then condition id, and the warnings.
+
+    A partner without an orbit is left out, even when the search needs them all: the others are still worth seeing."""
+    checks = _checks(search, conditions)
+    recorded, times = _recorded(search, orbits), _times(search)
+    evaluations, errors = _evaluate_partners(search, checks, recorded, times, all_needed=False)
+    curves = {partner: {check.condition.id: (times, e.value) for check, e in zip(checks, its)}
+              for partner, its in evaluations.items()}
+    return curves, _warnings(errors, recorded)

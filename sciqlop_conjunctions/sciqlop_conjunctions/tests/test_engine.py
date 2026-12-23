@@ -67,7 +67,7 @@ def test_radial_events_and_attributes():
     assert event.partners == ("A",)
     closest, when = event.attributes.pop("radial_alignment_closest"), event.attributes.pop("radial_alignment_closest_time")
     assert closest < 0.01 and when.endswith("Z") and day_of(when) == pytest.approx(167.969, abs=0.01)
-    assert event.attributes == {"search": "s", "reference": "R", "partners": "A", "truncated": False, "predicted": True}
+    assert event.attributes == {"search": "s", "reference": "R", "partners": "A", "truncated": False, "has_gap": False, "predicted": True}
 
 
 def test_plasma_events_carry_the_partner_interval():
@@ -116,6 +116,7 @@ def test_merge_gap_then_min_duration():
     assert len(run(orbits=orbits).events) == 2
     merged, = run(orbits=orbits, merge_gap=DAY).events
     assert (day_of(merged.start), day_of(merged.stop)) == pytest.approx((165.194, 170.743), abs=0.01)
+    assert merged.attributes["has_gap"] is True and merged.attributes["truncated"] is False
     longest, = run(orbits=orbits, min_duration=2 * DAY).events
     assert day_of(longest.start) == pytest.approx(167.5, abs=0.01)
     assert len(run(orbits=orbits, merge_gap=DAY, min_duration=5 * DAY).events) == 1
@@ -174,7 +175,8 @@ def test_complete_orbits_give_no_warning():
 
 @pytest.mark.parametrize("bad, named", [
     ({"id": "sciqlop_conjunctions.nope"}, "nope"), (use(PLASMA, wnid_speed=3), "wnid_speed"),
-    (use(PLASMA, wind_speed=-1), "wind_speed")])
+    (use(PLASMA, wind_speed=-1), "wind_speed"),
+    (use(PLASMA, wind_speed=float("inf")), "wind_speed")])
 def test_bad_search_is_refused_before_any_orbit(bad, named):
     def untouched(body):
         raise AssertionError("asked for an orbit")
@@ -234,7 +236,8 @@ def test_ten_years_of_one_pair_stay_fast():
 
 def test_values_gives_each_number_against_time():
     s = search(use(), use(PLASMA), partners=("A", "B"), days=10)
-    numbers = values(s, CONDITIONS, ORBITS.__getitem__)
+    numbers, warnings = values(s, CONDITIONS, ORBITS.__getitem__)
+    assert warnings == ()
     assert {p: set(n) for p, n in numbers.items()} == {"A": {RADIAL, PLASMA}, "B": {RADIAL, PLASMA}}
     times, angle = numbers["A"][RADIAL]
     assert len(times) == 10 * 144 + 1 and times[0] == T0 and times[-1] == T0 + 10 * DAY
@@ -261,3 +264,18 @@ def test_the_sun_has_no_direction(condition):
     for pair in (dict(partners=("Sun",)), dict(reference="Sun")):
         with pytest.raises(InvalidSearch, match="Sun"):
             run(use(condition), orbits=orbits, **pair)
+
+
+@pytest.mark.parametrize("match", ["any", "all"])
+def test_values_of_the_other_partners_survive_a_failed_one(match):
+    s = search(partners=("B", "A"), days=10, match=match)
+    numbers, warnings = values(s, CONDITIONS, {**ORBITS, "B": broken("B")}.__getitem__)
+    assert set(numbers) == {"A"}
+    assert len(warnings) == 1 and "B" in warnings[0] and "server is down" in warnings[0]
+
+
+def test_values_warn_about_missing_orbits_and_need_one_partner():
+    _, warnings = values(search(days=30), CONDITIONS, {**ORBITS, "A": holed(ORBITS["A"], 10, 20)}.__getitem__)
+    assert warnings == ("A: no orbit from 2024-01-11 to 2024-01-20",)
+    with pytest.raises(OrbitError, match="A"):
+        values(search(), CONDITIONS, {**ORBITS, "A": broken("A")}.__getitem__)

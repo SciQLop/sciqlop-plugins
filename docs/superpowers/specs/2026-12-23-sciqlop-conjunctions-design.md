@@ -193,6 +193,7 @@ Each event is the reference's interval, with these attributes:
 | `partner_start`, `partner_stop` | The matching interval at the partner, for conditions with a delay |
 | `<condition>_<param>` | The parameters used, such as the wind speed |
 | `truncated` | True if the event is cut |
+| `has_gap` | True if an orbit is missing somewhere inside the event, which `merge_gap` can cause |
 | `predicted` | True if the event ends after the day of the search: it relies on a predicted orbit |
 | `search` | Name of the search |
 
