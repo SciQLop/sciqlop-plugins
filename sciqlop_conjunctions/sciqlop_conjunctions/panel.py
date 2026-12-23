@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone
 from typing import Optional
 
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
@@ -9,6 +10,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QPushBu
 
 from .api import ConjunctionsApi
 from .background import Task
+from .examples import Example, examples
 from .form import SearchForm
 from .history import History, Remembered
 from .model import ConjunctionError, InvalidSearch, Search, SearchResult
@@ -50,6 +52,7 @@ class ConjunctionsPanel(QWidget):
         self.cancel_button = QPushButton("Cancel")
         self.cancel_button.clicked.connect(self._cancel)
         self.results = ResultsView()
+        self.results.tried.connect(self._try)
         self._lay_out()
         self._say("")
         self.retry_button.hide()
@@ -98,6 +101,7 @@ class ConjunctionsPanel(QWidget):
         self._has_bodies = True
         self.retry_button.hide()
         self._say("")
+        self.results.offer(examples(datetime.now(timezone.utc)))
         for last in self._history.all()[:1]:
             self._show_again(last)
 
@@ -111,6 +115,11 @@ class ConjunctionsPanel(QWidget):
     def _show_again(self, asked: Remembered) -> None:
         self.form.measured_wind.setChecked(asked.measured_wind)
         self.form.show_search(asked.search)
+
+    def _try(self, example: Example) -> None:
+        if not self.searching:
+            self._show_again(Remembered(search=example.search, measured_wind=example.measured_wind))
+            self._find()
 
     def _remember(self, search: Search) -> None:
         self._history.remember(Remembered(search=search, measured_wind=self.form.measured_wind.isChecked()))

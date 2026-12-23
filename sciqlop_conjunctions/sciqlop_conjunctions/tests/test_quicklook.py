@@ -1,0 +1,135 @@
+"""What is plotted of an event, and how it gets into a plot panel."""
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from sciqlop_conjunctions import plot_panels
+from sciqlop_conjunctions.places import Place
+from sciqlop_conjunctions.quicklook import PRODUCTS, quicklook, without_data
+
+T = datetime(2022, 3, 8, tzinfo=timezone.utc).timestamp()
+DAY = 86400.0
+
+
+def place(body, distance=1.0, delay=0.0):
+    return Place(body, T + delay, 0.0, 0.0, distance)
+
+
+def everything(product, start, stop):
+    return True
+
+
+def test_each_quantity_has_a_row_per_spacecraft_in_the_order_of_the_event():
+    rows = quicklook([place("Earth"), place("Solar Orbiter", 0.5)], T, T + DAY, everything)
+    assert [(r.body, r.quantity) for r in rows] == [
+        ("Earth", "B"), ("Solar Orbiter", "B"), ("Earth", "V"), ("Solar Orbiter", "V"), ("Earth", "N"), ("Solar Orbiter", "N")]
+    assert rows[1].products == ("SOLO_L2_MAG-RTN-NORMAL-1-MINUTE/B_RTN",) and rows[1].unit == "nT"
+    assert all(r.delay == 0 for r in rows)
+
+
+def test_a_partner_that_sees_the_plasma_later_is_shifted():
+    rows = quicklook([place("Parker Solar Probe", 0.1), place("Solar Orbiter", 1.0, 3.8 * DAY)], T, T + DAY, everything)
+    assert {r.body: r.delay for r in rows} == {"Parker Solar Probe": 0, "Solar Orbiter": pytest.approx(3.8 * DAY)}
+
+
+def test_the_shift_is_in_whole_minutes_to_be_readable():
+    rows = quicklook([place("Earth"), place("Solar Orbiter", 0.5, 7234.88)], T, T + DAY, everything)
+    assert rows[1].delay == 7260
+
+
+def test_the_products_must_cover_the_time_the_spacecraft_sees_the_event():
+    asked = []
+
+    def covers(product, start, stop):
+        asked.append((product, start, stop))
+        return product.startswith("OMNI_COHO1HR")
+    rows = quicklook([place("Earth"), place("Solar Orbiter", 0.5, -DAY)], T, T + DAY, covers)
+    assert [r.body for r in rows] == ["Earth"] * 3 and all("COHO1HR" in p for r in rows for p in r.products)
+    assert {(start, stop) for product, start, stop in asked if product.startswith("SOLO")} == {(T - DAY, T)}
+    assert without_data([place("Earth"), place("Solar Orbiter", 0.5, -DAY)], rows) == ["Solar Orbiter"]
+
+
+@pytest.mark.parametrize("distance, dataset", [(0.1, "SPI"), (0.6, "COHO1HR")])
+def test_parkers_wind_comes_from_its_own_instrument_only_close_to_the_sun(distance, dataset):
+    rows = quicklook([place("Parker Solar Probe", distance)], T, T + DAY, everything)
+    assert all(dataset in r.products[0] for r in rows if r.quantity != "B")
+
+
+def test_a_spacecraft_without_known_products_has_no_row():
+    seen = [place("JUICE"), place("Earth")]
+    rows = quicklook(seen, T, T + DAY, everything)
+    assert {r.body for r in rows} == {"Earth"} and without_data(seen, rows) == ["JUICE"]
+
+
+class FakePlot:
+    def set_axis_label(self, axis, label, unit=None):
+        self.label = axis, label, unit
+
+
+class FakePanel:
+    zoom_limit_seconds = 86400.0
+
+    def __init__(self, name):
+        self.name, self.plots, self.drawn = name, [], []
+
+    def plot_product(self, product, plot_index=-1, **options):
+        if plot_index == -1:
+            self.plots.append(FakePlot())
+        self.drawn.append((product, plot_index, options))
+        return self.plots[plot_index], None
+
+
+@pytest.fixture
+def panels(monkeypatch):
+    from SciQLop.user_api import plot
+    made = []
+    monkeypatch.setattr(plot, "create_plot_panel", lambda name=None: made.append(FakePanel(name)) or made[-1])
+    monkeypatch.setattr(plot_panels, "_paths", lambda products: {p: ["speasy", "cda", p] for p in products})
+    monkeypatch.setattr(plot_panels, "_covers", everything)
+    return made
+
+
+def test_the_rows_become_plots_with_the_names_on_the_axes(panels):
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + 2 * DAY))
+    missing = plot_panels.show_data("Earth - Solar Orbiter", [place("Earth"), place("Solar Orbiter", 0.5, DAY), place("JUICE")], start, stop)
+    panel, = panels
+    assert panel.name == "Earth - Solar Orbiter" and missing == ["JUICE"]
+    assert [p.label for p in panel.plots[:2]] == [("y", "Earth\nB", "nT"), ("y", "Solar Orbiter\nB", "nT")]
+    earth = [d for d in panel.drawn if "BX_GSE" in d[0][2] or "BY_GSE" in d[0][2]]
+    assert [index for _, index, _ in earth] == [-1, 0]
+    assert all(options == ({"time_offset": DAY} if "SOLO" in path[2] else {}) for path, _, options in panel.drawn)
+    assert panel.time_range.start() < T and panel.zoom_limit_seconds > 2 * DAY
+
+
+def test_nothing_to_plot_opens_no_panel(panels):
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
+    assert plot_panels.show_data("x", [place("JUICE")], start, stop) == ["JUICE"] and panels == []
+
+
+def test_paths_are_those_of_the_products_tree(monkeypatch):
+    import speasy
+    from speasy.core.inventory.indexes import ParameterIndex, SpeasyIndex
+    parameter = ParameterIndex(name="B", provider="cda", uid="SET/B", meta={"name": "B"})
+    dataset = SpeasyIndex(name="SET", provider="cda", uid="SET", meta={"b": parameter})
+    tree = SimpleNamespace(cda=SpeasyIndex(name="cda", provider="cda", uid="cda", meta={"Mission": SimpleNamespace(SET=dataset)}))
+    monkeypatch.setattr(speasy.inventories, "tree", tree)
+    assert plot_panels._paths({"SET/B"}) == {"SET/B": ["speasy", "cda", "Mission", "SET", "B"]}
+
+
+def test_a_product_covers_the_times_of_its_archive(monkeypatch):
+    import speasy
+    index = SimpleNamespace(start_date="2022-01-01T00:00:00Z", stop_date="2022-06-01T00:00:00.500Z")
+    monkeypatch.setattr(speasy.inventories, "flat_inventories", SimpleNamespace(cda=SimpleNamespace(parameters={"SET/B": index})))
+    assert plot_panels._covers("SET/B", T, T + DAY)
+    assert not plot_panels._covers("SET/B", T - 400 * DAY, T - 399 * DAY) and not plot_panels._covers("SET/B", T + 400 * DAY, T + 401 * DAY)
+    assert not plot_panels._covers("other", T, T + DAY)
+
+
+@pytest.mark.live
+def test_every_product_exists():
+    import speasy
+    known = speasy.inventories.flat_inventories.cda.parameters
+    wanted = {p for sources in PRODUCTS.values() for its in sources.values() for s in its for p in s.products}
+    assert [p for p in wanted if p not in known] == []
+    assert set(plot_panels._paths(wanted)) == wanted

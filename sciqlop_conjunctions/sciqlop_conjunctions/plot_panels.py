@@ -1,10 +1,15 @@
-"""Shows a time in SciQLop's plot panels."""
+"""Shows a time, or the data of an event, in SciQLop's plot panels."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Iterable, Optional
+
+from .orbits import epoch
+from .places import Place
+from .quicklook import Row, quicklook, without_data
 
 _MARGIN = 0.15  # of the event, on each side
+_SHORT = {"Parker Solar Probe": "Parker"}  # to fit along an axis
 
 
 def names() -> list[str]:
@@ -12,14 +17,64 @@ def names() -> list[str]:
     return plot.list_plot_panels()
 
 
-def show(name: Optional[str], start: datetime, stop: datetime) -> None:
-    """In the panel with this name, or in a new one if there is none."""
+def _show_time(panel, start: datetime, stop: datetime) -> None:
     from SciQLop.core import TimeRange
-    from SciQLop.user_api import plot
-    panel = (plot.plot_panel(name) if name is not None else None) or plot.create_plot_panel()
     room = _MARGIN * max((stop - start).total_seconds(), 60.0)
     shown = TimeRange(start.timestamp() - room, stop.timestamp() + room)
     width = shown.stop() - shown.start()
     if 0 < panel.zoom_limit_seconds < width:  # it would silently show only the middle of the event
         panel.zoom_limit_seconds = width
     panel.time_range = shown
+
+
+def show(name: Optional[str], start: datetime, stop: datetime) -> None:
+    """In the panel with this name, or in a new one if there is none."""
+    from SciQLop.user_api import plot
+    _show_time((plot.plot_panel(name) if name is not None else None) or plot.create_plot_panel(), start, stop)
+
+
+def _covers(product: str, start: float, stop: float) -> bool:
+    import speasy
+    index = speasy.inventories.flat_inventories.cda.parameters.get(product)
+    return index is not None and epoch(index.start_date) <= stop and epoch(index.stop_date) >= start
+
+
+def _paths(products: Iterable[str]) -> dict[str, list[str]]:
+    """Where products of CDAWeb are in SciQLop's products tree, which has the names of Speasy's."""
+    import speasy
+    from speasy.core.inventory.indexes import ParameterIndex
+    wanted, found = set(products), {}
+
+    def explore(node, path: list[str]) -> None:
+        for key, child in vars(node).items():
+            where = [*path, getattr(child, "name", key)]
+            if isinstance(child, ParameterIndex):
+                if child.spz_uid() in wanted:
+                    found[child.spz_uid()] = where
+            elif hasattr(child, "__dict__"):
+                explore(child, where)
+    explore(speasy.inventories.tree.cda, ["speasy", "cda"])
+    return found
+
+
+def _add(panel, row: Row, paths: dict[str, list[str]]) -> None:
+    shift = {"time_offset": row.delay} if row.delay else {}
+    first, *others = (paths[p] for p in row.products)
+    plot, _ = panel.plot_product(first, **shift)
+    index = len(panel.plots) - 1
+    for path in others:
+        panel.plot_product(path, plot_index=index, **shift)
+    plot.set_axis_label("y", f"{_SHORT.get(row.body, row.body)}\n{row.quantity}", row.unit)
+
+
+def show_data(name: str, seen: list[Place], start: datetime, stop: datetime) -> list[str]:
+    """The solar wind at each spacecraft, in a new panel at the time of the reference. Gives those without data."""
+    from SciQLop.user_api import plot
+    rows = quicklook(seen, start.timestamp(), stop.timestamp(), _covers)
+    if rows:
+        paths = _paths(p for row in rows for p in row.products)
+        panel = plot.create_plot_panel(name)
+        _show_time(panel, start, stop)
+        for row in rows:
+            _add(panel, row, paths)
+    return without_data(seen, rows)

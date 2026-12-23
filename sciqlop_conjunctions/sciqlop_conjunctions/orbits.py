@@ -79,7 +79,7 @@ def _utc(epoch: float) -> datetime:
     return datetime.fromtimestamp(epoch, tz=timezone.utc)
 
 
-def _epoch(iso: str) -> float:
+def epoch(iso: str) -> float:
     return as_utc(datetime.fromisoformat(iso.replace("Z", "+00:00"))).timestamp()
 
 
@@ -129,7 +129,7 @@ def bodies_3dview() -> dict[str, tuple[float, float]]:
     if provider is None or not provider.parameters:
         raise ConjunctionError("Speasy has no 3DView orbits: the server was down when Speasy started, or 3DView is "
                                "disabled in Speasy's configuration")
-    return {i.spz_uid(): (_epoch(i.start_date), _epoch(i.stop_date))
+    return {i.spz_uid(): (epoch(i.start_date), epoch(i.stop_date))
             for i in provider.parameters.values() if not i.spz_uid().startswith("Transforms/")}
 
 

@@ -1,23 +1,27 @@
 """What a search found: the events, why each was found, and saving them."""
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from textwrap import wrap
 from typing import Iterable, Mapping, Optional
 
 import numpy as np
 from pydantic import ValidationError
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import catalog, plot_panels
 from .background import Task
+from .examples import Example
 from .map import MapView
 from .model import Condition, Event, Search, SearchResult
 from .places import places, wind
 from .presentation import Cell, about, as_text, closest_approaches, columns, default_name, explain, moments, rows, search_text, summary
+
+log = logging.getLogger(__name__)
 
 _SORT_KEY = Qt.UserRole + 1
 _CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#ca8a04", "#db2777")]
@@ -289,12 +293,20 @@ class SaveBar(QWidget):
 
 
 class ResultsView(QWidget):
+    tried = Signal(object)
+    """An example, when it is clicked."""
+
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.result: Optional[SearchResult] = None
         self._shown: tuple[list[str], list[list[Cell]]] = [], []
         self.title = QLabel("Choose spacecraft and conditions, then find when they hold.")
         self.title.setWordWrap(True)
+        self._offered = QWidget()
+        QVBoxLayout(self._offered).setContentsMargins(0, 0, 0, 0)
+        self._offered.layout().addWidget(QLabel("Or try an example:"))
+        self._offered.hide()
+        self.examples: list[QPushButton] = []
         self.notice = QLabel()
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -302,6 +314,10 @@ class ResultsView(QWidget):
         self.table.itemSelectionChanged.connect(self._show_selected)
         self.table.itemChanged.connect(self._follow_ticks)
         self.table.clicked.connect(self._show_selected)  # also when it is selected already, to come back to it
+        self.plot_data = QPushButton("Plot the data")
+        self.plot_data.setToolTip("Magnetic field, speed and density of the solar wind at each spacecraft, in a new plot panel. "
+                                  "A partner that sees the event later or earlier is shifted to the time of the reference")
+        self.plot_data.clicked.connect(self._plot_data)
         self.show_in_plot = QPushButton("Show in a plot panel")
         self.show_in_plot.setToolTip("Sets the time range of a plot panel to the selected event")
         self.show_in_plot.setMenu(QMenu(self.show_in_plot))
@@ -343,16 +359,29 @@ class ResultsView(QWidget):
         self._actions = QWidget()
         actions = QHBoxLayout(self._actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        for button in (self.tick_all, self.show_in_plot, self.whole, self.show_map, self.copy):
+        for button in (self.tick_all, self.plot_data, self.show_in_plot, self.whole, self.show_map, self.copy):
             actions.addWidget(button)
         actions.addStretch(1)
-        for widget in (self.title, self.notice, self._actions, self._split, self.save_bar):
+        for widget in (self.title, self._offered, self.notice, self._actions, self._split, self.save_bar):
             layout.addWidget(widget, 1 if widget is self._split else 0)
+        layout.addStretch(0)  # keeps the title and the examples together at the top
         for widget in (self.notice, self._actions, self._split, self.save_bar):
             widget.hide()
 
+    def offer(self, examples: list[Example]) -> None:
+        """Until something is found."""
+        if self.result is not None or self.examples:
+            return
+        for example in examples:
+            button = QPushButton(example.text)
+            button.clicked.connect(lambda _=False, chosen=example: self.tried.emit(chosen))
+            self._offered.layout().addWidget(button, 0, Qt.AlignLeft)
+            self.examples.append(button)
+        self._offered.show()
+
     def show_result(self, result: SearchResult, conditions: Mapping[str, Condition]) -> None:
         self.result = result
+        self._offered.hide()
         self.title.setText(f"{summary(result)} - {search_text(result.search, conditions)}")
         notice = "\n".join([*result.warnings, *closest_approaches(result, conditions)])
         self.notice.setText(notice)
@@ -383,6 +412,20 @@ class ResultsView(QWidget):
             self.curves.show_event(self.table.event_index(), event)
             self.about.setText(about(event))
             self.map.show_places(places(self.result.search, event), wind(self.result.search, event), curve_colors(self.result))
+
+    def _plot_data(self) -> None:
+        event = self.selected()
+        if event is None:
+            return
+        name = f"{self.result.search.reference} - {', '.join(event.partners)} {event.start:%Y-%m-%d}"
+        try:
+            missing = plot_panels.show_data(name, places(self.result.search, event), event.start, event.stop)
+        except Exception as e:  # SciQLop may still be loading its products
+            log.exception("could not plot the data")
+            self.about.setText(f"{about(event)} Could not plot the data: {e}")
+            return
+        said = f" No solar wind data is known for {', '.join(missing)} at that time." if missing else ""
+        self.about.setText(about(event) + said)
 
     def _tick_all(self, ticked: bool) -> None:
         self.table.tick_all(ticked)

@@ -852,3 +852,57 @@ def test_a_new_search_starts_with_every_event_ticked(qtbot, panel, found):
     found.table.item(0, 0).setCheckState(Qt.Unchecked)
     search(qtbot, panel)
     assert found.tick_all.isChecked() and found.save_bar.save.text() == "Save as catalog"
+
+
+def test_the_data_of_the_selected_event_is_plotted(qtbot, found, monkeypatch):
+    from sciqlop_conjunctions import plot_panels
+    asked = []
+    monkeypatch.setattr(plot_panels, "show_data", lambda *a: asked.append(a) or ["JUICE"])
+    found.table.selectRow(1)
+    qtbot.mouseClick(found.plot_data, Qt.LeftButton)
+    event = found.selected()
+    (name, seen, start, stop), = asked
+    assert name == f"JUICE - {event.partners[0]} {event.start:%Y-%m-%d}" and (start, stop) == (event.start, event.stop)
+    assert [p.body for p in seen] == ["JUICE", event.partners[0]]
+    assert "No solar wind data is known for JUICE at that time" in found.about.text()
+
+
+def test_a_plot_that_cannot_be_made_is_explained(qtbot, found, monkeypatch):
+    from sciqlop_conjunctions import plot_panels
+
+    def fail(*_):
+        raise ValueError("not found in the products tree")
+    monkeypatch.setattr(plot_panels, "show_data", fail)
+    qtbot.mouseClick(found.plot_data, Qt.LeftButton)
+    assert "Could not plot the data: not found in the products tree" in found.about.text()
+
+
+def test_a_first_visit_offers_examples_that_fill_the_form_and_search(qtbot, api, monkeypatch):
+    from sciqlop_conjunctions import panel as module
+    from sciqlop_conjunctions.examples import Example
+    from sciqlop_conjunctions.model import Search
+    search = Search(name="x", reference="JUICE", partners=("Solar Orbiter",), start="2024-01-01", stop="2024-12-01",
+                    conditions=[{"id": RADIAL_ALIGNMENT.id}])
+    monkeypatch.setattr(module, "examples", lambda now: [Example("Who is aligned with JUICE?", search)])
+    panel = module.ConjunctionsPanel(api)
+    qtbot.addWidget(panel)
+    panel.resize(1200, 800)
+    panel.show()
+    button, = panel.results.examples
+    assert button.text() == "Who is aligned with JUICE?" and button.isVisible() and button.y() < 200
+    qtbot.mouseClick(button, Qt.LeftButton)
+    qtbot.waitUntil(lambda: panel.results.result is not None and not panel.searching, timeout=5000)
+    assert panel.form.search().partners == ("Solar Orbiter",) and panel.results.result.events
+    assert not button.isVisible()
+
+
+def test_examples_wait_for_the_orbits(qtbot, api, monkeypatch):
+    from sciqlop_conjunctions.panel import ConjunctionsPanel
+
+    def down():
+        raise ConjunctionError("3DView is down")
+    monkeypatch.setattr(api, "bodies", down)
+    p = ConjunctionsPanel(api)
+    qtbot.addWidget(p)
+    p.show()
+    assert p.results.examples == []
