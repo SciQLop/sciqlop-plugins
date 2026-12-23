@@ -7,7 +7,7 @@ from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
-from .engine import Orbits, attribute_keys, partner_prefix
+from .engine import Orbits, attribute_keys, partner_interval, partner_prefix
 from .model import Condition, Event, Search, SearchResult
 from .orbits import STEP
 
@@ -44,23 +44,11 @@ def fetch_speed(body: str, start: float, stop: float) -> Optional[Samples]:
     return speed.time.astype("datetime64[ns]").astype("int64") / 1e9, np.where(values > 0, values, np.nan)
 
 
-def _epoch(iso: str) -> float:
-    return datetime.fromisoformat(iso).timestamp()
-
-
-def _partner_interval(event: Event, prefix: str) -> Interval:
-    """When the event is seen at the partner: later or earlier than at the reference if the condition has a delay."""
-    names = [n for n in event.attributes if n.startswith(prefix) and n.endswith("partner_start")]
-    if not names:
-        return event.start.timestamp(), event.stop.timestamp()
-    return _epoch(event.attributes[names[0]]), _epoch(event.attributes[names[0].removesuffix("start") + "stop"])
-
-
 def _looked_at(result: SearchResult, event: Event) -> dict[str, tuple[str, Interval]]:
     """What the attributes about each spacecraft start with, its name, and when to look at it."""
     prefixes = {p: partner_prefix(result.search, p) for p in event.partners}
     return {"reference": (result.search.reference, (event.start.timestamp(), event.stop.timestamp()))} | {
-        f"{prefix}partner": (p, _partner_interval(event, prefix)) for p, prefix in prefixes.items()}
+        f"{prefix}partner": (p, partner_interval(event, prefix)) for p, prefix in prefixes.items()}
 
 
 def _measured(samples: Optional[Samples], interval: Interval) -> dict[str, Any]:

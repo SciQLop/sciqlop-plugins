@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
-from .engine import attribute_keys, partner_prefix
+from .engine import attribute_keys, partner_interval, partner_prefix
 from .model import Condition, Event, Limit, Search, SearchResult
 
 Conditions = Mapping[str, Condition]
@@ -59,10 +60,13 @@ def limit_text(limit: Limit, unit: str) -> str:
     return f"from {limit.min:g} to {limit.max:g} {unit}"
 
 
+def _partners_text(search: Search) -> str:
+    return ", ".join(search.partners) if len(search.partners) <= 3 else f"{len(search.partners)} others"
+
+
 def default_name(search: Search, conditions: Conditions) -> str:
-    partners = ", ".join(search.partners) if len(search.partners) <= 3 else f"{len(search.partners)} others"
     labels = ", ".join(conditions[use.id].label.lower() for use in search.conditions)
-    return f"{search.reference} with {partners} - {labels}".replace("/", "-")
+    return f"{search.reference} with {_partners_text(search)} - {labels}".replace("/", "-")
 
 
 def _range_columns(condition: Condition, key: str, events: tuple[Event, ...], prefix: str) -> list[Column]:
@@ -154,6 +158,33 @@ def _row(result: SearchResult, event: Event, shown: list[Column]) -> list[Cell]:
 def rows(result: SearchResult, conditions: Conditions) -> list[list[Cell]]:
     shown = [c for c in columns(result, conditions) if c.attributes or c.cell]
     return [_row(result, event, shown) for event in result.events]
+
+
+@dataclass(frozen=True)
+class Moment:
+    """When a spacecraft sees an event."""
+    body: str
+    start: datetime
+    stop: datetime
+
+
+def moments(search: Search, event: Event) -> list[Moment]:
+    """At the reference, then at each partner that sees it at another time."""
+    here = Moment(search.reference, event.start, event.stop)
+    there = [Moment(p, *(datetime.fromtimestamp(t, tz=timezone.utc) for t in partner_interval(event, partner_prefix(search, p))))
+             for p in event.partners]
+    return [here, *(m for m in there if (m.start, m.stop) != (here.start, here.stop))]
+
+
+def as_text(titles: list[str], cells: list[list[Cell]]) -> str:
+    """A table that a spreadsheet can paste."""
+    return "\n".join("\t".join(line) for line in [titles, *([cell.text for cell in row] for row in cells)])
+
+
+def search_text(search: Search, conditions: Conditions) -> str:
+    known = {use.id: conditions[use.id].label.lower() for use in search.conditions if use.id in conditions}
+    labels = ", ".join(known.get(use.id, use.id) for use in search.conditions)
+    return (f"{search.reference} with {_partners_text(search)}, {search.start:%Y-%m-%d} to {search.stop:%Y-%m-%d}: {labels}")
 
 
 def summary(result: SearchResult) -> str:

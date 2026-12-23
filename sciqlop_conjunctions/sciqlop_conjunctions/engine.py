@@ -96,6 +96,18 @@ def partner_prefix(search: Search, partner: str) -> str:
     return f"{partner.replace(' ', '_')}_" if search.match == "all" else ""
 
 
+def _epoch(iso: str) -> float:
+    return datetime.fromisoformat(iso).timestamp()
+
+
+def partner_interval(event: Event, prefix: str) -> tuple[float, float]:
+    """When the event is seen at the partner: later or earlier than at the reference if the condition has a delay."""
+    names = [n for n in event.attributes if n.startswith(prefix) and n.endswith("partner_start")]
+    if not names:
+        return event.start.timestamp(), event.stop.timestamp()
+    return _epoch(event.attributes[names[0]]), _epoch(event.attributes[names[0].removesuffix("start") + "stop"])
+
+
 def _checks(search: Search, conditions: Mapping[str, Condition]) -> list[_Check]:
     unknown = [u.id for u in search.conditions if u.id not in conditions]
     if unknown:

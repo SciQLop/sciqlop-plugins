@@ -6,14 +6,14 @@ from typing import Iterable, Mapping, Optional
 import numpy as np
 from pydantic import ValidationError
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSplitter,
+from PySide6.QtGui import QColor, QGuiApplication, QPalette
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from . import catalog
+from . import catalog, plot_panels
 from .background import Task
 from .model import Condition, Event, Search, SearchResult
-from .presentation import Cell, closest_approaches, columns, default_name, explain, rows, summary
+from .presentation import Cell, as_text, closest_approaches, columns, default_name, explain, moments, rows, summary
 
 _SORT_KEY = Qt.UserRole + 1
 _CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#ca8a04", "#db2777")]
@@ -144,6 +144,10 @@ class CurvesView(QScrollArea):
             new.show_everything()
         self._follow_theme()
 
+    def show_everything(self) -> None:
+        for shown in self._shown:
+            shown.show_everything()
+
     def show_event(self, event: Event) -> None:
         for shown in self._shown:
             shown.show_event(event.start.timestamp(), event.stop.timestamp(), event.partners)
@@ -236,22 +240,39 @@ class ResultsView(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.result: Optional[SearchResult] = None
+        self._shown: tuple[list[str], list[list[Cell]]] = [], []
         self.title = QLabel("Choose spacecraft and conditions, then find when they hold.")
         self.notice = QLabel()
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.table = EventTable()
         self.table.itemSelectionChanged.connect(self._show_selected)
+        self.table.clicked.connect(self._show_selected)  # also when it is selected already, to come back to it
+        self.show_in_plot = QPushButton("Show in a plot panel")
+        self.show_in_plot.setToolTip("Sets the time range of a plot panel to the selected event")
+        self.show_in_plot.setMenu(QMenu(self.show_in_plot))
+        self.show_in_plot.menu().aboutToShow.connect(self._fill_plot_menu)
+        self.whole = QPushButton("Whole period")
+        self.whole.setToolTip("Shows the curves over the whole search; click an event to come back to it")
+        self.copy = QPushButton("Copy the table")
         self.curves = CurvesView()
+        self.whole.clicked.connect(self.curves.show_everything)
+        self.copy.clicked.connect(self._copy)
         self.save_bar = SaveBar()
         self._split = QSplitter(Qt.Vertical)
         self._split.addWidget(self.table)
         self._split.addWidget(self.curves)
         self._split.setStretchFactor(1, 2)
         layout = QVBoxLayout(self)
-        for widget in (self.title, self.notice, self._split, self.save_bar):
+        self._actions = QWidget()
+        actions = QHBoxLayout(self._actions)
+        actions.setContentsMargins(0, 0, 0, 0)
+        for button in (self.show_in_plot, self.whole, self.copy):
+            actions.addWidget(button)
+        actions.addStretch(1)
+        for widget in (self.title, self.notice, self._actions, self._split, self.save_bar):
             layout.addWidget(widget, 1 if widget is self._split else 0)
-        for widget in (self.notice, self._split, self.save_bar):
+        for widget in (self.notice, self._actions, self._split, self.save_bar):
             widget.hide()
 
     def show_result(self, result: SearchResult, conditions: Mapping[str, Condition]) -> None:
@@ -261,12 +282,14 @@ class ResultsView(QWidget):
         self.notice.setText(notice)
         self.notice.setVisible(bool(notice))
         self.table.blockSignals(True)
-        self.table.show_events([c.title for c in columns(result, conditions)], rows(result, conditions))
+        self._shown = [c.title for c in columns(result, conditions)], rows(result, conditions)
+        self.table.show_events(*self._shown)
         self.table.blockSignals(False)
         self.table.setVisible(bool(result.events))
         self.curves.show_result(result, conditions)
         self._split.show()
         self.save_bar.setVisible(bool(result.events))
+        self._actions.setVisible(bool(result.events))
         if result.events:
             self.save_bar.offer(result, default_name(result.search, conditions))
             self.table.selectRow(0)
@@ -280,3 +303,15 @@ class ResultsView(QWidget):
         event = self.selected()
         if event is not None:
             self.curves.show_event(event)
+
+    def _copy(self) -> None:
+        QGuiApplication.clipboard().setText(as_text(*self._shown))
+
+    def _fill_plot_menu(self) -> None:
+        menu, event = self.show_in_plot.menu(), self.selected()
+        menu.clear()
+        for moment in moments(self.result.search, event) if event is not None else ():
+            menu.addSection(f"When {moment.body} sees it")
+            for name in (*plot_panels.names(), None):
+                action = menu.addAction(f"{name or 'New panel'}, at the time of {moment.body}")
+                action.triggered.connect(lambda _=False, n=name, m=moment: plot_panels.show(n, m.start, m.stop))

@@ -151,3 +151,14 @@ def test_the_angle_with_the_measured_wind_is_shown_and_disagreement_is_noted():
 def test_an_event_that_any_wind_speed_gives_is_noted():
     result = find(("parker_connection", {"wind_speed": 390, "wind_speed_max": 410}))
     assert "any speed of the range" in rows(result, CONDITIONS)[0][-1].text
+
+
+def test_a_delayed_event_can_be_looked_at_from_both_places():
+    from sciqlop_conjunctions.presentation import moments
+    result = find(("same_plasma", {}), partners=("A",))
+    here, there = moments(result.search, result.events[0])
+    assert here.body == "R" and (here.start, here.stop) == (result.events[0].start, result.events[0].stop)
+    assert there.body == "A" and there.start != here.start and there.start.isoformat().startswith(
+        result.events[0].attributes["partner_start"][:19])
+    alone, = moments(find(RADIAL).search, find(RADIAL).events[0])
+    assert alone.body == "R"

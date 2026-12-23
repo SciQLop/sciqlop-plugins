@@ -4,14 +4,15 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
                                QWidget)
 
 from .api import ConjunctionsApi
 from .background import Task
 from .form import SearchForm
+from .history import History, Remembered
 from .model import ConjunctionError, InvalidSearch, Search, SearchResult
-from .presentation import summary
+from .presentation import search_text, summary
 from .results import ResultsView
 
 log = logging.getLogger(__name__)
@@ -23,14 +24,19 @@ def _found(api: ConjunctionsApi, search: Search, measured_wind: bool, task: Task
 
 
 class ConjunctionsPanel(QWidget):
-    def __init__(self, api: ConjunctionsApi, parent: Optional[QWidget] = None):
+    def __init__(self, api: ConjunctionsApi, history: Optional[History] = None, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle("Conjunctions")
         self._api = api
+        self._history = history or History()
         self._task: Optional[Task] = None
         self._has_bodies = False
         self.form = SearchForm(api.conditions)
         self.form.message.connect(self._say)
+        self.recent = QPushButton("Recent searches")
+        self.recent.setMenu(QMenu(self.recent))
+        self.recent.menu().aboutToShow.connect(self._fill_recent)
+        self.recent.setEnabled(bool(self._history.all()))
         self.message = QLabel()
         self.message.setWordWrap(True)
         self.message.setAccessibleName("Message")
@@ -59,6 +65,7 @@ class ConjunctionsPanel(QWidget):
         left = QWidget()
         left.setMinimumWidth(380)
         layout = QVBoxLayout(left)
+        layout.addWidget(self.recent)
         layout.addWidget(scroll, 1)
         layout.addWidget(self.message)
         layout.addWidget(self.retry_button)
@@ -91,6 +98,23 @@ class ConjunctionsPanel(QWidget):
         self._has_bodies = True
         self.retry_button.hide()
         self._say("")
+        for last in self._history.all()[:1]:
+            self._show_again(last)
+
+    def _fill_recent(self) -> None:
+        self.recent.menu().clear()
+        conditions = {c.id: c for c in self._api.conditions()}
+        for asked in self._history.all():
+            action = self.recent.menu().addAction(search_text(asked.search, conditions))
+            action.triggered.connect(lambda _=False, asked=asked: self._show_again(asked))
+
+    def _show_again(self, asked: Remembered) -> None:
+        self.form.measured_wind.setChecked(asked.measured_wind)
+        self.form.show_search(asked.search)
+
+    def _remember(self, search: Search) -> None:
+        self._history.remember(Remembered(search=search, measured_wind=self.form.measured_wind.isChecked()))
+        self.recent.setEnabled(True)
 
     def _reload_bodies(self) -> None:
         self.retry_button.setEnabled(False)
@@ -124,6 +148,7 @@ class ConjunctionsPanel(QWidget):
             self._say(str(e))
             return
         self._say("")
+        self._remember(search)
         self._show_searching(True)
         self._task = task = Task(self)
         task.progressed.connect(self._on_progress)

@@ -18,10 +18,13 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDateTimeEdit, 
 from .conditions import RADIAL_ALIGNMENT
 from .model import Condition, ConditionUse, InvalidSearch, Limit, Search
 from .orbits import unknown_body
+from .measurements import SPEED_PRODUCTS
 from .presentation import explain, unit_of
 
 Coverage = Mapping[str, tuple[datetime, datetime]]
 _HOUR = 3600.0
+_FAR = ("Voyager_1", "Voyager_2", "Pioneer10", "Pioneer11")
+_USUAL_PARTNERS = [body for body in SPEED_PRODUCTS if body not in _FAR]
 _READ_FROM_TEXT = (int, float, str, date, datetime)
 
 
@@ -60,6 +63,9 @@ def _wrapped(text: str) -> QLabel:
     return label
 
 
+_Built = tuple[QWidget, Callable[[], dict[str, Any]], Callable[[Any], None]]
+
+
 def _known_name(typed: str, bodies: Coverage) -> Optional[str]:
     return next((b for b in bodies if b.lower() == typed.strip().lower()), None)
 
@@ -89,16 +95,22 @@ def _plain(value: Any) -> str:
     return repr(value).removesuffix(".0") if isinstance(value, float) else str(value)
 
 
+def _choose(combo: QComboBox, values: list[tuple[str, Any]], chosen: Any) -> None:
+    """A saved Enum comes back as its value."""
+    chosen = getattr(chosen, "value", chosen)
+    combo.setCurrentIndex(next((i for i, (_, value) in enumerate(values) if getattr(value, "value", value) == chosen), 0))
+
+
 def _choices(values: list[tuple[str, Any]], default: Any) -> QComboBox:
     combo = _steady(QComboBox())
     for text, value in values:
         combo.addItem(text, value)
-    combo.setCurrentIndex(next((i for i, (_, value) in enumerate(values) if value == default), 0))
+    _choose(combo, values, default)
     return combo
 
 
 class _Field:
-    """One parameter: its widget, and how to read it. Text is read by Pydantic, which knows the type."""
+    """One parameter: its widget, and how to read it and show a value in it. Text is read by Pydantic, which knows the type."""
 
     def __init__(self, name: str, info: FieldInfo):
         self.name = name
@@ -109,20 +121,20 @@ class _Field:
         kinds = get_args(info.annotation) if get_origin(info.annotation) in (Union, UnionType) else (info.annotation,)
         self._none_allowed = type(None) in kinds
         self._kinds = [k for k in kinds if k is not type(None)]
-        self.widget, self._read = self._build()
+        self.widget, self._read, self.show = self._build()
         self.widget.setAccessibleName(self.title)
         self.widget.setToolTip(info.description or self.widget.toolTip())
 
-    def _build(self) -> tuple[QWidget, Callable[[], dict[str, Any]]]:
+    def _build(self) -> _Built:
         kind = self._kinds[0] if len(self._kinds) == 1 else None
         if kind is bool and not self._none_allowed:
             check = QCheckBox()
             check.setChecked(self._default is True)
-            return check, lambda: {self.name: check.isChecked()}
+            return check, lambda: {self.name: check.isChecked()}, lambda value: check.setChecked(value is True)
         choices = self._listed(kind)
         if choices and not self._none_allowed:
             combo = _choices(choices, self._default)
-            return combo, lambda: {self.name: choices[combo.currentIndex()][1]}
+            return combo, lambda: {self.name: choices[combo.currentIndex()][1]}, lambda value: _choose(combo, choices, value)
         if all(k in _READ_FROM_TEXT for k in self._kinds):
             return self._text_field()
         return self._closed_field()
@@ -135,7 +147,7 @@ class _Field:
             return [(str(choice.value), choice) for choice in kind]
         return []
 
-    def _text_field(self) -> tuple[QWidget, Callable[[], dict[str, Any]]]:
+    def _text_field(self) -> _Built:
         edit = QLineEdit("" if self._default in (None, PydanticUndefined) else _plain(self._default))
         edit.setPlaceholderText("optional" if self._none_allowed else "")
 
@@ -146,19 +158,24 @@ class _Field:
             if not self._none_allowed:
                 raise InvalidSearch(f"{self.title}: this field is empty")
             return {} if self._default is None else {self.name: None}
-        return edit, read
+        return edit, read, lambda value: edit.setText("" if value is None else _plain(value))
 
-    def _closed_field(self) -> tuple[QWidget, Callable[[], dict[str, Any]]]:
+    def _closed_field(self) -> _Built:
         """For what a line of text cannot give, such as a list: the default is used."""
+        shown: dict[str, Any] = {}
         edit = QLineEdit("" if self._required else str(self._default))
         edit.setEnabled(False)
         edit.setToolTip("Can only be changed from a notebook")
 
         def read() -> dict[str, Any]:
-            if self._required:
+            if self._required and not shown:
                 raise InvalidSearch(f"{self.title}: this can only be given from a notebook")
-            return {}
-        return edit, read
+            return dict(shown)
+
+        def show(value: Any) -> None:
+            shown[self.name] = value
+            edit.setText(str(value))
+        return edit, read, show
 
     def given(self) -> dict[str, Any]:
         """The parameter by name, or nothing to leave it at its default. Raises InvalidSearch if it is missing."""
@@ -212,6 +229,14 @@ class ConditionBox(QGroupBox):
 
     def field(self, name: str) -> QWidget:
         return self._fields[name].widget
+
+    def show(self, use: ConditionUse) -> None:
+        if use.limit is not None:
+            for edit, bound in ((self.minimum, use.limit.min), (self.maximum, use.limit.max)):
+                edit.setText("" if bound is None else _plain(bound))
+        for name, value in use.params.items():
+            if name in self._fields:
+                self._fields[name].show(value)
 
     def _limit(self) -> Limit:
         return Limit(min=self.minimum.text().strip() or None, max=self.maximum.text().strip() or None)
@@ -352,6 +377,12 @@ class SearchForm(QWidget):
         self.measured_wind = QCheckBox("Look up the measured solar wind speed")
         self.measured_wind.setToolTip("Adds to each event the median speed measured at each spacecraft, from hourly data "
                                       "on CDAWeb, and how much of the event was measured")
+        self.usual_partners = QPushButton("Add the solar wind spacecraft")
+        self.usual_partners.setToolTip("Those that measured the wind and have an orbit in the chosen period, among "
+                                       + ", ".join(_USUAL_PARTNERS))
+        self.usual_partners.clicked.connect(self._add_usual_partners)
+        self.all_dates = QPushButton("All dates with known orbits")
+        self.all_dates.clicked.connect(self._choose_all_dates)
         self._boxes = QVBoxLayout()
         self._add_condition = QPushButton("Add a condition")
         self._add_condition.setMenu(QMenu(self._add_condition))
@@ -367,9 +398,11 @@ class SearchForm(QWidget):
         who.addRow("Reference", self.reference)
         who.addRow("", self._coverage)
         who.addRow("Partners", self.partners)
+        who.addRow("", self.usual_partners)
         who.addRow("Find events", self.match)
         who.addRow("From (UTC)", self.start)
         who.addRow("To (UTC)", self.stop)
+        who.addRow("", self.all_dates)
         events = QFormLayout()
         events.addRow("Join events closer than", self.merge_gap)
         events.addRow("Ignore events shorter than", self.min_duration)
@@ -390,6 +423,48 @@ class SearchForm(QWidget):
         for edit, moment in ((self.start, start), (self.stop, stop)):
             seconds = int(moment.replace(tzinfo=moment.tzinfo or timezone.utc).timestamp())
             edit.setDateTime(QDateTime.fromSecsSinceEpoch(seconds, QTimeZone.utc()))
+
+    def _add_usual_partners(self) -> None:
+        start, stop, reference = _to_datetime(self.start), _to_datetime(self.stop), self.reference.currentText().strip().lower()
+        for body in _USUAL_PARTNERS:
+            known = self._bodies.get(body)
+            if known and body.lower() != reference and known[0] < stop and known[1] > start:
+                self.partners.add(body)
+
+    def _choose_all_dates(self) -> None:
+        """When the orbits of the reference and of all partners, or any of them, are known."""
+        reference = _known_name(self.reference.currentText(), self._bodies)
+        partners = [self._bodies[p] for p in self.partners.names()]
+        if reference is None or not partners:
+            self.message.emit("Choose a reference and a partner first.")
+            return
+        first, last = (max, min) if self.match.currentData() == "all" else (min, max)
+        start = max(self._bodies[reference][0], first(p[0] for p in partners))
+        stop = min(self._bodies[reference][1], last(p[1] for p in partners))
+        if stop <= start:
+            self.message.emit("There is no date when these orbits are all known.")
+            return
+        self.set_period(start, stop)
+        self.message.emit("")
+
+    def show_search(self, search: Search) -> None:
+        """Fills the form, and says what is no longer available."""
+        offered = {c.id for c in self._offered()}
+        self.reference.setEditText(search.reference)
+        self.partners.clear()
+        for partner in (p for p in search.partners if p in self._bodies):
+            self.partners.add(partner)
+        self.match.setCurrentIndex(self.match.findData(search.match))
+        self.set_period(search.start, search.stop)
+        self.merge_gap.setValue(search.merge_gap / _HOUR)
+        self.min_duration.setValue(search.min_duration / _HOUR)
+        for box in list(self.conditions):
+            self._remove_condition(box)
+        for use in (u for u in search.conditions if u.id in offered):
+            self.add_condition(use.id).show(use)
+        lost = [*(p for p in (search.reference, *search.partners) if p not in self._bodies),
+                *(u.id for u in search.conditions if u.id not in offered)]
+        self.message.emit(f"No longer available: {', '.join(lost)}" if lost else "")
 
     def _show_coverage(self, name: str) -> None:
         known = self._bodies.get(name)

@@ -17,5 +17,7 @@ def activate(ctx):
 
 
 def _panel(api):
+    from SciQLop.components.storage import user_data_dir
+    from .history import History
     from .panel import ConjunctionsPanel
-    return ConjunctionsPanel(api)
+    return ConjunctionsPanel(api, History(user_data_dir("sciqlop_conjunctions") / "searches.json"))

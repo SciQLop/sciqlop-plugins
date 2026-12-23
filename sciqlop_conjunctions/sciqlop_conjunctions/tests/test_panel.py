@@ -537,3 +537,139 @@ def test_measured_wind_is_looked_up_when_asked(qtbot, panel, api):
     search(qtbot, panel)
     assert len(asked) == 1 and asked[0] is not threading.main_thread()
     assert panel.results.table.columnCount() == 8
+
+
+def restarted(qtbot, api, history):
+    from sciqlop_conjunctions.panel import ConjunctionsPanel
+    panel = ConjunctionsPanel(api, history)
+    qtbot.addWidget(panel)
+    panel.resize(1200, 800)
+    panel.show()
+    return panel
+
+
+def test_the_last_search_comes_back_after_a_restart(qtbot, api, tmp_path):
+    from sciqlop_conjunctions.history import History
+    panel = restarted(qtbot, api, History(tmp_path / "s.json"))
+    assert not panel.recent.isEnabled()
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"))
+    form = panel.form
+    form.match.setCurrentIndex(1)
+    form.merge_gap.setValue(3)
+    form.min_duration.setValue(1)
+    form.measured_wind.setChecked(True)
+    api.with_measured_wind = lambda result: result
+    form.conditions[0].remove.click()
+    box = form.add_condition("sciqlop_conjunctions.parker_connection")
+    box.minimum.setText("1.5")
+    box.maximum.setText("12.25")
+    box.field("wind_speed").setText("310")
+    box.field("wind_speed_max").setText("620")
+    search(qtbot, panel)
+    asked = form.search()
+    again = restarted(qtbot, api, History(tmp_path / "s.json"))
+    assert again.form.search() == asked and again.form.measured_wind.isChecked()
+    assert again.recent.isEnabled()
+
+
+def test_a_recent_search_fills_the_form_again(qtbot, panel):
+    fill(panel)
+    search(qtbot, panel)
+    first = panel.form.search()
+    panel.form.partners.clear()
+    panel.form.partners.add("Parker Solar Probe")
+    panel.form.add_condition("sciqlop_conjunctions.distance").maximum.setText("2")
+    search(qtbot, panel)
+    panel.recent.menu().aboutToShow.emit()
+    newest, oldest = panel.recent.menu().actions()
+    assert "Solar Orbiter" in oldest.text() and "2024" in oldest.text()
+    oldest.trigger()
+    assert panel.form.search() == first and len(panel.form.conditions) == 1
+
+
+def test_what_a_recent_search_lost_is_said(qtbot, api, tmp_path):
+    from sciqlop_conjunctions.history import History
+    from sciqlop_conjunctions.panel import ConjunctionsPanel
+    panel = restarted(qtbot, api, History(tmp_path / "s.json"))
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"))
+    search(qtbot, panel)
+    del api.known["Parker Solar Probe"]
+    again = restarted(qtbot, api, History(tmp_path / "s.json"))
+    assert again.form.partners.names() == ["Solar Orbiter"]
+    assert "Parker Solar Probe" in again.message.text() and again.message.isVisible()
+
+
+@pytest.mark.parametrize("match, years", [("all", (2022, 2026)), ("any", (2021, 2028))])
+def test_all_the_dates_with_known_orbits(panel, match, years):
+    day = lambda y: datetime(y, 1, 1, tzinfo=timezone.utc)
+    panel.form.set_bodies({"JUICE": (day(2021), day(2030)), "Solar Orbiter": (day(2020), day(2026)),
+                           "Parker Solar Probe": (day(2022), day(2028))})
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"))
+    panel.form.match.setCurrentIndex(("any", "all").index(match))
+    panel.form.all_dates.click()
+    s = panel.form.search()
+    assert (s.start.year, s.stop.year) == years
+
+
+def test_no_common_date_is_said(panel):
+    day = lambda y: datetime(y, 1, 1, tzinfo=timezone.utc)
+    panel.form.set_bodies({"JUICE": (day(2021), day(2030)), "Solar Orbiter": (day(1980), day(1990))})
+    fill(panel)
+    panel.form.all_dates.click()
+    assert "no date" in panel.message.text()
+
+
+def test_the_solar_wind_spacecraft_are_added_at_once(panel):
+    day = lambda y: datetime(y, 1, 1, tzinfo=timezone.utc)
+    known = {name: (day(2020), day(2030)) for name in ("JUICE", "Earth", "Solar Orbiter", "Voyager_1", "Venus")}
+    panel.form.set_bodies(known | {"Helios1": (day(1974), day(1981))})
+    fill(panel, ())
+    panel.form.usual_partners.click()
+    assert panel.form.partners.names() == ["Earth", "Solar Orbiter"]
+
+
+def test_the_whole_period_can_be_seen_again(qtbot, panel):
+    fill(panel)
+    search(qtbot, panel)
+    result = panel.results
+    first = result.curves.plots[0].x_axis().range().stop() - result.curves.plots[0].x_axis().range().start()
+    result.whole.click()
+    x = result.curves.plots[0].x_axis().range()
+    assert x.stop() - x.start() > first and x.stop() - x.start() > 300 * 86400
+    result.table.selectRow(0)
+    result.table.clicked.emit(result.table.model().index(0, 0))
+    x = result.curves.plots[0].x_axis().range()
+    assert x.stop() - x.start() == pytest.approx(first, rel=0.01)
+
+
+def test_the_table_can_be_copied(qtbot, panel):
+    from PySide6.QtWidgets import QApplication
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"))
+    search(qtbot, panel)
+    panel.results.copy.click()
+    lines = QApplication.clipboard().text().splitlines()
+    assert len(lines) == 1 + len(panel.results.result.events) and lines[0].startswith("Start (UTC)\tStop (UTC)")
+
+
+@pytest.fixture
+def plots(monkeypatch):
+    from sciqlop_conjunctions import plot_panels
+    shown = []
+    monkeypatch.setattr(plot_panels, "names", lambda: ["Panel A", "Panel B"])
+    monkeypatch.setattr(plot_panels, "show", lambda name, start, stop: shown.append((name, start, stop)))
+    return shown
+
+
+def test_an_event_is_shown_in_a_plot_panel_as_each_spacecraft_sees_it(qtbot, panel, plots):
+    fill(panel)
+    panel.form.conditions[0].remove.click()
+    panel.form.add_condition("sciqlop_conjunctions.same_plasma")
+    search(qtbot, panel)
+    menu = panel.results.show_in_plot.menu()
+    menu.aboutToShow.emit()
+    texts = [a.text() for a in menu.actions() if not a.isSeparator()]
+    assert len(texts) == 6 and sum("JUICE" in t for t in texts) == sum("Solar Orbiter" in t for t in texts) == 3
+    next(a for a in menu.actions() if "Panel B" in a.text() and "Solar Orbiter" in a.text()).trigger()
+    name, start, stop = plots[0]
+    seen = panel.results.selected().attributes["partner_start"]
+    assert name == "Panel B" and start.isoformat()[:19] == seen[:19]
