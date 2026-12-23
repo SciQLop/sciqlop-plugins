@@ -84,7 +84,7 @@ A dock in the centre, opened from the toolbar, the View menu or the Tools menu.
 - **Find is never greyed out.** If something is missing, a message next to the button says what.
 - **The name is asked when saving**, with a default, since nobody knows what to call a search before seeing its result.
 - **The curve comes from the search itself**: nothing is fetched or computed again when an event is clicked.
-- **A map shows the event from above the Sun**, with the Earth at the bottom. Each spacecraft is drawn when it sees the event, in a
+- **A map shows the event from above the Sun**, with the Earth at the bottom. Each spacecraft is drawn at the closest approach, when it sees the event, in a
   frame that does not turn, so spacecraft that see the same plasma are really in line. The distances to the Sun are in the table and
   in the catalog.
 - **"Radially aligned" starts at 10 degrees, not 5**: with 5, 36 of the 168 past alignments listed by Telloni (2023) are missed,

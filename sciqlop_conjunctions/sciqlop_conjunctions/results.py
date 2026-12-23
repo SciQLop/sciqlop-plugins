@@ -15,12 +15,13 @@ from . import catalog, plot_panels
 from .background import Task
 from .map import MapView
 from .model import Condition, Event, Search, SearchResult
-from .places import places, spiral_speed
-from .presentation import Cell, as_text, closest_approaches, columns, default_name, explain, moments, rows, search_text, summary
+from .places import places, wind
+from .presentation import Cell, about, as_text, closest_approaches, columns, default_name, explain, moments, rows, search_text, summary
 
 _SORT_KEY = Qt.UserRole + 1
 _CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#ca8a04", "#db2777")]
 _LIMIT, _EVENT, _SELECTED = QColor("#dc2626"), QColor(59, 130, 246, 22), QColor(59, 130, 246, 70)
+_WARNING = QColor("#ef4444")
 _MOST_MARKED = 200  # simplify: beyond, no event is marked; one drawn item each would slow the plot down
 _TITLE_WIDTH = 24
 _HOUR = 3600.0
@@ -37,7 +38,9 @@ class _Item(QTableWidgetItem):
     def __init__(self, cell: Cell):
         super().__init__(cell.text)
         self.setData(_SORT_KEY, cell.key)
-        self.setToolTip(cell.text)
+        self.setToolTip(f"{cell.text}: {cell.warning.lower()}" if cell.warning else cell.text)
+        if cell.warning:
+            self.setForeground(_WARNING)
 
     def __lt__(self, other: QTableWidgetItem) -> bool:
         return self.data(_SORT_KEY) < other.data(_SORT_KEY)
@@ -278,6 +281,10 @@ class ResultsView(QWidget):
         self.whole = QPushButton("Whole period")
         self.whole.setToolTip("Shows the curves over the whole search; click an event to come back to it")
         self.copy = QPushButton("Copy the table")
+        self.about = QLabel()
+        self.about.setWordWrap(True)
+        self.about.setAccessibleName("About the selected event")
+        self.about.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.curves = CurvesView()
         self.map = MapView()
         self.show_map = QCheckBox("Map", checked=True)
@@ -293,7 +300,12 @@ class ResultsView(QWidget):
         why.addWidget(self.map)
         why.setStretchFactor(0, 1)
         why.setChildrenCollapsible(False)
-        self._split.addWidget(why)
+        below = QWidget()
+        why_and_notes = QVBoxLayout(below)
+        why_and_notes.setContentsMargins(0, 0, 0, 0)
+        why_and_notes.addWidget(self.about)
+        why_and_notes.addWidget(why, 1)
+        self._split.addWidget(below)
         self._split.setStretchFactor(1, 2)
         layout = QVBoxLayout(self)
         self._actions = QWidget()
@@ -336,7 +348,9 @@ class ResultsView(QWidget):
         event = self.selected()
         if event is not None:
             self.curves.show_event(self.table.event_index(), event)
-            self.map.show_places(places(self.result.search, event), spiral_speed(event), curve_colors(self.result))
+            self.about.setText(about(event))
+            self.about.setVisible(bool(self.about.text()))
+            self.map.show_places(places(self.result.search, event), wind(self.result.search, event), curve_colors(self.result))
 
     def _show_or_hide_map(self) -> None:
         self.map.setVisible(self.show_map.isChecked() and self.result is not None and bool(self.result.events))

@@ -409,3 +409,14 @@ def test_a_wide_speed_range_on_opposite_sides_is_not_split():
         return spans(run({"id": PARKER, "limit": {"min": 178}, "params": speeds}, orbits=orbits, days=450))
     wide = events(wind_speed=300, wind_speed_max=600)
     assert len(wide) <= len(events(wind_speed=300)) + 1
+
+
+def test_a_partner_whose_name_starts_like_another_keeps_its_own_times():
+    from sciqlop_conjunctions.engine import partner_interval
+    from sciqlop_conjunctions.model import Event
+    day = lambda d: datetime(2024, 1, d, tzinfo=timezone.utc)
+    event = Event(day(1), day(2), ("Mars Express", "Mars"), {
+        "Mars_Express_partner_start": day(3).isoformat(), "Mars_Express_partner_stop": day(4).isoformat(),
+        "Mars_partner_start": day(5).isoformat(), "Mars_partner_stop": day(6).isoformat()})
+    assert partner_interval(event, "Mars_") == (day(5).timestamp(), day(6).timestamp())
+    assert partner_interval(event, "Mars_Express_") == (day(3).timestamp(), day(4).timestamp())

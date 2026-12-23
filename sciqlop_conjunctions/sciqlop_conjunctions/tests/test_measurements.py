@@ -231,9 +231,12 @@ def test_parkers_own_instrument_is_used_for_events_without_hourly_data():
     a = result.events[0].attributes
     assert a["partner_measured_wind_speed"] == 305 and a["partner_measured_fraction"] == pytest.approx(1, abs=0.05)
     assert a["partner_measured_wind_instrument"] == "SPAN-i" and "reference_measured_wind_instrument" not in a
-    assert {body for body, *_ in backup.asked} == {"Parker Solar Probe"} and len(backup.asked) == len(result.events) > 1
-    for event, (_, start, stop) in zip(result.events, backup.asked):
-        assert stop - start == pytest.approx((event.stop - event.start).total_seconds() + 7200)
+    assert {body for body, *_ in backup.asked} == {"Parker Solar Probe"} and len(result.events) > 1
+    for event in result.events:
+        asked = [(start, stop) for _, start, stop in backup.asked if start < event.stop.timestamp() and stop > event.start.timestamp()]
+        assert asked[0][0] <= event.start.timestamp() - 3600 and asked[-1][1] == pytest.approx(event.stop.timestamp() + 3600)
+        assert all(stop == start for (_, stop), (start, _) in zip(asked, asked[1:]))
+        assert sum(stop - start for start, stop in asked) < (event.stop - event.start).total_seconds() + 3 * 3600
 
 
 def test_the_hourly_data_comes_first():
@@ -276,3 +279,44 @@ def test_instrument_data_becomes_hourly_speeds(monkeypatch):
     np.testing.assert_allclose(speeds, [np.hypot(300, 40), 400])
     monkeypatch.setattr(speasy, "get_data", lambda *a, **k: None)
     assert fetch_backup("Parker Solar Probe", T0, T0 + 7200) is None
+
+
+def failing(*_):
+    raise OSError("server is down")
+
+
+def test_parkers_own_instrument_is_also_used_when_the_hourly_data_cannot_be_had():
+    def fetch(body, start, stop):
+        return failing() if body == "Parker Solar Probe" else hourly(nothing)(body, start, stop)
+    result = at_parker(fetch, hourly(lambda t: 0 * t + 305))
+    assert result.events[0].attributes["partner_measured_wind_speed"] == 305
+    assert any("server is down" in w for w in result.warnings)
+
+
+def test_an_answer_without_a_single_point_is_nothing(monkeypatch):
+    import speasy
+    from sciqlop_conjunctions.measurements import fetch_backup, fetch_speed
+    empty = SimpleNamespace(time=np.array([], "datetime64[ns]"), values=np.empty((0, 1)))
+    monkeypatch.setattr(speasy, "get_data", lambda *a, **k: empty)
+    assert fetch_speed("Parker Solar Probe", T0, T0 + 7200) is None and fetch_backup("Parker Solar Probe", T0, T0 + 7200) is None
+
+
+def test_the_same_event_with_several_partners_is_downloaded_once():
+    backup = hourly(lambda t: 0 * t + 305)
+    search = Search(name="s", reference="Parker Solar Probe", partners=("Earth", "Solar Orbiter"), start="2024-01-01", stop="2024-03-01",
+                    conditions=[{"id": "sciqlop_conjunctions.reference_sun_distance", "limit": {"max": 5}}])
+    result = engine.find(search, BY_ID, ORBITS.__getitem__)
+    assert len(result.events) == 2
+    with_measured_wind(result, hourly(nothing), fetch_backup=backup)
+    assert len(backup.asked) == len(set(backup.asked))
+    assert all(stop - start <= 10 * 86400 for _, start, stop in backup.asked)
+
+
+def test_hourly_medians_of_a_long_event_are_quick():
+    import time
+    from sciqlop_conjunctions.measurements import _hourly
+    times = np.arange(T0, T0 + 120 * 86400, 7.0)
+    before = time.perf_counter()
+    hours, speeds = _hourly(times, np.where(times < T0 + 3600, 300.0, 400.0))
+    assert time.perf_counter() - before < 0.5
+    assert len(hours) == 120 * 24 and speeds[0] == 300 and (speeds[1:] == 400).all()

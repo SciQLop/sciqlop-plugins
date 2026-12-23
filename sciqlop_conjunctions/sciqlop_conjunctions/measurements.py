@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
@@ -42,6 +43,8 @@ BACKUPS: Mapping[str, Instrument] = {
 Over three orbits in 2020-2022 the medians agree within 5 % beyond 0.15 au; closer there are few hours to compare."""
 
 _HOUR = 3600.0
+_PIECE = 10 * 86400.0
+"""Of a download with a point every few seconds, between two looks at the cancel button."""
 _FASTEST = 1e5
 """km/s: anything above is a fill value."""
 
@@ -56,7 +59,7 @@ def _from_cdaweb(product: str, start: float, stop: float) -> Optional[Samples]:
     """One row per time, whatever the shape of the product."""
     import speasy
     data = speasy.get_data(f"cda/{product}", *(datetime.fromtimestamp(t, tz=timezone.utc) for t in (start, stop)))
-    if data is None:
+    if data is None or len(data.time) == 0:
         return None
     values = np.asarray(data.values, dtype=np.float64).reshape(len(data.time), -1)
     return data.time.astype("datetime64[ns]").astype("int64") / 1e9, values
@@ -73,9 +76,10 @@ def fetch_speed(body: str, start: float, stop: float) -> Optional[Samples]:
 def _hourly(times: np.ndarray, speeds: np.ndarray) -> Samples:
     """The median of each hour that has data, at the middle of the hour."""
     known = np.isfinite(speeds)
-    hours, speeds = times[known] // _HOUR, speeds[known]
-    present = np.unique(hours)
-    return (present + 0.5) * _HOUR, np.array([np.median(speeds[hours == hour]) for hour in present])
+    order = np.argsort(times[known], kind="stable")
+    present, first = np.unique(times[known][order] // _HOUR, return_index=True)
+    by_hour = np.split(speeds[known][order], first[1:])
+    return (present + 0.5) * _HOUR, np.array([np.median(its) for _, its in zip(present, by_hour)])
 
 
 def fetch_backup(body: str, start: float, stop: float) -> Optional[Samples]:
@@ -124,7 +128,20 @@ def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed, cancel
             samples[body] = fetch(body, min(a for a, _ in its) - _HOUR, max(b for _, b in its) + _HOUR)
         except Exception as e:
             warnings.append(f"{body}: could not get the measured solar wind speed: {e}")
+            if body in BACKUPS:
+                samples[body] = None
     return samples, warnings
+
+
+def _in_pieces(fetch: FetchSpeed, body: str, start: float, stop: float, cancel: Cancel) -> Optional[Samples]:
+    found = []
+    for piece in np.arange(start - start % _HOUR, stop, _PIECE):  # from a full hour, so that no hour is cut in two
+        _stop_if(cancel)
+        end = min(piece + _PIECE, stop)
+        samples = fetch(body, float(piece), float(end))
+        if samples is not None:
+            found.append([a[samples[0] < end] for a in samples])
+    return tuple(map(np.concatenate, zip(*found))) if found else None
 
 
 def _with_backup(body: str, measured: dict[str, Any], interval: Interval, fetch: FetchSpeed, cancel: Cancel,
@@ -132,10 +149,11 @@ def _with_backup(body: str, measured: dict[str, Any], interval: Interval, fetch:
     """What was measured, or else what the backup instrument measured. Only around the event: it has a point every few seconds."""
     if measured["measured_fraction"] or body not in BACKUPS:
         return measured
-    _stop_if(cancel)
     instrument, (start, stop) = BACKUPS[body].name, interval
     try:
-        found = _measured(fetch(body, start - _HOUR, stop + _HOUR), interval)
+        found = _measured(_in_pieces(fetch, body, start - _HOUR, stop + _HOUR, cancel), interval)
+    except Cancelled:
+        raise
     except Exception as e:
         warnings.append(f"{body}: could not get the wind measured by {instrument}: {e}")
         return measured
@@ -152,7 +170,7 @@ def _measured_at(search: Search, event: Event) -> list[str]:
     return [body for body, start in starts.items() if f"{start}_measured_wind_speed" in event.attributes]
 
 
-def _speeds(attributes: Mapping[str, Any], prefix: str) -> Optional[tuple[float, float]]:
+def measured_speeds(attributes: Mapping[str, Any], prefix: str) -> Optional[tuple[float, float]]:
     """At the reference and at the partner; one stands for the other where it is not measured."""
     known = [attributes.get(f"{start}_measured_wind_speed") for start in ("reference", f"{prefix}partner")]
     if known == [None, None]:
@@ -166,7 +184,7 @@ def _confirmed(search: Search, event: Event, conditions: Mapping[str, Condition]
     found: dict[str, Any] = {"wind_measured_at": ", ".join(_measured_at(search, event))}
     for partner in event.partners:
         prefix = partner_prefix(search, partner)
-        speeds = _speeds(event.attributes, prefix)
+        speeds = measured_speeds(event.attributes, prefix)
         for use in search.conditions if speeds else ():
             condition, limit = conditions[use.id], use.limit or conditions[use.id].default_limit
             if condition.with_wind is None:
@@ -209,6 +227,7 @@ def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed,
     for spacecraft in looked_at:
         for body, interval in spacecraft.values():
             intervals.setdefault(body, []).append(interval)
+    fetch_backup = lru_cache(maxsize=None)(fetch_backup)  # the reference is the same for all its partners
     samples, warnings = _download(intervals, fetch, cancel)
     events = [
         replace(event, attributes=event.attributes | {

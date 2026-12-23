@@ -21,6 +21,7 @@ _NOTES = {"truncated": "cut by the period or missing data", "has_gap": "orbit mi
 class Cell:
     text: str
     key: Any  # what the column sorts on
+    warning: str = ""  # why not to trust it
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,11 @@ def _range_columns(condition: Condition, key: str, events: tuple[Event, ...], pr
             for name, f in fields if events and f"{prefix}{key}_start_{name}" in events[0].attributes]
 
 
+def _agrees(event: Event, name: str) -> bool:
+    agrees = name.removesuffix("_with_measured_wind") + "_measured_wind_agrees"
+    return all(value for attribute, value in event.attributes.items() if attribute.endswith(agrees))
+
+
 def _confirmed_columns(title: str, condition: Condition, key: str, events: tuple[Event, ...]) -> list[Column]:
     name = f"{key}_with_measured_wind"
     if not any(attribute.endswith(name) for event in events for attribute in event.attributes):
@@ -86,7 +92,7 @@ def _confirmed_columns(title: str, condition: Condition, key: str, events: tuple
     def cell(search: Search, event: Event) -> Cell:
         known = [event.attributes.get(partner_prefix(search, p) + name) for p in event.partners]
         return Cell(" / ".join("not known" if v is None else number(v) for v in known),
-                    float("inf") if known[0] is None else known[0])
+                    float("inf") if known[0] is None else known[0], "" if _agrees(event, name) else "Outside the limit")
     return [Column(_with_unit(title, condition.unit), cell=cell)]
 
 
@@ -162,10 +168,16 @@ def _notes(event: Event) -> list[str]:
         return [value for name, value in event.attributes.items() if name.endswith(end)]
     places = event.attributes.get("wind_measured_at", "")
     robust, agrees = values("_whole_range"), values("_measured_wind_agrees")
-    return [*(text for name, text in _NOTES.items() if event.attributes[name]),
+    return [*(["does not hold with the measured wind"] if not all(agrees) else []),
+            *(text for name, text in _NOTES.items() if event.attributes[name]),
             *(["holds for any speed of the range"] if robust and all(robust) else []),
-            *(["not with the measured wind"] if not all(agrees) else []),
             *([f"wind measured at {places} only"] if places and agrees and "," not in places else [])]
+
+
+def about(event: Event) -> str:
+    """The notes of an event as a sentence, empty when there is nothing to say."""
+    text = "; ".join(_notes(event))
+    return f"{text[0].upper()}{text[1:]}." if text else ""
 
 
 def _row(result: SearchResult, event: Event, shown: list[Column]) -> list[Cell]:

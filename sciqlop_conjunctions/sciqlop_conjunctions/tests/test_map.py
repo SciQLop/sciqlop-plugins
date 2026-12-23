@@ -5,7 +5,7 @@ from PySide6.QtCore import QPointF
 from PySide6.QtGui import QColor
 
 from sciqlop_conjunctions.map import MapView
-from sciqlop_conjunctions.places import Place, earth
+from sciqlop_conjunctions.places import Place, Wind, earth
 
 WHEN = 1.7e9
 
@@ -22,8 +22,8 @@ def near_earth(body, distance, away=0.0, when=WHEN):
     return Place(body, when, earth(WHEN).longitude + away, 0.0, distance)
 
 
-def show(view, *places, speed=400.0):
-    view.show_places(list(places), speed, {p.body: QColor("red") for p in places})
+def show(view, *places, wind=None):
+    view.show_places(list(places), wind or Wind({p.body: 400.0 for p in places}, "searched"), {p.body: QColor("red") for p in places})
 
 
 def test_the_earth_is_at_the_bottom_and_longitudes_turn_counterclockwise(view):
@@ -82,3 +82,36 @@ def test_names_do_not_cover_the_dots(view, away):
     for name in view.labels().values():
         assert not any(name.contains(view.position(body)) for body in ("JUICE", "Parker Solar Probe", "Earth"))
         assert view.rect().contains(name.toRect())
+
+
+def test_the_caption_says_which_speeds_and_where_they_come_from(view):
+    a, b, c = near_earth("A", 1.0), near_earth("B", 0.5), near_earth("C", 0.7)
+    show(view, a, b)
+    assert view.caption() == "Field lines at 400 km/s (searched)"
+    show(view, a, b, wind=Wind({"A": 600.0, "B": 300.0}, "measured"))
+    assert view.caption() == "Field lines at 300 and 600 km/s (measured)"
+    show(view, a, b, c, wind=Wind({"A": 600.0, "B": 300.0, "C": 450.0}, "measured"))
+    assert view.caption() == "Field lines at 300 to 600 km/s (measured)"
+
+
+def test_field_lines_wound_too_many_times_are_not_drawn(view):
+    show(view, near_earth("Voyager_1", 165.0), near_earth("A", 1.0))
+    view.grab()
+    assert not view.shows_field_lines() and "not drawn" in view.caption()
+    show(view, near_earth("A", 5.4))
+    assert view.shows_field_lines()
+
+
+@pytest.mark.parametrize("count", [3, 5, 8])
+def test_names_of_a_crowd_stay_above_the_caption(view, count):
+    show(view, *(near_earth(f"Spacecraft {i}", 1.0 - i / 200, i / 4) for i in range(count)))
+    labels = view.labels().values()
+    assert not any(a.intersects(b) for a, b in combinations(labels, 2))
+    assert all(0 <= r.top() and r.bottom() <= view.caption_rect().top() for r in labels)
+
+
+def test_a_spacecraft_far_from_the_equator_says_its_latitude(view):
+    high, low = Place("ULYSSES", WHEN, 0.0, 79.6, 2.0), Place("A", WHEN, 90.0, -12.2, 0.5)
+    show(view, high, low, near_earth("R", 1.0))
+    assert view.text_of("ULYSSES") == "ULYSSES, 80° north" and view.text_of("A") == "A, 12° south" and view.text_of("R") == "R"
+    assert "80° north" in view.accessibleDescription()

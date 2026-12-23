@@ -145,7 +145,7 @@ def test_the_angle_with_the_measured_wind_is_shown_and_disagreement_is_noted():
     titles = [c.title for c in columns(result, CONDITIONS)]
     row = [c.text for c in rows(result, CONDITIONS)[0]]
     assert row[titles.index("Angle with the measured wind (deg)")] == "7.5"
-    assert "not with the measured wind" in row[-1]
+    assert "does not hold with the measured wind" in row[-1]
 
 
 def test_an_event_that_any_wind_speed_gives_is_noted():
@@ -208,3 +208,25 @@ def test_the_distances_to_the_sun_are_shown():
     a = result.events[0].attributes
     assert cell.text == f"{a['reference_distance_au']:.2f} / {a['partner_distance_au']:.2f}"
     assert not any("Distance to the Sun" in c.title for c in columns(find(RADIAL), CONDITIONS))
+
+
+def with_wind(agrees, angle=17.7):
+    from dataclasses import replace
+    result = find(PARKER)
+    return replace(result, events=tuple(replace(e, attributes=e.attributes | {
+        "parker_connection_with_measured_wind": angle, "parker_connection_measured_wind_agrees": agrees}) for e in result.events))
+
+
+@pytest.mark.parametrize("agrees, warned", [(True, False), (False, True)])
+def test_an_angle_that_no_longer_holds_is_a_warning(agrees, warned):
+    result = with_wind(agrees)
+    titles = [c.title for c in columns(result, CONDITIONS)]
+    cell = rows(result, CONDITIONS)[0][titles.index("Angle with the measured wind (deg)")]
+    assert cell.text == "17.7" and bool(cell.warning) is warned
+    assert not any(c.warning for c in rows(find(PARKER), CONDITIONS)[0])
+
+
+def test_the_notes_of_an_event_make_a_sentence():
+    from sciqlop_conjunctions.presentation import about
+    assert about(with_wind(False).events[0]) == "Does not hold with the measured wind; prediction."
+    assert about(find(RADIAL).events[0]) == ""

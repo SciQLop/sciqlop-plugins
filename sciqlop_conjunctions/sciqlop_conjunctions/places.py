@@ -3,12 +3,14 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Mapping
 
 import numpy as np
 
 from .conditions import FRAME, SOLAR_ROTATION
 from .engine import Orbits, partner_interval, partner_prefix
+from .measurements import measured_speeds
 from .model import Event, OrbitError, Search, SearchResult
 from .orbits import AU_KM
 
@@ -28,20 +30,33 @@ class Place:
     distance: float  # au
 
 
+@dataclass(frozen=True)
+class Wind:
+    speeds: Mapping[str, float]  # km/s, by spacecraft
+    source: str
+
+
+def _closest_approach(event: Event) -> float:
+    """Of the first condition with the first partner. Unlike the middle, it is never in a gap nor between two joined events."""
+    times = (value for name, value in event.attributes.items() if name.endswith("_closest_time"))
+    return datetime.fromisoformat(next(times, event.start.isoformat())).timestamp()
+
+
 def _looked_at(search: Search, event: Event) -> dict[str, tuple[str, float]]:
-    """What the attributes about each spacecraft start with, its name, and the middle of the event as it sees it."""
-    seen = {"reference": (search.reference, (event.start.timestamp(), event.stop.timestamp()))}
+    """What the attributes about each spacecraft start with, its name, and when it is at the closest approach."""
+    start, stop, closest = event.start.timestamp(), event.stop.timestamp(), _closest_approach(event)
+    seen = {"reference": (search.reference, closest)}
     for partner in event.partners:
         prefix = partner_prefix(search, partner)
-        seen[f"{prefix}partner"] = partner, partner_interval(event, prefix)
-    return {start: (body, sum(interval) / 2) for start, (body, interval) in seen.items()}
+        seen[f"{prefix}partner"] = partner, float(np.interp(closest, (start, stop), partner_interval(event, prefix)))
+    return seen
 
 
 def _attributes(start: str, position: np.ndarray) -> dict[str, float]:
     x, y, z = map(float, position)
     distance = float(np.linalg.norm(position))
     return {f"{start}_distance_au": distance / AU_KM, f"{start}_longitude_deg": float(np.degrees(np.arctan2(y, x)) % 360),
-            f"{start}_latitude_deg": float(np.degrees(np.arcsin(z / distance)))}
+            f"{start}_latitude_deg": float(np.degrees(np.arctan2(z, np.hypot(x, y))))}
 
 
 def _positions(times: Mapping[str, list[float]], orbits: Orbits) -> dict[tuple[str, float], np.ndarray]:
@@ -52,12 +67,12 @@ def _positions(times: Mapping[str, list[float]], orbits: Orbits) -> dict[tuple[s
             positions = orbits(body)(np.array(its_times), FRAME)
         except OrbitError:
             continue
-        found |= {(body, t): p for t, p in zip(its_times, positions) if np.isfinite(p).all() and p.any()}
+        found |= {(body, t): p for t, p in zip(its_times, positions) if np.isfinite(p).all() and (p.any() or body == "Sun")}
     return found
 
 
 def with_places(result: SearchResult, orbits: Orbits) -> SearchResult:
-    """The same result, whose events also say where each spacecraft is in the middle of the event."""
+    """The same result, whose events also say where each spacecraft is at the closest approach."""
     looked_at = [_looked_at(result.search, event) for event in result.events]
     times = defaultdict(list)
     for spacecraft in looked_at:
@@ -71,8 +86,10 @@ def with_places(result: SearchResult, orbits: Orbits) -> SearchResult:
 
 
 def places(search: Search, event: Event) -> list[Place]:
-    """The reference, then the partners, as far as they are known."""
+    """The reference, then the partners that are known. Nothing without the reference: the others are compared to it."""
     a = event.attributes
+    if "reference_distance_au" not in a:
+        return []
     return [Place(body, when, a[f"{start}_longitude_deg"], a[f"{start}_latitude_deg"], a[f"{start}_distance_au"])
             for start, (body, when) in _looked_at(search, event).items() if f"{start}_distance_au" in a]
 
@@ -90,15 +107,25 @@ def earth(when: float) -> Place:
 
 def spiral(place: Place, speed: float, reach: float) -> tuple[np.ndarray, np.ndarray]:
     """Longitudes (degrees) and distances (au) of the magnetic field line through a place, from the Sun to `reach`."""
-    distances = np.linspace(0, reach, 200)
+    distances = np.linspace(0, reach, 1000)
     turned = np.degrees(SOLAR_ROTATION * (distances - place.distance) * AU_KM / speed)
     return place.longitude - turned, distances
 
 
-def spiral_speed(event: Event) -> float:
-    """The wind measured at the reference, or the one the event was found with."""
+def _searched_wind(event: Event) -> tuple[float, str]:
     def first(end: str) -> list[float]:
         return [v for name, v in event.attributes.items() if name.endswith(end) and "measured" not in name][:1]
-    measured = event.attributes.get("reference_measured_wind_speed")
-    needed = first("_start_wind_speed") + first("_stop_wind_speed")
-    return float(measured or np.mean(needed or first("_wind_speed") or [_USUAL_SPEED]))
+    needed = first("_start_wind_speed") + first("_stop_wind_speed") or first("_wind_speed")
+    return (float(np.mean(needed)), "searched") if needed else (_USUAL_SPEED, "usual speed")
+
+
+def wind(search: Search, event: Event) -> Wind:
+    """At each spacecraft: measured there or at the other one, as for the angles of the table, or else what was searched."""
+    speed, source = _searched_wind(event)
+    speeds = dict.fromkeys((*event.partners, search.reference), speed)
+    for partner in event.partners:
+        measured = measured_speeds(event.attributes, partner_prefix(search, partner))
+        if measured:
+            speeds |= {search.reference: measured[0], partner: measured[1]}
+            source = "measured"
+    return Wind(speeds, source)

@@ -93,7 +93,11 @@ def attribute_keys(search: Search, conditions: Mapping[str, Condition]) -> dict[
 
 def partner_prefix(search: Search, partner: str) -> str:
     """What the attributes about one partner start with, when an event is about several."""
-    return f"{partner.replace(' ', '_')}_" if search.match == "all" else ""
+    return _named_prefix(partner) if search.match == "all" else ""
+
+
+def _named_prefix(partner: str) -> str:
+    return f"{partner.replace(' ', '_')}_"
 
 
 def _epoch(iso: str) -> float:
@@ -102,7 +106,8 @@ def _epoch(iso: str) -> float:
 
 def partner_interval(event: Event, prefix: str) -> tuple[float, float]:
     """When the event is seen at the partner: later or earlier than at the reference if the condition has a delay."""
-    names = [n for n in event.attributes if n.startswith(prefix) and n.endswith("partner_start")]
+    longer = tuple(p for p in map(_named_prefix, event.partners) if p.startswith(prefix) and p != prefix)  # Mars, Mars Express
+    names = [n for n in event.attributes if n.startswith(prefix) and n.endswith("partner_start") and not n.startswith(longer)]
     if not names:
         return event.start.timestamp(), event.stop.timestamp()
     return _epoch(event.attributes[names[0]]), _epoch(event.attributes[names[0].removesuffix("start") + "stop"])

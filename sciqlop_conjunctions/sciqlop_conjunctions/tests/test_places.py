@@ -7,7 +7,7 @@ from sciqlop_conjunctions import engine
 from sciqlop_conjunctions.conditions import BUILTIN
 from sciqlop_conjunctions.model import OrbitError, Search
 from sciqlop_conjunctions.orbits import AU_KM, CircularOrbit
-from sciqlop_conjunctions.places import earth, places, spiral, spiral_speed, with_places
+from sciqlop_conjunctions.places import earth, places, spiral, wind, with_places
 
 T0 = datetime(2024, 1, 1, tzinfo=timezone.utc).timestamp()
 DAY = 86400.0
@@ -31,13 +31,13 @@ def test_each_partner_has_its_own_distance_when_all_are_needed():
     assert a["A_partner_distance_au"] == pytest.approx(0.5) and a["B_partner_distance_au"] == pytest.approx(0.72)
 
 
-def test_places_are_in_the_middle_of_the_event():
+def test_places_are_at_the_closest_approach():
     result = find()
     event = result.events[0]
     here, there = places(result.search, event)
-    middle = (event.start.timestamp() + event.stop.timestamp()) / 2
-    assert (here.body, there.body) == ("R", "A") and here.when == there.when == pytest.approx(middle, abs=1)
-    x, y, _ = ORBITS["R"](np.array([middle]), "HCI")[0]
+    closest = datetime.fromisoformat(event.attributes["radial_alignment_closest_time"]).timestamp()
+    assert (here.body, there.body) == ("R", "A") and here.when == there.when == pytest.approx(closest, abs=1)
+    x, y, _ = ORBITS["R"](np.array([closest]), "HCI")[0]
     assert here.longitude == pytest.approx(np.degrees(np.arctan2(y, x)), abs=1e-6)
 
 
@@ -76,11 +76,49 @@ def test_a_spiral_goes_through_its_spacecraft_and_trails_behind_outwards():
     assert one_au == pytest.approx(-14.18 * AU_KM / 400 / DAY, rel=0.02)
 
 
-def test_the_spiral_uses_the_wind_of_the_event():
+def winds(**attributes):
     from dataclasses import replace
-    event = find().events[0]
-    speed = lambda **a: spiral_speed(replace(event, attributes=a))
-    assert speed() == 400
-    assert speed(parker_connection_wind_speed=350.0) == 350
-    assert speed(same_plasma_wind_speed=300.0, same_plasma_start_wind_speed=600.0, same_plasma_stop_wind_speed=400.0) == 500
-    assert speed(parker_connection_wind_speed=350.0, reference_measured_wind_speed=310.0) == 310
+    result = find()
+    return wind(result.search, replace(result.events[0], attributes=attributes))
+
+
+def test_the_spirals_use_the_wind_the_event_was_found_with():
+    assert winds().speeds == {"R": 400, "A": 400} and winds().source == "usual speed"
+    assert winds(parker_connection_wind_speed=350.0).speeds == {"R": 350, "A": 350}
+    ranged = winds(same_plasma_wind_speed=300.0, same_plasma_start_wind_speed=600.0, same_plasma_stop_wind_speed=400.0)
+    assert ranged.speeds == {"R": 500, "A": 500} and ranged.source == "searched"
+
+
+def test_each_spacecraft_has_the_spiral_of_its_measured_wind_like_the_table():
+    both = winds(parker_connection_wind_speed=350.0, reference_measured_wind_speed=300.0, partner_measured_wind_speed=600.0)
+    assert both.speeds == {"R": 300, "A": 600} and both.source == "measured"
+    assert winds(parker_connection_wind_speed=350.0, partner_measured_wind_speed=300.0).speeds == {"R": 300, "A": 300}
+
+
+def test_a_joined_event_is_shown_during_a_conjunction():
+    result = find(orbits={"R": ORBITS["R"], "A": CircularOrbit(0.3, 1, T0)}.__getitem__, merge_gap=90 * DAY)
+    here, there = places(result.search, result.events[0])
+    assert abs((here.longitude - there.longitude + 180) % 360 - 180) < 1
+
+
+def test_a_gap_in_an_orbit_does_not_remove_a_spacecraft():
+    whole = find("same_plasma").events[0]
+    middle = (whole.start.timestamp() + whole.stop.timestamp()) / 2
+
+    def orbits(body):
+        def orbit(times, frame):
+            hole = (body == "R") & (np.abs(times - middle) < 2 * 3600)
+            return np.where(hole[:, None], np.nan, ORBITS[body](times, frame))
+        return orbit
+    result = find("same_plasma", orbits=orbits, merge_gap=DAY)
+    assert result.events[0].attributes["has_gap"]
+    assert [p.body for p in places(result.search, result.events[0])] == ["R", "A"]
+
+
+def test_the_sun_is_at_no_distance_from_itself():
+    orbits = {"R": lambda times, frame: np.zeros((len(times), 3)), "A": ORBITS["A"]}
+    search = Search(name="s", reference="Sun", partners=("A",), start="2024-01-01", stop="2024-02-01",
+                    conditions=[{"id": "sciqlop_conjunctions.distance", "limit": {"max": 1}}])
+    by_name = {"Sun": orbits["R"], "A": orbits["A"]}.__getitem__
+    result = with_places(engine.find(search, CONDITIONS, by_name), by_name)
+    assert [(p.body, p.distance) for p in places(search, result.events[0])] == [("Sun", 0), ("A", pytest.approx(0.5))]

@@ -770,3 +770,21 @@ def test_the_map_can_be_hidden_and_stays_so(qtbot, panel):
     assert not panel.results.map.isVisible()
     search(qtbot, panel)
     assert not panel.results.map.isVisible() and panel.results.curves.isVisible()
+
+
+def test_the_notes_of_the_selected_event_are_always_in_sight(qtbot, panel, monkeypatch):
+    from dataclasses import replace
+    from sciqlop_conjunctions.api import ConjunctionsApi
+
+    def measured(self, result, orbits=None, cancel=None):
+        return replace(result, events=tuple(replace(e, attributes=e.attributes | {
+            "parker_connection_with_measured_wind": 17.7, "parker_connection_measured_wind_agrees": i == 1}) for i, e in enumerate(result.events)))
+    monkeypatch.setattr(ConjunctionsApi, "with_measured_wind", measured)
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"), stop="2026-01-01")
+    panel.form.measured_wind.setChecked(True)
+    search(qtbot, panel)
+    result = panel.results
+    assert result.table.rowCount() > 1
+    assert "measured wind" in result.about.text() and result.about.isVisible()
+    result.table.selectRow(1)
+    assert "measured wind" not in result.about.text()
