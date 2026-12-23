@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from datetime import datetime, timezone
 from textwrap import wrap
 from typing import Iterable, Mapping, Optional
 
@@ -426,15 +427,19 @@ class ResultsView(QWidget):
         event = self.selected()
         if event is None:
             return
+        self.about.setText(f"{about(event)} {self._plotted(event)}".strip())
+
+    def _plotted(self, event: Event) -> str:
+        """Plots the data of an event, and tells what could not be."""
+        if event.start > datetime.now(timezone.utc):
+            return "This event is still to come: there is no data yet."
         name = f"{self.result.search.reference} - {', '.join(event.partners)} {event.start:%Y-%m-%d}"
         try:
             missing = plot_panels.show_data(name, places(self.result.search, event), event.start, event.stop)
-        except Exception as e:  # SciQLop may still be loading its products
+        except Exception as e:
             log.exception("could not plot the data")
-            self.about.setText(f"{about(event)} Could not plot the data: {e}")
-            return
-        said = f" No solar wind data is known for {', '.join(missing)} at that time." if missing else ""
-        self.about.setText(about(event) + said)
+            return f"Could not plot the data: {e}"
+        return f"No solar wind data is known for {', '.join(missing)} at that time." if missing else ""
 
     def _tick_all(self, ticked: bool) -> None:
         self.table.tick_all(ticked)

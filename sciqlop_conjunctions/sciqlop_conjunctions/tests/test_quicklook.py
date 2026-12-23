@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from sciqlop_conjunctions import plot_panels
+from sciqlop_conjunctions.model import ConjunctionError
 from sciqlop_conjunctions.places import Place
 from sciqlop_conjunctions.quicklook import PRODUCTS, quicklook, without_data
 
@@ -101,6 +102,7 @@ def panels(qapp, monkeypatch):
     monkeypatch.setattr(plot, "create_plot_panel", lambda name=None: made.append(FakePanel(name)) or made[-1])
     monkeypatch.setattr(plot_panels, "_paths", lambda products: {p: ["speasy", "cda", p] for p in products})
     monkeypatch.setattr(plot_panels, "_covers", everything)
+    monkeypatch.setattr(plot_panels, "_loaded", lambda paths: True)
     return made
 
 
@@ -131,6 +133,18 @@ def test_components_drawn_one_by_one_have_the_colors_of_a_vector(panels):
 def test_nothing_to_plot_opens_no_panel(panels):
     start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
     assert plot_panels.show_data("x", [place("JUICE")], start, stop) == ["JUICE"] and panels == []
+
+
+def test_no_empty_panel_is_left_while_sciqlop_loads_its_products(panels, monkeypatch):
+    monkeypatch.setattr(plot_panels, "_loaded", lambda paths: False)
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
+    with pytest.raises(ConjunctionError, match="still loading"):
+        plot_panels.show_data("x", [place("Earth")], start, stop)
+    assert panels == []
+
+
+def test_products_are_loaded_once_all_are_in_the_tree(qapp):
+    assert not plot_panels._loaded([["speasy", "cda", "nothing"]]) and plot_panels._loaded([])
 
 
 def test_paths_are_those_of_the_products_tree(monkeypatch):

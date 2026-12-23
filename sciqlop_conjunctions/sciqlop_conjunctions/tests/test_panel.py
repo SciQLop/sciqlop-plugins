@@ -883,6 +883,18 @@ def test_the_data_of_the_selected_event_is_plotted(qtbot, found, monkeypatch):
     assert "No solar wind data is known for JUICE at that time" in found.about.text()
 
 
+def test_an_event_to_come_has_no_data_yet(qtbot, found, monkeypatch):
+    from dataclasses import replace
+    from datetime import timedelta
+    from sciqlop_conjunctions import plot_panels
+    monkeypatch.setattr(plot_panels, "show_data", lambda *a: pytest.fail("nothing to plot"))
+    later = datetime.now(timezone.utc) + timedelta(days=30)
+    event = replace(found.selected(), start=later, stop=later + timedelta(days=1))
+    monkeypatch.setattr(found, "selected", lambda: event)
+    qtbot.mouseClick(found.plot_data, Qt.LeftButton)
+    assert "This event is still to come: there is no data yet" in found.about.text()
+
+
 def test_a_plot_that_cannot_be_made_is_explained(qtbot, found, monkeypatch):
     from sciqlop_conjunctions import plot_panels
 

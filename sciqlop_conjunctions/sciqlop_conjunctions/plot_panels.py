@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Iterable, Optional
 
+from .model import ConjunctionError
 from .orbits import epoch
 from .places import Place
 from .quicklook import Row, quicklook, without_data
@@ -59,6 +60,12 @@ def _paths(products: Iterable[str]) -> dict[str, list[str]]:
     return found
 
 
+def _loaded(paths: Iterable[list[str]]) -> bool:
+    """SciQLop fills its products tree in the background after it starts."""
+    from SciQLopPlots import ProductsModel
+    return all(ProductsModel.node(path) is not None for path in paths)
+
+
 def _colors(row: Row) -> list[dict]:
     """Of components drawn one by one: SciQLop would give theirs in the order the data arrives."""
     from PySide6.QtGui import QColor
@@ -90,6 +97,8 @@ def show_data(name: str, seen: list[Place], start: datetime, stop: datetime) -> 
     rows = quicklook(seen, start.timestamp(), stop.timestamp(), _covers)
     if rows:
         paths = _paths(p for row in rows for p in row.products)
+        if not _loaded(paths.values()):
+            raise ConjunctionError("SciQLop is still loading its products, try again in a moment")
         panel = plot.create_plot_panel(name)
         _show_time(panel, start, stop)
         for row in rows:
