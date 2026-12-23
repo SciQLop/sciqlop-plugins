@@ -9,7 +9,7 @@ from typing import Callable, Iterable, Mapping, Optional
 
 import numpy as np
 
-from .model import InvalidSearch, OrbitError, OrbitLike
+from .model import ConjunctionError, InvalidSearch, OrbitError, OrbitLike
 
 AU_KM = 1.495978707e8
 STEP = 600.0
@@ -73,9 +73,12 @@ def fetch_3dview(body: str, start: float, stop: float, frame: str) -> Optional[S
 def bodies_3dview() -> dict[str, tuple[float, float]]:
     """What 3DView can locate, and when."""
     import speasy
-    indexes = speasy.inventories.flat_inventories.cdpp3dview.parameters.values()
+    provider = getattr(speasy.inventories.flat_inventories, "cdpp3dview", None)
+    if provider is None or not provider.parameters:
+        raise ConjunctionError("Speasy has no 3DView orbits: the server was down when Speasy started, or 3DView is "
+                               "disabled in Speasy's configuration. speasy.update_inventories() tries again")
     return {i.spz_uid(): (_epoch(i.start_date), _epoch(i.stop_date))
-            for i in indexes if not i.spz_uid().startswith("Transforms/")}
+            for i in provider.parameters.values() if not i.spz_uid().startswith("Transforms/")}
 
 
 def _simplified(name: str) -> str:

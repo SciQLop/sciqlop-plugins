@@ -24,7 +24,7 @@ def test_times_without_zone_are_utc_and_others_are_converted():
 @pytest.mark.parametrize("change", [
     {"stop": "2023-01-01"}, {"partners": []}, {"partners": ["Earth", "Earth"]}, {"partners": ["JUICE"]},
     {"conditions": []}, {"conditions": OK["conditions"] * 2}, {"merge_gap": -1}, {"min_duration": -1},
-    {"name": ""}, {"name": "a//b"}, {"match": "some"}, {"stpe": 60}])
+    {"name": ""}, {"name": "a//b"}, {"name": "JUICE/Earth"}, {"match": "some"}, {"stpe": 60}])
 def test_bad_searches_are_refused(change):
     with pytest.raises(ValidationError):
         Search(**{**OK, **change})
@@ -45,3 +45,13 @@ def test_margin():
 def test_best_is_the_most_favourable_value():
     v = np.array([np.nan, 1.0, 4.0, 9.0])
     assert (Limit(max=5).best(v), Limit(min=2).best(v), Limit(min=2, max=5).best(v)) == (1, 3, 2)
+
+
+@pytest.mark.parametrize("year", ["2024", 2024, "2024.5", 1704067200.0])
+def test_a_bare_number_is_not_a_date(year):
+    with pytest.raises(ValidationError, match="2024-01-01"):  # pydantic would read it as seconds since 1970
+        Search(**{**OK, "start": year})
+
+
+def test_datetimes_are_dates():
+    assert Search(**{**OK, "start": datetime(2024, 1, 1)}) == Search(**OK)

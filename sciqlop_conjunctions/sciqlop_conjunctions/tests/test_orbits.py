@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from sciqlop_conjunctions.model import Cancelled, InvalidSearch, OrbitError
+from sciqlop_conjunctions.model import Cancelled, ConjunctionError, InvalidSearch, OrbitError
 from sciqlop_conjunctions.orbits import CHUNK, STEP, CircularOrbit, ThreeDViewOrbits, bodies_3dview, fetch_3dview
 
 DAY = 86400.0
@@ -165,3 +165,11 @@ def test_bodies_3dview_leaves_out_rotation_matrices(monkeypatch):
         parameters={"a": index("Solar Orbiter"), "b": index("Transforms/HCI")}))
     monkeypatch.setattr(speasy.inventories, "flat_inventories", flat)
     assert bodies_3dview() == {"Solar Orbiter": (0.0, DAY + 0.5)}
+
+
+@pytest.mark.parametrize("flat", [SimpleNamespace(), SimpleNamespace(cdpp3dview=SimpleNamespace(parameters={}))])
+def test_3dview_unavailable_is_said_plainly(monkeypatch, flat):
+    import speasy
+    monkeypatch.setattr(speasy.inventories, "flat_inventories", flat)
+    with pytest.raises(ConjunctionError, match="3DView.*update_inventories"):
+        bodies_3dview()

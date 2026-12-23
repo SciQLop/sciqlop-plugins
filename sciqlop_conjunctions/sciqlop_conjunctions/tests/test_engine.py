@@ -204,7 +204,10 @@ def _raises(reference, partner, times, params):
 
 @pytest.mark.parametrize("evaluate, said", [
     (_raises, "oops"), (lambda r, p, t, _: Evaluation(np.ones((len(t), 2))), "shape"),
-    (lambda r, p, t, _: Evaluation(np.ones(len(t)), np.ones(3)), "shape"), (lambda r, p, t, _: None, "NoneType")])
+    (lambda r, p, t, _: Evaluation(np.ones(len(t)), np.ones(3)), "shape"), (lambda r, p, t, _: None, "NoneType"),
+    (lambda r, p, t, _: Evaluation(np.full(len(t), "a")), "could not convert"),
+    (lambda r, p, t, _: Evaluation(np.ones(len(t)), t.astype("datetime64[s]")), "epoch seconds"),
+    (lambda r, p, t, _: Evaluation(np.zeros(len(np.add(t, 60, out=t)))), "read-only")])
 def test_broken_condition_is_named(evaluate, said):
     mine = _my_condition("other.broken", evaluate)
     with pytest.raises(ConjunctionError, match=f"other.broken.*{said}"):
@@ -237,3 +240,24 @@ def test_values_gives_each_number_against_time():
     assert len(times) == 10 * 144 + 1 and times[0] == T0 and times[-1] == T0 + 10 * DAY
     c = CONDITIONS[RADIAL]
     np.testing.assert_array_equal(angle, c.evaluate(ORBITS["R"], ORBITS["A"], times, c.params()).value)
+
+
+def test_condition_may_return_lists():
+    mine = _my_condition("other.lists", lambda r, p, t, _: Evaluation([1] * len(t), list(t + 60)))
+    event, = run({"id": "other.lists"}, conditions=_with(mine), days=1).events
+    assert event.attributes["lists_closest"] == 1.0
+    assert day_of(event.attributes["partner_start"]) == pytest.approx(60 / DAY)
+
+
+def test_unknown_partner_times_leave_the_partner_interval_out():
+    mine = _my_condition("other.lost", lambda r, p, t, _: Evaluation(np.zeros(len(t)), np.full(len(t), np.nan)))
+    event, = run({"id": "other.lost"}, conditions=_with(mine), days=1).events
+    assert "partner_start" not in event.attributes
+
+
+@pytest.mark.parametrize("condition", [RADIAL, PLASMA, PARKER])
+def test_the_sun_has_no_direction(condition):
+    orbits = {**ORBITS, "Sun": lambda times, frame: np.zeros((len(times), 3))}
+    for pair in (dict(partners=("Sun",)), dict(reference="Sun")):
+        with pytest.raises(InvalidSearch, match="Sun"):
+            run(use(condition), orbits=orbits, **pair)

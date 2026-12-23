@@ -67,20 +67,29 @@ def _checks(search: Search, conditions: Mapping[str, Condition]) -> list[_Check]
 
 def _times(search: Search) -> np.ndarray:
     start, stop = search.start.timestamp(), search.stop.timestamp()
-    return np.append(np.arange(start, stop, STEP), stop)
+    times = np.append(np.arange(start, stop, STEP), stop)
+    times.setflags(write=False)  # shared by all conditions: one changing it in place would move every event
+    return times
 
 
-def _require_one_value_per_time(evaluation: Evaluation, times: np.ndarray) -> None:
-    for array in (evaluation.value, evaluation.partner_times):
-        if array is not None and np.shape(array) != times.shape:
-            raise ValueError(f"it gave an array of shape {np.shape(array)} for {len(times)} times")
+def _one_number_per_time(given: Any, times: np.ndarray) -> np.ndarray:
+    array = np.asarray(given)
+    if array.dtype.kind in "mM":
+        raise TypeError("it gave dates or durations: use numbers, and epoch seconds for times")
+    if array.shape != times.shape:
+        raise ValueError(f"it gave an array of shape {array.shape} for {len(times)} times")
+    return array.astype(float)
+
+
+def _checked(evaluation: Evaluation, times: np.ndarray) -> Evaluation:
+    partner_times = evaluation.partner_times
+    return Evaluation(_one_number_per_time(evaluation.value, times),
+                      None if partner_times is None else _one_number_per_time(partner_times, times))
 
 
 def _evaluate(check: _Check, reference: OrbitLike, partner: OrbitLike, times: np.ndarray) -> Evaluation:
     try:
-        evaluation = check.condition.evaluate(reference, partner, times, check.params)
-        _require_one_value_per_time(evaluation, times)
-        return evaluation
+        return _checked(check.condition.evaluate(reference, partner, times, check.params), times)
     except ConjunctionError:
         raise
     except Exception as e:
@@ -140,7 +149,7 @@ def _partner_attributes(checks: list[_Check], evaluations: list[Evaluation], tim
     for check, evaluation in zip(checks, evaluations):
         value, when = _closest(check, evaluation, times, span)
         attributes |= {f"{check.key}_closest": value, f"{check.key}_closest_time": _iso(when)}
-        if evaluation.partner_times is not None:
+        if evaluation.partner_times is not None and np.isfinite(evaluation.partner_times).any():
             start, stop = _at([span.start, span.stop], times, evaluation.partner_times)
             prefix = f"{check.key}_" if several_delays else ""
             attributes |= {f"{prefix}partner_start": _iso(start), f"{prefix}partner_stop": _iso(stop)}

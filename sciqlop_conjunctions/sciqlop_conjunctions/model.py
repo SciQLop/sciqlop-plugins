@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Callable, Literal, Optional
 
 import numpy as np
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 
 class ConjunctionError(Exception):
@@ -69,12 +69,21 @@ def _as_utc(t: datetime) -> datetime:
 
 
 def _usable_in_a_catalog_path(name: str) -> str:
-    if "//" in name:
-        raise ValueError("a name cannot contain '//', which separates the parts of a catalog path")
+    if "/" in name:
+        raise ValueError("a name cannot contain '/', which separates the parts of a catalog path")
     return name
 
 
-UtcTime = Annotated[datetime, AfterValidator(_as_utc)]
+def _refuse_bare_number(t: Any) -> Any:
+    """Pydantic reads "2024" as 2024 seconds after 1970."""
+    try:
+        float(t)
+    except (TypeError, ValueError):
+        return t
+    raise ValueError(f"{t!r} is not a date: write it like 2024-01-01 or 2024-01-01T12:00:00")
+
+
+UtcTime = Annotated[datetime, BeforeValidator(_refuse_bare_number), AfterValidator(_as_utc)]
 Name = Annotated[str, Field(min_length=1), AfterValidator(_usable_in_a_catalog_path)]
 
 

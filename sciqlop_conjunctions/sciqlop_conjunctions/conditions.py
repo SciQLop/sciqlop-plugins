@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
 
-from .model import Condition, Evaluation, Limit, NoParams, OrbitLike
+from .model import Condition, Evaluation, InvalidSearch, Limit, NoParams, OrbitLike
 from .orbits import AU_KM
 
 FRAME = "HCI"  # inertial, so positions at different times compare, and z is the Sun's rotation axis
@@ -24,6 +24,8 @@ def _norm(positions: np.ndarray) -> np.ndarray:
 
 def _angle(p: np.ndarray, q: np.ndarray) -> np.ndarray:
     """In degrees. Unlike arccos, accurate for small angles too."""
+    if np.any(_norm(p) < 1) or np.any(_norm(q) < 1):
+        raise InvalidSearch("the Sun has no direction seen from itself: it can only be used with a distance")
     return np.degrees(np.arctan2(_norm(np.cross(p, q)), np.sum(p * q, axis=-1)))
 
 
