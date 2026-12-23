@@ -11,6 +11,7 @@ from pydantic.fields import FieldInfo
 
 from .engine import attribute_keys, partner_interval, partner_prefix
 from .model import Condition, Event, Limit, Search, SearchResult
+from .places import best_time
 
 Conditions = Mapping[str, Condition]
 
@@ -175,9 +176,9 @@ def _notes(event: Event) -> list[str]:
 
 
 def about(event: Event) -> str:
-    """The notes of an event as a sentence, empty when there is nothing to say."""
-    text = "; ".join(_notes(event))
-    return f"{text[0].upper()}{text[1:]}." if text else ""
+    """When it holds best, then its notes."""
+    best, notes = datetime.fromtimestamp(best_time(event), tz=timezone.utc), "; ".join(_notes(event))
+    return f"Best match on {best:%Y-%m-%d} at {best:%H:%M} UTC." + (f" {notes[0].upper()}{notes[1:]}." if notes else "")
 
 
 def _row(result: SearchResult, event: Event, shown: list[Column]) -> list[Cell]:

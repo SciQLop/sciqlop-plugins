@@ -8,6 +8,7 @@ pytest.importorskip("SciQLop")
 
 from pydantic import BaseModel, Field
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QLineEdit
 
 from sciqlop_conjunctions.api import ConjunctionsApi
@@ -788,3 +789,66 @@ def test_the_notes_of_the_selected_event_are_always_in_sight(qtbot, panel, monke
     assert "measured wind" in result.about.text() and result.about.isVisible()
     result.table.selectRow(1)
     assert "measured wind" not in result.about.text()
+
+
+@pytest.fixture
+def found(qtbot, panel):
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"), stop="2026-01-01")
+    search(qtbot, panel)
+    assert panel.results.table.rowCount() > 2
+    return panel.results
+
+
+@pytest.fixture
+def in_catalog(monkeypatch):
+    from sciqlop_conjunctions import catalog
+    results = []
+    monkeypatch.setattr(catalog, "save_result", lambda result, replace=False: results.append(result) or "Catalogs//x")
+    return results
+
+
+def starts(events):
+    return [e.start for e in events]
+
+
+def save(qtbot, results, in_catalog):
+    before = len(in_catalog)
+    qtbot.mouseClick(results.save_bar.save, Qt.LeftButton)
+    qtbot.waitUntil(lambda: len(in_catalog) > before, timeout=5000)
+    return in_catalog[-1]
+
+
+def test_every_event_is_saved_unless_it_is_unticked(qtbot, found, in_catalog):
+    assert found.save_bar.save.text() == "Save as catalog"
+    assert starts(save(qtbot, found, in_catalog).events) == starts(found.result.events)
+
+
+def test_an_unticked_event_is_not_saved_nor_copied_in_any_order_shown(qtbot, found, in_catalog):
+    count = found.table.rowCount()
+    found.save_bar.name.setText("my choice")
+    found.table.sortItems(2, Qt.DescendingOrder)
+    left_out = found.result.events[found.table.item(0, 0).data(Qt.UserRole)]
+    found.table.item(0, 0).setCheckState(Qt.Unchecked)
+    assert found.save_bar.save.text() == f"Save {count - 1} of {count} events"
+    result = save(qtbot, found, in_catalog)
+    assert starts(result.events) == [t for t in starts(found.result.events) if t != left_out.start] and result.search.name == "my choice"
+    found.copy.click()
+    assert len(QGuiApplication.clipboard().text().splitlines()) == count  # the titles and all but one
+
+
+def test_all_events_can_be_ticked_or_unticked_at_once(qtbot, found, in_catalog):
+    assert found.tick_all.isChecked()
+    found.tick_all.click()
+    assert not any(found.table.item(r, 0).checkState() == Qt.Checked for r in range(found.table.rowCount()))
+    qtbot.mouseClick(found.save_bar.save, Qt.LeftButton)
+    assert "Tick at least one event" in found.save_bar.message.text() and in_catalog == []
+    found.table.item(0, 0).setCheckState(Qt.Checked)
+    assert not found.tick_all.isChecked() and found.save_bar.message.text() == ""
+    found.tick_all.click()
+    assert found.save_bar.save.text() == "Save as catalog"
+
+
+def test_a_new_search_starts_with_every_event_ticked(qtbot, panel, found):
+    found.table.item(0, 0).setCheckState(Qt.Unchecked)
+    search(qtbot, panel)
+    assert found.tick_all.isChecked() and found.save_bar.save.text() == "Save as catalog"

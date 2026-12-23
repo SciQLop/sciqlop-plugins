@@ -36,15 +36,15 @@ class Wind:
     source: str
 
 
-def _closest_approach(event: Event) -> float:
-    """Of the first condition with the first partner. Unlike the middle, it is never in a gap nor between two joined events."""
+def best_time(event: Event) -> float:
+    """When the first condition holds best with the first partner. Unlike the middle, it is never in a gap nor between two joined events."""
     times = (value for name, value in event.attributes.items() if name.endswith("_closest_time"))
     return datetime.fromisoformat(next(times, event.start.isoformat())).timestamp()
 
 
 def _looked_at(search: Search, event: Event) -> dict[str, tuple[str, float]]:
-    """What the attributes about each spacecraft start with, its name, and when it is at the closest approach."""
-    start, stop, closest = event.start.timestamp(), event.stop.timestamp(), _closest_approach(event)
+    """What the attributes about each spacecraft start with, its name, and when it is at the best time."""
+    start, stop, closest = event.start.timestamp(), event.stop.timestamp(), best_time(event)
     seen = {"reference": (search.reference, closest)}
     for partner in event.partners:
         prefix = partner_prefix(search, partner)
@@ -72,7 +72,7 @@ def _positions(times: Mapping[str, list[float]], orbits: Orbits) -> dict[tuple[s
 
 
 def with_places(result: SearchResult, orbits: Orbits) -> SearchResult:
-    """The same result, whose events also say where each spacecraft is at the closest approach."""
+    """The same result, whose events also say where each spacecraft is at the best time."""
     looked_at = [_looked_at(result.search, event) for event in result.events]
     times = defaultdict(list)
     for spacecraft in looked_at:

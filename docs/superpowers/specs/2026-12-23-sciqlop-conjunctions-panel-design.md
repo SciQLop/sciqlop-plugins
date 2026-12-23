@@ -89,6 +89,7 @@ A dock in the centre, opened from the toolbar, the View menu or the Tools menu.
   in the catalog.
 - **"Radially aligned" starts at 10 degrees, not 5**: with 5, 36 of the 168 past alignments listed by Telloni (2023) are missed,
   because latitudes differ. An event too many is easier to discard than a missing one is to notice.
+- **Every event is ticked at first, and only ticked events are saved or copied.** Unticking removes nothing, so it can be undone.
 - **An existing catalog is never replaced silently**: the panel asks, in place, "Replace its events" or "Keep it".
 - States: nothing searched yet, searching (progress, cancel), found, found nothing (closest approach of each condition, so the user
   knows how far the limit is), failed (what happened, and the form is kept), 3DView unavailable (try again).

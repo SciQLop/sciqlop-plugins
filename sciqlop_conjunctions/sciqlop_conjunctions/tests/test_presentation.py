@@ -228,5 +228,7 @@ def test_an_angle_that_no_longer_holds_is_a_warning(agrees, warned):
 
 def test_the_notes_of_an_event_make_a_sentence():
     from sciqlop_conjunctions.presentation import about
-    assert about(with_wind(False).events[0]) == "Does not hold with the measured wind; prediction."
-    assert about(find(RADIAL).events[0]) == ""
+    event = find(RADIAL).events[0]
+    best = datetime.fromisoformat(event.attributes["radial_alignment_closest_time"])
+    assert about(event) == f"Best match on {best:%Y-%m-%d} at {best:%H:%M} UTC."
+    assert about(with_wind(False).events[0]).endswith(" UTC. Does not hold with the measured wind; prediction.")

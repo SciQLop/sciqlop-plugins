@@ -1,6 +1,7 @@
 """What a search found: the events, why each was found, and saving them."""
 from __future__ import annotations
 
+from dataclasses import replace
 from textwrap import wrap
 from typing import Iterable, Mapping, Optional
 
@@ -22,8 +23,9 @@ _SORT_KEY = Qt.UserRole + 1
 _CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#ca8a04", "#db2777")]
 _LIMIT, _EVENT, _SELECTED = QColor("#dc2626"), QColor(59, 130, 246, 22), QColor(59, 130, 246, 70)
 _WARNING = QColor("#ef4444")
+_UNTICKED = "QTableView::indicator:unchecked { width: 12px; height: 12px; border: 1px solid palette(text); border-radius: 3px; }"
 _MOST_MARKED = 200  # simplify: beyond, no event is marked; one drawn item each would slow the plot down
-_TITLE_WIDTH = 24
+_TITLE_WIDTH = 16
 _HOUR = 3600.0
 _PLOT_HEIGHT = 170  # below that, the axis labels leave no room for the curve
 
@@ -53,6 +55,7 @@ class EventTable(QTableWidget):
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.setStyleSheet(_UNTICKED)  # SciQLop's dark theme draws it almost invisible
         self.verticalHeader().hide()
         self.horizontalHeader().setStretchLastSection(True)
 
@@ -70,6 +73,7 @@ class EventTable(QTableWidget):
             for c, cell in enumerate(row):
                 self.setItem(r, c, _Item(cell))
             self.item(r, 0).setData(Qt.UserRole, r)
+            self.item(r, 0).setCheckState(Qt.Checked)
         self.sortByColumn(0, Qt.AscendingOrder)
         self.setSortingEnabled(True)
         self.resizeColumnsToContents()
@@ -78,6 +82,19 @@ class EventTable(QTableWidget):
         """Which event is selected, whatever the order shown."""
         chosen = self.selectedItems()
         return self.item(chosen[0].row(), 0).data(Qt.UserRole) if chosen else None
+
+
+    def ticked(self) -> list[int]:
+        """Which events are ticked, whatever the order shown."""
+        firsts = (self.item(r, 0) for r in range(self.rowCount()))
+        return sorted(first.data(Qt.UserRole) for first in firsts if first.checkState() == Qt.Checked)
+
+    def tick_all(self, ticked: bool) -> None:
+        self.blockSignals(True)
+        for r in range(self.rowCount()):
+            self.item(r, 0).setCheckState(Qt.Checked if ticked else Qt.Unchecked)
+        self.blockSignals(False)
+        self.viewport().update()
 
 
 class _Plot(QWidget):
@@ -219,6 +236,13 @@ class SaveBar(QWidget):
         self.name.setText(name)
         self._say("")
 
+    def keep_only(self, result: SearchResult, count: int) -> None:
+        """What to save instead, out of `count` events."""
+        self._result = result
+        kept = len(result.events)
+        self.save.setText("Save as catalog" if kept == count else f"Save {kept} of {count} events")
+        self._say("")
+
     def _say(self, text: str, ask: bool = False) -> None:
         self.message.setText(text)
         self.message.setVisible(bool(text))
@@ -226,6 +250,9 @@ class SaveBar(QWidget):
         self.keep.setVisible(ask)
 
     def _save_named(self) -> None:
+        if not self._result.events:
+            self._say("Tick at least one event to save.")
+            return
         try:
             result = self._result.renamed(self.name.text().strip())
         except ValidationError as e:
@@ -273,6 +300,7 @@ class ResultsView(QWidget):
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.table = EventTable()
         self.table.itemSelectionChanged.connect(self._show_selected)
+        self.table.itemChanged.connect(self._follow_ticks)
         self.table.clicked.connect(self._show_selected)  # also when it is selected already, to come back to it
         self.show_in_plot = QPushButton("Show in a plot panel")
         self.show_in_plot.setToolTip("Sets the time range of a plot panel to the selected event")
@@ -281,6 +309,10 @@ class ResultsView(QWidget):
         self.whole = QPushButton("Whole period")
         self.whole.setToolTip("Shows the curves over the whole search; click an event to come back to it")
         self.copy = QPushButton("Copy the table")
+        self.copy.setToolTip("Copies the ticked events, to paste in a spreadsheet")
+        self.tick_all = QCheckBox("All events", checked=True)
+        self.tick_all.setToolTip("Ticks or unticks every event. Only ticked events are saved and copied")
+        self.tick_all.clicked.connect(self._tick_all)
         self.about = QLabel()
         self.about.setWordWrap(True)
         self.about.setAccessibleName("About the selected event")
@@ -311,7 +343,7 @@ class ResultsView(QWidget):
         self._actions = QWidget()
         actions = QHBoxLayout(self._actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        for button in (self.show_in_plot, self.whole, self.show_map, self.copy):
+        for button in (self.tick_all, self.show_in_plot, self.whole, self.show_map, self.copy):
             actions.addWidget(button)
         actions.addStretch(1)
         for widget in (self.title, self.notice, self._actions, self._split, self.save_bar):
@@ -337,6 +369,7 @@ class ResultsView(QWidget):
         self._actions.setVisible(bool(result.events))
         if result.events:
             self.save_bar.offer(result, default_name(result.search, conditions))
+            self._follow_ticks()
             self.table.selectRow(0)
             self._show_selected()
 
@@ -349,14 +382,24 @@ class ResultsView(QWidget):
         if event is not None:
             self.curves.show_event(self.table.event_index(), event)
             self.about.setText(about(event))
-            self.about.setVisible(bool(self.about.text()))
             self.map.show_places(places(self.result.search, event), wind(self.result.search, event), curve_colors(self.result))
+
+    def _tick_all(self, ticked: bool) -> None:
+        self.table.tick_all(ticked)
+        self._follow_ticks()
+
+    def _follow_ticks(self) -> None:
+        events = self.result.events
+        ticked = [events[i] for i in self.table.ticked()]
+        self.tick_all.setChecked(len(ticked) == len(events))
+        self.save_bar.keep_only(replace(self.result, events=tuple(ticked)), len(events))
 
     def _show_or_hide_map(self) -> None:
         self.map.setVisible(self.show_map.isChecked() and self.result is not None and bool(self.result.events))
 
     def _copy(self) -> None:
-        QGuiApplication.clipboard().setText(as_text(*self._shown))
+        titles, cells = self._shown
+        QGuiApplication.clipboard().setText(as_text(titles, [cells[i] for i in self.table.ticked()]))
 
     def _fill_plot_menu(self) -> None:
         menu, event = self.show_in_plot.menu(), self.selected()

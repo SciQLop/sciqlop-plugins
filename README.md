@@ -40,7 +40,7 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue. A map seen from above
    the Sun shows where the spacecraft are, with their Parker spirals.
 4. *Show in a plot panel* sets the time range of one of your plots to the event, as the reference or as the partner sees it.
-5. Name the catalog and save it. *Recent searches* brings a search back, also after a restart.
+5. Untick the events you do not want, name the catalog and save it. *Recent searches* brings a search back, also after a restart.
 
 **From a notebook**:
 

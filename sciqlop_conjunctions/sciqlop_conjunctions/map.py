@@ -45,7 +45,7 @@ class MapView(QWidget):
         self.setAccessibleName("Map of the event")
         self.setMinimumSize(200, 200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setToolTip("Seen from above the Sun's north pole, at the closest approach. Each spacecraft is drawn when it sees "
+        self.setToolTip("Seen from above the Sun's north pole, at the best match. Each spacecraft is drawn when it sees "
                         "the event, at its real distance from the Sun, whatever its latitude. Dashed: magnetic field lines (Parker spirals).")
         self.show_places([], Wind({}, ""), {})
 
