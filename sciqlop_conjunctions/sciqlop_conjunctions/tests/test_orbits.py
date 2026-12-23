@@ -287,3 +287,22 @@ def test_a_hole_in_an_orbit_is_not_a_planet(monkeypatch):
     monkeypatch.setattr(speasy, "get_data", get_data)
     fetch_3dview("X", 0.0, 5 * DAY, "HCI")
     assert asked == ["3600"]
+
+
+def test_only_the_days_of_a_flyby_are_asked_every_10_minutes(monkeypatch):
+    import speasy
+    asked = []
+
+    def flyby(times):
+        return EARTH(times, "HCI") + np.outer(1e5 * np.exp(-((times - 30 * DAY) / 10800) ** 2), [0, 0, 1])
+
+    def get_data(product, start, stop, sampling, **_):
+        asked.append((start.timestamp(), stop.timestamp(), sampling))
+        times = np.arange(start.timestamp(), stop.timestamp(), float(sampling))
+        return SimpleNamespace(time=(times * 1e9).astype("datetime64[ns]"), unit="km", values=flyby(times))
+    monkeypatch.setattr(speasy, "get_data", get_data)
+    samples = fetch_3dview("X", 0.0, CHUNK, "HCI")
+    (_, _, hourly), (start, stop, fine) = asked
+    assert (hourly, fine) == ("3600", "600") and 29 * DAY < start < 30 * DAY < stop < 31 * DAY
+    times = np.arange(0, CHUNK - DAY, STEP / 2)
+    assert np.linalg.norm(interpolate(times, samples) - flyby(times), axis=1).max() < 250

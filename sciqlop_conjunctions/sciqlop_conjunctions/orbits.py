@@ -95,8 +95,8 @@ def _from_speasy(body: str, start: float, stop: float, frame: str, sampling: flo
         return get()
 
 
-def _near_a_planet(samples: Samples) -> bool:
-    """Whether the orbit bends more than the Sun alone can bend it, by over 200 km between two hourly points."""
+def _near_a_planet(samples: Samples) -> Optional[tuple[float, float]]:
+    """From when to when the orbit bends more than the Sun alone can bend it, by over 200 km between two hourly points."""
     times, positions = samples
     regular = np.flatnonzero(np.isclose(np.diff(times)[1:], SAMPLING) & np.isclose(np.diff(times)[:-1], SAMPLING))
     before, here, after = (positions[regular + i] for i in range(3))
@@ -104,13 +104,16 @@ def _near_a_planet(samples: Samples) -> bool:
     bend = np.linalg.norm(before - 2 * here + after, axis=1) / 8
     by_the_sun = _SUN_GM / np.maximum(distance, 1.0) ** 2 * SAMPLING ** 2 / 8
     rounding = 1e-7 * distance  # 3DView's positions have 7 digits
-    return bool((bend > by_the_sun + rounding + 200).any())
+    bent = times[regular + 1][bend > by_the_sun + rounding + 200]
+    return (float(bent[0]) - 2 * SAMPLING, float(bent[-1]) + 2 * SAMPLING) if len(bent) else None
 
 
 def fetch_3dview(body: str, start: float, stop: float, frame: str) -> Optional[Samples]:
     """Every hour, or every 10 minutes near a planet: a satellite would be thousands of km off a straight line."""
     hourly = _samples(body, start, stop, frame, SAMPLING)
-    return _samples(body, start, stop, frame, STEP) if hourly is not None and _near_a_planet(hourly) else hourly
+    near = None if hourly is None else _near_a_planet(hourly)
+    finer = None if near is None else _samples(body, max(start, near[0]), min(stop, near[1]), frame, STEP)
+    return hourly if finer is None else _merged([finer, hourly])
 
 
 def _samples(body: str, start: float, stop: float, frame: str, sampling: float) -> Optional[Samples]:
