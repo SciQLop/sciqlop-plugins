@@ -77,6 +77,7 @@ Limits to know:
 - The magnetic connection is a Parker spiral, and the wind has the same speed everywhere: 400 km/s unless you change it.
   Give a range when you don't know it: `c.parker_connection(wind_speed=300, wind_speed_max=600)`. An event is found if any speed
   of the range works, and it says which speed it needs as it starts and as it stops, to compare with a measurement.
+- `c.with_measured_wind(result)`, or the box in the panel, adds the speed measured at each spacecraft (hourly data from CDAWeb).
 
 Dependencies: `speasy`
 
