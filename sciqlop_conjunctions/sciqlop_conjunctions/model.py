@@ -151,3 +151,8 @@ class SearchResult:
     events: tuple[Event, ...]
     warnings: tuple[str, ...]
     failed: tuple[str, ...]
+
+    def save(self, path: Optional[str] = None, replace: bool = False) -> str:
+        """Saves the events as a SciQLop catalog and returns its path, by default named after the search."""
+        from .catalog import save_result
+        return save_result(self, path, replace)
