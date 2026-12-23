@@ -287,7 +287,7 @@ def test_values_warn_about_missing_orbits_and_need_one_partner():
 def test_a_wind_slower_than_the_partner_is_refused():
     def outward(times, frame):  # 30 km/s away from the Sun
         return np.stack([0.5 * AU_KM + 30 * times, 0 * times, 0 * times], axis=-1)
-    with pytest.raises(InvalidSearch, match="wind_speed.*4 km/s"):
+    with pytest.raises(InvalidSearch, match="wind speed.*4 km/s"):
         run(use(PLASMA, wind_speed=4), orbits={**ORBITS, "A": outward}, days=10)
     assert run(use(PLASMA, wind_speed=400), orbits={**ORBITS, "A": outward}, days=10).warnings == ()
 
@@ -400,3 +400,12 @@ def test_the_variant_needed_at_an_edge_is_one_that_works():
                      variants=lambda params, count: [P(p=0.0), P(p=1.0)])
     event, = run({"id": "other.mine"}, conditions=_with(mine), days=1).events
     assert event.attributes["mine_start_p"] == 1.0
+
+
+def test_a_wide_speed_range_on_opposite_sides_is_not_split():
+    orbits = {"R": CircularOrbit(1, 0, T0), "A": CircularOrbit(5.2, 1, T0)}
+
+    def events(**speeds):
+        return spans(run({"id": PARKER, "limit": {"min": 178}, "params": speeds}, orbits=orbits, days=450))
+    wide = events(wind_speed=300, wind_speed_max=600)
+    assert len(wide) <= len(events(wind_speed=300)) + 1

@@ -18,13 +18,13 @@ _MAX_ITERATIONS = 50
 class WindParams(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     wind_speed: float = Field(400.0, gt=0, title="Solar wind speed", json_schema_extra={"unit": "km/s"})
-    wind_speed_max: Optional[float] = Field(None, gt=0, title="Up to", json_schema_extra={"unit": "km/s"},
-                                            description="Tries every speed from the first to this one")
+    wind_speed_max: Optional[float] = Field(None, gt=0, title="Wind speed up to", json_schema_extra={"unit": "km/s"},
+                                            description="When the speed is not known: an event is found if any speed between the two works")
 
     @model_validator(mode="after")
     def _is_in_order(self):
         if self.wind_speed_max is not None and self.wind_speed_max <= self.wind_speed:
-            raise ValueError(f"wind_speed_max ({self.wind_speed_max:g}) must be above wind_speed ({self.wind_speed:g})")
+            raise ValueError(f"the second wind speed ({self.wind_speed_max:g}) must be above the first ({self.wind_speed:g})")
         return self
 
     def variants(self, count: int) -> list[WindParams]:
@@ -75,7 +75,7 @@ def _arrival_times(distance: np.ndarray, partner: OrbitLike, times: np.ndarray, 
         settled, delay = not np.any(np.abs(updated - delay) > _DELAY_TOLERANCE), updated
         if settled:
             return times + delay
-    raise InvalidSearch(f"wind_speed is too low: at {speed:g} km/s the wind is not faster than the spacecraft")
+    raise InvalidSearch(f"the wind speed is too low: at {speed:g} km/s the wind is not faster than the spacecraft")
 
 
 def _sun_footpoint(positions: np.ndarray, speed: float) -> np.ndarray:
@@ -151,16 +151,18 @@ RADIAL_ALIGNMENT = Condition(
 SAME_PLASMA = Condition(
     id="sciqlop_conjunctions.same_plasma", label="Sees the same plasma",
     description="The solar wind that passes one spacecraft also passes the other, earlier or later. "
-                "The wind is assumed radial, at a constant speed.",
+                "The wind is assumed radial, and its speed the same all the way. "
+                "With two speeds, an event is found if any speed between them works.",
     quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=same_plasma, params=WindParams,
-    variants=WindParams.variants, with_wind=same_plasma_with_wind)
+    variants=WindParams.variants, with_wind=same_plasma_with_wind, largest=180)
 
 PARKER_CONNECTION = Condition(
     id="sciqlop_conjunctions.parker_connection", label="Magnetically connected",
     description="Both spacecraft are on the same Parker spiral. An estimate from geometry: it ignores the magnetic "
-                "polarity and the real structure of the wind.",
+                "polarity and the real structure of the wind. "
+                "With two speeds, an event is found if any speed between them works.",
     quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=parker_connection, params=WindParams,
-    variants=WindParams.variants, with_wind=parker_connection_with_wind)
+    variants=WindParams.variants, with_wind=parker_connection_with_wind, largest=180)
 
 DISTANCE = Condition(
     id="sciqlop_conjunctions.distance", label="Distance",

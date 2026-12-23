@@ -467,7 +467,7 @@ class SearchForm(QWidget):
         self.message.emit(f"No longer available: {', '.join(lost)}" if lost else "")
 
     def _show_coverage(self, name: str) -> None:
-        known = self._bodies.get(name)
+        known = self._bodies.get(_known_name(name, self._bodies))
         self._coverage.setText(f"Orbit known from {_period_text(known)}" if known else "Type a name to find a spacecraft")
 
     def offered_conditions(self) -> list[Condition]:

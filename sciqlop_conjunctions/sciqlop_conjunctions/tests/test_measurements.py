@@ -199,3 +199,19 @@ def test_cancelling_stops_before_the_next_download():
     with pytest.raises(Cancelled):
         with_measured_wind(find(), fetch, cancel=lambda: len(fetch.asked) >= 1)
     assert len(fetch.asked) == 1
+
+
+def test_it_says_where_the_wind_was_measured():
+    nan = float("nan")
+    assert confirmed("parker_connection", {"Earth": 400.0, "Solar Orbiter": 420.0})["wind_measured_at"] == "Earth, Solar Orbiter"
+    assert confirmed("parker_connection", {"Earth": 400.0, "Solar Orbiter": nan})["wind_measured_at"] == "Earth"
+    assert confirmed("parker_connection", {"Earth": nan, "Solar Orbiter": nan})["wind_measured_at"] == ""
+
+
+def test_the_events_that_cannot_be_confirmed_are_counted():
+    result = find("same_plasma", ("Solar Orbiter", "Parker Solar Probe"), stop="2027-01-01")
+
+    def orbits(body):
+        raise OSError("no more orbits")
+    after = with_measured_wind(result, hourly(lambda t: 0 * t + 400), BY_ID, orbits)
+    assert len(result.events) > 1 and any(f"{len(result.events)} events" in w for w in after.warnings)

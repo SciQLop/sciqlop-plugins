@@ -35,7 +35,7 @@ def number(value: Any) -> str:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return str(value)
     if 0 < abs(value) < 0.001:
-        return "< 0.001"
+        return "< 0.001" if value > 0 else "> -0.001"
     return f"{value:.0f}" if abs(value) >= 100 else f"{value:.3g}"
 
 
@@ -147,10 +147,12 @@ def _value_cell(search: Search, event: Event, attributes: tuple[str, ...]) -> Ce
 def _notes(event: Event) -> list[str]:
     def values(end: str) -> list[bool]:
         return [value for name, value in event.attributes.items() if name.endswith(end)]
+    places = event.attributes.get("wind_measured_at", "")
     robust, agrees = values("_whole_range"), values("_measured_wind_agrees")
     return [*(text for name, text in _NOTES.items() if event.attributes[name]),
             *(["holds for any speed of the range"] if robust and all(robust) else []),
-            *(["not with the measured wind"] if not all(agrees) else [])]
+            *(["not with the measured wind"] if not all(agrees) else []),
+            *([f"wind measured at {places} only"] if places and agrees and "," not in places else [])]
 
 
 def _row(result: SearchResult, event: Event, shown: list[Column]) -> list[Cell]:

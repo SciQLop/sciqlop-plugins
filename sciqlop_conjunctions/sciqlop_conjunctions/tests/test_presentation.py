@@ -103,7 +103,7 @@ def test_validation_errors_read_without_pydantic():
     with pytest.raises(ValidationError) as e:
         WindParams(wind_speed="fast", wind_speed_max=-1)
     text = explain(e.value, WindParams)
-    assert "Solar wind speed: " in text and "Up to: " in text and "pydantic" not in text and "Value error" not in text
+    assert "Solar wind speed: " in text and "Wind speed up to: " in text and "pydantic" not in text and "Value error" not in text
 
 
 def test_nothing_found_although_each_condition_holds_at_times():
@@ -175,3 +175,16 @@ def test_titles_say_which_value_of_the_event_is_shown():
     opposite = search.model_copy(update={"conditions": (search.conditions[0].model_copy(update={"limit": Limit(min=175)}),)})
     titles = [c.title for c in columns(engine_find(opposite, CONDITIONS, ORBITS.__getitem__), CONDITIONS)]
     assert "Largest angle (deg)" in titles
+
+
+def test_wind_measured_at_one_place_only_is_noted():
+    from dataclasses import replace
+    result = find(PARKER)
+    event = replace(result.events[0], attributes=result.events[0].attributes | {
+        "parker_connection_with_measured_wind": 1.0, "parker_connection_measured_wind_agrees": True, "wind_measured_at": "R"})
+    assert "wind measured at R only" in rows(replace(result, events=(event,)), CONDITIONS)[0][-1].text
+
+
+def test_a_small_negative_number_keeps_its_sign():
+    from sciqlop_conjunctions.presentation import number
+    assert number(-0.0001) == "> -0.001"

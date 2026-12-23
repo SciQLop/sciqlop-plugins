@@ -146,9 +146,10 @@ def _checked(evaluation: Evaluation, times: np.ndarray) -> Evaluation:
                       None if partner_times is None else _one_number_per_time(partner_times, times))
 
 
-def _variants_needed(limit: Limit, largest_step: float, count: int) -> int:
+def _variants_needed(limit: Limit, largest: Optional[float], largest_step: float, count: int) -> int:
     """How many variants keep the number from jumping over the limit between two of them."""
-    width = abs(limit.max if limit.min is None else limit.min if limit.max is None else limit.max - limit.min)
+    top = largest if limit.max is None else limit.max
+    width = abs(limit.min) if top is None else top - (limit.min or 0)
     wanted = max(width / 2, 1e-9)
     return count if largest_step <= wanted else int(min((count - 1) * largest_step / wanted, 1e6)) + 2
 
@@ -174,7 +175,7 @@ def _try_all(check: _Check, variants: Sequence[BaseModel], evaluate: Callable[[B
 def _try_enough(check: _Check, evaluate: Callable[[BaseModel], Evaluation]) -> _Outcome:
     variants = check.condition.variants(check.params, _FIRST_VARIANTS)
     outcome, largest_step = _try_all(check, variants, evaluate)
-    needed = _variants_needed(check.limit, largest_step, len(variants))
+    needed = _variants_needed(check.limit, check.condition.largest, largest_step, len(variants))
     more = check.condition.variants(check.params, min(needed, _MOST_VARIANTS))
     if needed == len(variants) or len(more) <= len(variants):  # enough, or a fixed list
         return outcome

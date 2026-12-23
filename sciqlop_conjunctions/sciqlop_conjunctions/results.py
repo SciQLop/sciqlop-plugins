@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit
 from . import catalog, plot_panels
 from .background import Task
 from .model import Condition, Event, Search, SearchResult
-from .presentation import Cell, as_text, closest_approaches, columns, default_name, explain, moments, rows, summary
+from .presentation import Cell, as_text, closest_approaches, columns, default_name, explain, moments, rows, search_text, summary
 
 _SORT_KEY = Qt.UserRole + 1
 _CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#ca8a04", "#db2777")]
@@ -258,6 +258,7 @@ class ResultsView(QWidget):
         self.result: Optional[SearchResult] = None
         self._shown: tuple[list[str], list[list[Cell]]] = [], []
         self.title = QLabel("Choose spacecraft and conditions, then find when they hold.")
+        self.title.setWordWrap(True)
         self.notice = QLabel()
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -293,7 +294,7 @@ class ResultsView(QWidget):
 
     def show_result(self, result: SearchResult, conditions: Mapping[str, Condition]) -> None:
         self.result = result
-        self.title.setText(summary(result))
+        self.title.setText(f"{summary(result)} - {search_text(result.search, conditions)}")
         notice = "\n".join([*result.warnings, *closest_approaches(result, conditions)])
         self.notice.setText(notice)
         self.notice.setVisible(bool(notice))

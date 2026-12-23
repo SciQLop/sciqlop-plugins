@@ -32,8 +32,8 @@ class _Data(BaseModel):
 
 
 class Limit(_Data):
-    min: Optional[float] = None
-    max: Optional[float] = None
+    min: Optional[float] = Field(None, title="At least")
+    max: Optional[float] = Field(None, title="At most")
 
     @model_validator(mode="after")
     def _has_bounds_in_order(self):
@@ -139,7 +139,10 @@ class Condition:
     much from one to the next.
 
     ``with_wind(reference, partner, times, reference_speed, partner_speed)`` gives the number for the solar wind speeds
-    measured at each spacecraft, in km/s, for a condition that depends on the wind."""
+    measured at each spacecraft, in km/s, for a condition that depends on the wind.
+
+    ``largest`` is the largest number possible, 180 for an angle. With only a lower limit, it tells how fine the variants
+    must be."""
     id: str
     label: str
     description: str
@@ -150,6 +153,7 @@ class Condition:
     params: type[BaseModel] = NoParams
     variants: Callable[[BaseModel, int], Sequence[BaseModel]] = lambda params, count: [params]
     with_wind: Optional[Callable[[OrbitLike, OrbitLike, np.ndarray, float, float], np.ndarray]] = None
+    largest: Optional[float] = None
 
     @property
     def short_name(self) -> str:

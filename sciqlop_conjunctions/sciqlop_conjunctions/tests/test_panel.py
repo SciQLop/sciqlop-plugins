@@ -158,7 +158,7 @@ def test_a_search_shows_its_events_and_the_curve_of_the_first(qtbot, panel, api)
     assert api.threads[0] is not threading.main_thread()
     table = panel.results.table
     assert table.rowCount() == len(panel.results.result.events) > 1
-    assert panel.results.title.text().endswith(" events") and len(panel.results.curves.plots) == 1
+    assert " events - " in panel.results.title.text() and len(panel.results.curves.plots) == 1
     x = panel.results.curves.plots[0].x_axis().range()
     first = panel.results.result.events[0]
     assert x.start() < first.start.timestamp() < first.stop.timestamp() < x.stop()
@@ -714,3 +714,30 @@ def test_the_progress_does_not_look_finished_while_the_wind_is_looked_up(qtbot, 
     go.set()
     qtbot.waitUntil(lambda: not panel.searching)
     assert not panel.message.isVisible() and panel.progress.maximum() == 100
+
+
+def test_the_coverage_is_shown_for_a_name_typed_in_any_case(panel):
+    panel.form.reference.setEditText("juice ")
+    assert "2020-01-01 to 2030-01-01" in panel.form._coverage.text()
+
+
+def test_messages_use_the_words_of_the_form(panel):
+    box = panel.form.add_condition("sciqlop_conjunctions.same_plasma")
+    box.field("wind_speed_max").setText("300")
+    with pytest.raises(InvalidSearch) as e:
+        box.use()
+    assert "wind_speed" not in str(e.value) and "300" in str(e.value)
+    box.field("wind_speed_max").setText("")
+    box.maximum.setText("abc")
+    with pytest.raises(InvalidSearch, match="At most"):
+        box.use()
+
+
+def test_the_results_say_which_search_they_are_from(qtbot, panel, api):
+    fill(panel)
+    search(qtbot, panel)
+    panel.form.partners.clear()
+    panel.form.partners.add("Parker Solar Probe")
+    api.fail = ConjunctionError("the server is down")
+    search(qtbot, panel)
+    assert "Solar Orbiter" in panel.results.title.text() and "2024-01-01" in panel.results.title.text()

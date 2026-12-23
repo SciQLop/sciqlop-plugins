@@ -90,6 +90,11 @@ def _event_times(event: Event) -> np.ndarray:
     return np.linspace(start, stop, max(2, int((stop - start) / STEP) + 1))
 
 
+def _measured_at(search: Search, event: Event) -> list[str]:
+    starts = {search.reference: "reference"} | {p: f"{partner_prefix(search, p)}partner" for p in event.partners}
+    return [body for body, start in starts.items() if f"{start}_measured_wind_speed" in event.attributes]
+
+
 def _speeds(attributes: Mapping[str, Any], prefix: str) -> Optional[tuple[float, float]]:
     """At the reference and at the partner; one stands for the other where it is not measured."""
     known = [attributes.get(f"{start}_measured_wind_speed") for start in ("reference", f"{prefix}partner")]
@@ -101,7 +106,7 @@ def _speeds(attributes: Mapping[str, Any], prefix: str) -> Optional[tuple[float,
 def _confirmed(search: Search, event: Event, conditions: Mapping[str, Condition], orbits: Orbits) -> Event:
     """The event, with the number each condition gives for the measured speeds, and whether it is within the limit."""
     keys = attribute_keys(search, conditions)
-    found: dict[str, Any] = {}
+    found: dict[str, Any] = {"wind_measured_at": ", ".join(_measured_at(search, event))}
     for partner in event.partners:
         prefix = partner_prefix(search, partner)
         speeds = _speeds(event.attributes, prefix)
@@ -120,7 +125,8 @@ def _confirmed(search: Search, event: Event, conditions: Mapping[str, Condition]
 def _all_confirmed(search: Search, events: list[Event], conditions: Mapping[str, Condition], orbits: Orbits,
                    cancel: Cancel) -> tuple[list[Event], list[str]]:
     """An event that cannot be confirmed is kept as it is, for instance when the wind is slower than the spacecraft."""
-    done, problems = [], {}
+    done: list[Event] = []
+    problems: dict[str, list[Event]] = {}
     for event in events:
         _stop_if(cancel)
         try:
@@ -129,9 +135,9 @@ def _all_confirmed(search: Search, events: list[Event], conditions: Mapping[str,
             raise
         except Exception as e:
             done.append(event)
-            problems.setdefault(str(e), event)
-    return done, [f"{', '.join(event.partners)} on {event.start:%Y-%m-%d}: could not check with the measured wind: {problem}"
-                  for problem, event in problems.items()]
+            problems.setdefault(str(e), []).append(event)
+    return done, [f"{len(its)} event{'s' if len(its) > 1 else ''} from {its[0].start:%Y-%m-%d} could not be checked with "
+                  f"the measured wind: {problem}" for problem, its in problems.items()]
 
 
 def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed,

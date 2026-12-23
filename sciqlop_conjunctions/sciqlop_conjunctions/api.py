@@ -4,7 +4,7 @@ from __future__ import annotations
 import dataclasses
 import logging
 from datetime import datetime, timezone
-from functools import lru_cache, partial
+from functools import partial
 from typing import TYPE_CHECKING, Callable, Mapping, Optional
 
 import numpy as np
@@ -27,11 +27,6 @@ def _mock_source(orbits: MockOrbits) -> engine.Orbits:
             raise InvalidSearch(f"no orbit given for {body!r}; given: {', '.join(orbits)}")
         return orbits[body]
     return orbit
-
-
-def _kept(orbits: engine.Orbits) -> engine.Orbits:
-    """The same orbits, that give the same object each time, so that what it fetched is used again."""
-    return lru_cache(maxsize=None)(orbits)
 
 
 def _cancellable(orbits: engine.Orbits, cancel: Optional[Callable[[], bool]]) -> engine.Orbits:
@@ -169,7 +164,7 @@ class ConjunctionsApi:
         """The same events, with the median solar wind speed really measured at each spacecraft, which fraction of
         the event was measured, and whether the conditions still hold with these speeds. Hourly data from CDAWeb.
         Blocks, like find."""
-        source = _mock_source(orbits) if orbits is not None else _kept(ThreeDViewOrbits())
+        source = _mock_source(orbits) if orbits is not None else ThreeDViewOrbits()
         measured = measurements.with_measured_wind(result, conditions=self._by_id(),
                                                    orbits=_cancellable(source, cancel), cancel=cancel)
         for warning in measured.warnings[len(result.warnings):]:
