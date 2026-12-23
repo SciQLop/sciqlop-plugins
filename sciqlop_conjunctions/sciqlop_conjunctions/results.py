@@ -73,8 +73,8 @@ class _Plot(QWidget):
         self._times = next(iter(curves.values()))[0]
         self._numbers = {partner: numbers for partner, (_, numbers) in curves.items()}
         self._bounds = [b for b in (limit.min, limit.max) if b is not None]
-        self.setMinimumHeight(_PLOT_HEIGHT)
         self.plot = SciQLopTimeSeriesPlot()
+        self.plot.setMinimumHeight(_PLOT_HEIGHT)
         self.plot.y_axis().set_label(f"{condition.quantity} ({condition.unit})" if condition.unit else condition.quantity)
         for i, (partner, numbers) in enumerate(self._numbers.items()):
             self.plot.line(self._times, numbers, [partner], [_CURVES[i % len(_CURVES)]])
@@ -82,7 +82,8 @@ class _Plot(QWidget):
         self._span = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.plot)
+        layout.addWidget(QLabel(condition.label))
+        layout.addWidget(self.plot, 1)
 
     def _show_range(self, start: float, stop: float, partners: Iterable[str]) -> None:
         from SciQLopPlots import SciQLopPlotRange
@@ -161,16 +162,18 @@ class SaveBar(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self._result: Optional[SearchResult] = None
+        self._asked: Optional[SearchResult] = None  # the one "replace?" is about, whatever the name became since
+        self._saving = False
         self.name = QLineEdit()
         self.name.setAccessibleName("Catalog name")
         self.name.textEdited.connect(lambda: self._say(""))
-        self.name.returnPressed.connect(lambda: self._save(replace=False))
+        self.name.returnPressed.connect(self._save_named)
         self.save = QPushButton("Save as catalog")
-        self.save.clicked.connect(lambda: self._save(replace=False))
+        self.save.clicked.connect(self._save_named)
         self.message = QLabel()
         self.message.setWordWrap(True)
         self.replace = QPushButton("Replace its events")
-        self.replace.clicked.connect(lambda: self._save(replace=True))
+        self.replace.clicked.connect(lambda: self._save(self._asked, replace=True))
         self.keep = QPushButton("Keep it")
         self.keep.clicked.connect(lambda: self._say(""))
         layout = QVBoxLayout(self)
@@ -193,13 +196,24 @@ class SaveBar(QWidget):
         self.replace.setVisible(ask)
         self.keep.setVisible(ask)
 
-    def _save(self, replace: bool) -> None:
+    def _save_named(self) -> None:
         try:
             result = self._result.renamed(self.name.text().strip())
         except ValidationError as e:
             self._say(explain(e, Search))
             return
-        self.save.setEnabled(False)
+        self._save(result, replace=False)
+
+    def _show_saving(self, saving: bool) -> None:
+        self._saving = saving
+        self.save.setEnabled(not saving)
+        self.name.setReadOnly(saving)
+
+    def _save(self, result: SearchResult, replace: bool) -> None:
+        if self._saving:
+            return
+        self._asked = result
+        self._show_saving(True)
         self._say("Saving…")
         # in a thread, because saving waits there for a catalog that is still loading
         task = Task(self).start(catalog.save_result, result, replace=replace)
@@ -207,13 +221,13 @@ class SaveBar(QWidget):
         task.failed.connect(self._on_not_saved)
 
     def _on_saved(self, path: str) -> None:
-        self.save.setEnabled(True)
+        self._show_saving(False)
         self._say(f"Saved in {path.replace('//', ' › ')}")
 
     def _on_not_saved(self, error: Exception) -> None:
-        self.save.setEnabled(True)
+        self._show_saving(False)
         if isinstance(error, FileExistsError):
-            self._say("There is already a catalog with this name.", ask=True)
+            self._say(f"There is already a catalog named “{self._asked.search.name}”.", ask=True)
         else:
             self._say(f"Not saved: {error}")
 

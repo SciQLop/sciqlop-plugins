@@ -98,7 +98,7 @@ def bodies_3dview() -> dict[str, tuple[float, float]]:
     provider = getattr(speasy.inventories.flat_inventories, "cdpp3dview", None)
     if provider is None or not provider.parameters:
         raise ConjunctionError("Speasy has no 3DView orbits: the server was down when Speasy started, or 3DView is "
-                               "disabled in Speasy's configuration. speasy.update_inventories() tries again")
+                               "disabled in Speasy's configuration")
     return {i.spz_uid(): (_epoch(i.start_date), _epoch(i.stop_date))
             for i in provider.parameters.values() if not i.spz_uid().startswith("Transforms/")}
 
@@ -137,8 +137,8 @@ def _hints(name: str, known: Iterable[str]) -> list[str]:
 
 def unknown_body(name: str, known: Iterable[str]) -> InvalidSearch:
     hints = _hints(name, known)
-    hint = f"did you mean {' or '.join(hints)}?" if hints else "see bodies() for the ones it has"
-    return InvalidSearch(f"3DView has no spacecraft or body named {name!r}: {hint}")
+    hint = f": did you mean {' or '.join(hints)}?" if hints else ""
+    return InvalidSearch(f"3DView has no spacecraft or body named {name!r}{hint}")
 
 
 class ThreeDViewOrbits:

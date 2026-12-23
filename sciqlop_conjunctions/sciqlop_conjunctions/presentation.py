@@ -6,6 +6,7 @@ from typing import Any, Mapping, Optional
 
 import numpy as np
 from pydantic import BaseModel, ValidationError
+from pydantic.fields import FieldInfo
 
 from .engine import attribute_keys, partner_prefix
 from .model import Condition, Event, Limit, Search, SearchResult
@@ -27,8 +28,15 @@ class Cell:
     key: Any  # what the column sorts on
 
 
-def number(value: float) -> str:
+def number(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
     return "< 0.001" if 0 < abs(value) < 0.001 else f"{value:.4g}"
+
+
+def unit_of(field: FieldInfo) -> str:
+    extra = field.json_schema_extra
+    return str(extra.get("unit", "")) if isinstance(extra, Mapping) else ""
 
 
 def _with_unit(title: str, unit: Optional[str]) -> str:
@@ -58,7 +66,7 @@ def default_name(search: Search, conditions: Conditions) -> str:
 
 def _range_columns(condition: Condition, key: str, events: tuple[Event, ...], prefix: str) -> list[Column]:
     fields = condition.params.model_fields.items()
-    return [Column(_with_unit(f.title or name, (f.json_schema_extra or {}).get("unit")), (f"{key}_start_{name}", f"{key}_stop_{name}"))
+    return [Column(_with_unit(f.title or name, unit_of(f)), (f"{key}_start_{name}", f"{key}_stop_{name}"))
             for name, f in fields if events and f"{prefix}{key}_start_{name}" in events[0].attributes]
 
 
@@ -106,22 +114,33 @@ def summary(result: SearchResult) -> str:
     return "No event" if count == 0 else f"{count} event{'s' if count > 1 else ''}"
 
 
+def _why_none(search: Search) -> str:
+    """What is missing when each condition holds at times and yet nothing was found."""
+    alone = len(search.conditions) == 1 and (search.match == "any" or len(search.partners) == 1)
+    if alone:
+        return "but never for long enough"
+    return "but never at the same time as the rest" + (" for long enough" if search.min_duration else "")
+
+
+def _closest_approach(search: Search, condition: Condition, limit: Limit, partner: str,
+                      times: np.ndarray, numbers: np.ndarray) -> str:
+    margins = limit.margin(numbers)
+    nearest = int(np.nanargmax(margins))
+    if margins[nearest] >= 0:
+        return f"{partner}: '{condition.label}' holds at times, {_why_none(search)}"
+    day = np.datetime64(int(times[nearest]), "s").astype("datetime64[D]")
+    return (f"Closest to {partner}: {condition.quantity.lower()} {number(float(numbers[nearest]))} {condition.unit} on {day}, "
+            f"the limit is {limit_text(limit, condition.unit)}")
+
+
 def closest_approaches(result: SearchResult, conditions: Conditions) -> list[str]:
     """When nothing was found, how near each condition came to its limit."""
     if result.events:
         return []
-    lines = []
-    for use in result.search.conditions:
-        condition = conditions[use.id]
-        limit = use.limit or condition.default_limit
-        for partner, curves in result.curves.items():
-            times, numbers = curves[use.id]
-            if np.isfinite(numbers).any():
-                nearest = int(np.nanargmax(limit.margin(numbers)))
-                day = np.datetime64(int(times[nearest]), "s").astype("datetime64[D]")
-                lines.append(f"Closest to {partner}: {condition.quantity.lower()} {number(numbers[nearest])} {condition.unit} on {day}, "
-                             f"the limit is {limit_text(limit, condition.unit)}")
-    return lines
+    return [_closest_approach(result.search, conditions[use.id], use.limit or conditions[use.id].default_limit,
+                              partner, *curves[use.id])
+            for use in result.search.conditions for partner, curves in result.curves.items()
+            if np.isfinite(curves[use.id][1]).any()]
 
 
 def explain(error: ValidationError, model: type[BaseModel]) -> str:

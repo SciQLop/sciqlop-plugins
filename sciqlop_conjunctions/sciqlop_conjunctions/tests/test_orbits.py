@@ -172,7 +172,7 @@ def test_bodies_3dview_leaves_out_rotation_matrices(monkeypatch):
 def test_3dview_unavailable_is_said_plainly(monkeypatch, flat):
     import speasy
     monkeypatch.setattr(speasy.inventories, "flat_inventories", flat)
-    with pytest.raises(ConjunctionError, match="3DView.*update_inventories"):
+    with pytest.raises(ConjunctionError, match="3DView.*down"):
         bodies_3dview()
 
 
@@ -187,8 +187,8 @@ def test_usual_short_names_suggest_the_full_one(typed, first_hint):
         ThreeDViewOrbits(FakeServer(), {b: (0, 1) for b in BODIES})(typed)
 
 
-def test_a_name_like_nothing_known_points_to_the_list():
-    with pytest.raises(InvalidSearch, match=r"bodies\(\)"):
+def test_a_name_like_nothing_known_gets_no_hint():
+    with pytest.raises(InvalidSearch, match="'Xylophone'$"):
         ThreeDViewOrbits(FakeServer(), {b: (0, 1) for b in BODIES})("Xylophone")
 
 

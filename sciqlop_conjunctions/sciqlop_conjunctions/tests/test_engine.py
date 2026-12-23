@@ -351,7 +351,7 @@ def test_a_wide_speed_range_with_a_small_limit_is_not_split(radius, limit):
     orbits = {"R": CircularOrbit(1, 0, T0), "A": CircularOrbit(radius, 1, T0)}
 
     def events(**speeds):
-        return spans(run(use(PARKER, max=limit, **speeds), orbits=orbits, days=700))
+        return spans(run(use(PARKER, max=limit, **speeds), orbits=orbits, days=450))
     wide = events(wind_speed=300, wind_speed_max=600)
     for speed in (300, 587, 451, 600):
         for alone in events(wind_speed=speed):

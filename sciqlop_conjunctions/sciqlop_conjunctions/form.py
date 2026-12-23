@@ -1,12 +1,15 @@
 """The search form. A condition's fields come from its own description, so a contributed one needs no widget."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Literal, Mapping, Optional, get_args, get_origin
+from datetime import date, datetime, timedelta, timezone
+from enum import Enum
+from types import UnionType
+from typing import Any, Callable, Literal, Mapping, Optional, Union, get_args, get_origin
 
 from pydantic import ValidationError
 from pydantic.fields import FieldInfo
-from PySide6.QtCore import QDateTime, Qt, QTimeZone, Signal
+from pydantic_core import PydanticUndefined
+from PySide6.QtCore import QDateTime, QEvent, QObject, Qt, QTimer, QTimeZone, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDateTimeEdit, QDoubleSpinBox, QFormLayout, QGroupBox,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton,
@@ -15,10 +18,36 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDateTimeEdit, 
 from .conditions import RADIAL_ALIGNMENT
 from .model import Condition, ConditionUse, InvalidSearch, Limit, Search
 from .orbits import unknown_body
-from .presentation import explain
+from .presentation import explain, unit_of
 
 Coverage = Mapping[str, tuple[datetime, datetime]]
 _HOUR = 3600.0
+_READ_FROM_TEXT = (int, float, str, date, datetime)
+
+
+class _WheelScrollsTheForm(QObject):
+    """Leaves the wheel to the form: scrolling it must not change the fields that pass under the pointer."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Wheel:
+            event.ignore()
+            return True
+        return False
+
+
+def _steady(widget: QWidget) -> QWidget:
+    widget.installEventFilter(_WheelScrollsTheForm(widget))
+    return widget
+
+
+class _BodyBox(QComboBox):
+    """The arrows open the list: they would otherwise choose the next name at once."""
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Up, Qt.Key_Down):
+            self.showPopup()
+        else:
+            super().keyPressEvent(event)
 
 
 def _period_text(coverage: tuple[datetime, datetime]) -> str:
@@ -31,8 +60,12 @@ def _wrapped(text: str) -> QLabel:
     return label
 
 
+def _known_name(typed: str, bodies: Coverage) -> Optional[str]:
+    return next((b for b in bodies if b.lower() == typed.strip().lower()), None)
+
+
 def _body_box(name: str) -> QComboBox:
-    box = QComboBox()
+    box = _steady(_BodyBox())
     box.setEditable(True)
     box.setInsertPolicy(QComboBox.NoInsert)
     box.setAccessibleName(name)
@@ -51,32 +84,85 @@ def _offer(box: QComboBox, bodies: Coverage) -> None:
     box.setEditText(typed)
 
 
+def _plain(value: Any) -> str:
+    """Every digit of a number, without a useless '.0'."""
+    return repr(value).removesuffix(".0") if isinstance(value, float) else str(value)
+
+
+def _choices(values: list[tuple[str, Any]], default: Any) -> QComboBox:
+    combo = _steady(QComboBox())
+    for text, value in values:
+        combo.addItem(text, value)
+    combo.setCurrentIndex(next((i for i, (_, value) in enumerate(values) if value == default), 0))
+    return combo
+
+
 class _Field:
     """One parameter: its widget, and how to read it. Text is read by Pydantic, which knows the type."""
 
     def __init__(self, name: str, info: FieldInfo):
+        self.name = name
         self.title = info.title or name.replace("_", " ").capitalize()
-        self.unit = (info.json_schema_extra or {}).get("unit", "")
-        self.widget, self.read = self._build(info)
+        self.unit = unit_of(info)
+        self._default = info.get_default(call_default_factory=True)
+        self._required = info.is_required()
+        kinds = get_args(info.annotation) if get_origin(info.annotation) in (Union, UnionType) else (info.annotation,)
+        self._none_allowed = type(None) in kinds
+        self._kinds = [k for k in kinds if k is not type(None)]
+        self.widget, self._read = self._build()
         self.widget.setAccessibleName(self.title)
-        self.widget.setToolTip(info.description or "")
+        self.widget.setToolTip(info.description or self.widget.toolTip())
+
+    def _build(self) -> tuple[QWidget, Callable[[], dict[str, Any]]]:
+        kind = self._kinds[0] if len(self._kinds) == 1 else None
+        if kind is bool and not self._none_allowed:
+            check = QCheckBox()
+            check.setChecked(self._default is True)
+            return check, lambda: {self.name: check.isChecked()}
+        choices = self._listed(kind)
+        if choices and not self._none_allowed:
+            combo = _choices(choices, self._default)
+            return combo, lambda: {self.name: choices[combo.currentIndex()][1]}
+        if all(k in _READ_FROM_TEXT for k in self._kinds):
+            return self._text_field()
+        return self._closed_field()
 
     @staticmethod
-    def _build(info: FieldInfo) -> tuple[QWidget, Callable[[], Any]]:
-        if info.annotation is bool:
-            check = QCheckBox()
-            check.setChecked(bool(info.default))
-            return check, check.isChecked
-        if get_origin(info.annotation) is Literal:
-            combo = QComboBox()
-            for choice in get_args(info.annotation):
-                combo.addItem(str(choice), choice)
-            combo.setCurrentText(str(info.default))
-            return combo, combo.currentData
-        required = info.default is not None
-        edit = QLineEdit(f"{info.default:g}" if isinstance(info.default, float) else str(info.default) if required else "")
-        edit.setPlaceholderText("" if required else "optional")
-        return edit, lambda: edit.text().strip() or None
+    def _listed(kind: Any) -> list[tuple[str, Any]]:
+        if get_origin(kind) is Literal:
+            return [(str(choice), choice) for choice in get_args(kind)]
+        if isinstance(kind, type) and issubclass(kind, Enum):
+            return [(str(choice.value), choice) for choice in kind]
+        return []
+
+    def _text_field(self) -> tuple[QWidget, Callable[[], dict[str, Any]]]:
+        edit = QLineEdit("" if self._default in (None, PydanticUndefined) else _plain(self._default))
+        edit.setPlaceholderText("optional" if self._none_allowed else "")
+
+        def read() -> dict[str, Any]:
+            text = edit.text().strip()
+            if text:
+                return {self.name: text}
+            if not self._none_allowed:
+                raise InvalidSearch(f"{self.title}: this field is empty")
+            return {} if self._default is None else {self.name: None}
+        return edit, read
+
+    def _closed_field(self) -> tuple[QWidget, Callable[[], dict[str, Any]]]:
+        """For what a line of text cannot give, such as a list: the default is used."""
+        edit = QLineEdit("" if self._required else str(self._default))
+        edit.setEnabled(False)
+        edit.setToolTip("Can only be changed from a notebook")
+
+        def read() -> dict[str, Any]:
+            if self._required:
+                raise InvalidSearch(f"{self.title}: this can only be given from a notebook")
+            return {}
+        return edit, read
+
+    def given(self) -> dict[str, Any]:
+        """The parameter by name, or nothing to leave it at its default. Raises InvalidSearch if it is missing."""
+        return self._read()
 
 
 def _with_unit(widget: QWidget, unit: str) -> QWidget:
@@ -105,7 +191,7 @@ class ConditionBox(QGroupBox):
         self._lay_out()
 
     def _limit_edit(self, bound: str, default: Optional[float]) -> QLineEdit:
-        edit = QLineEdit("" if default is None else f"{default:g}")
+        edit = QLineEdit("" if default is None else _plain(default))
         edit.setPlaceholderText("no limit")
         edit.setAccessibleName(f"{self.condition.quantity} {bound}")
         return edit
@@ -132,14 +218,15 @@ class ConditionBox(QGroupBox):
 
     def use(self) -> ConditionUse:
         """What the box asks for. Raises InvalidSearch in the words of the box."""
-        given = {name: field.read() for name, field in self._fields.items()}
         try:
-            params = self.condition.params.model_validate({k: v for k, v in given.items() if v is not None})
-            return ConditionUse(id=self.condition.id, limit=self._limit(), params=params.model_dump(include={
-                k for k, v in given.items() if v is not None}))
+            given = {k: v for field in self._fields.values() for k, v in field.given().items()}
+            params = self.condition.params.model_validate(given)
+            return ConditionUse(id=self.condition.id, limit=self._limit(), params=params.model_dump(include=set(given)))
         except ValidationError as e:
             model = self.condition.params if e.title == self.condition.params.__name__ else Limit
             raise InvalidSearch(f"{self.condition.label}: {explain(e, model)}") from e
+        except InvalidSearch as e:
+            raise InvalidSearch(f"{self.condition.label}: {e}") from e
 
 
 class PartnerList(QWidget):
@@ -150,10 +237,13 @@ class PartnerList(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self._bodies: Coverage = {}
-        self._add = _body_box("Add a partner")
-        self._add.lineEdit().setPlaceholderText("Add a spacecraft or a planet")
-        self._add.lineEdit().returnPressed.connect(self._add_typed)
-        self._add.activated.connect(self._add_typed)
+        self.entry = _body_box("Add a partner")
+        self.entry.lineEdit().setPlaceholderText("Add a spacecraft or a planet")
+        # Picking a completion emits both, and changes the text in between: wait until Qt is done
+        self._entered = QTimer(self, singleShot=True, interval=0)
+        self._entered.timeout.connect(self._add_entered)
+        self.entry.lineEdit().returnPressed.connect(self._entered.start)
+        self.entry.activated.connect(self._entered.start)
         self._list = QListWidget()
         self._list.setAccessibleName("Partners")
         self._list.setSelectionMode(QListWidget.ExtendedSelection)
@@ -164,22 +254,27 @@ class PartnerList(QWidget):
         QShortcut(QKeySequence.Delete, self._list, self._remove_selected, context=Qt.WidgetShortcut)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        for widget in (self._add, self._list, self._remove):
+        for widget in (self.entry, self._list, self._remove):
             layout.addWidget(widget)
         self._show_remove()
 
     def set_bodies(self, bodies: Coverage) -> None:
         self._bodies = bodies
-        _offer(self._add, bodies)
+        _offer(self.entry, bodies)
 
     def names(self) -> list[str]:
         return [self._list.item(i).data(Qt.UserRole) for i in range(self._list.count())]
 
     def add(self, typed: str) -> None:
-        name = next((b for b in self._bodies if b.lower() == typed.strip().lower()), None)
+        try:
+            self._add(typed)
+        except InvalidSearch as e:
+            self.refused.emit(str(e))
+
+    def _add(self, typed: str) -> None:
+        name = _known_name(typed, self._bodies)
         if name is None:
-            self.refused.emit(str(unknown_body(typed, self._bodies)))
-            return
+            raise unknown_body(typed.strip(), self._bodies)
         if name not in self.names():
             item = QListWidgetItem(name)
             item.setToolTip(f"Orbit known from {_period_text(self._bodies[name])}")
@@ -191,12 +286,19 @@ class PartnerList(QWidget):
         self._list.clear()
         self.changed.emit()
 
-    def _add_typed(self, *_) -> None:
-        typed = self._add.currentText()
+    def take_typed(self) -> None:
+        """Adds what is in the field, if anything. Raises InvalidSearch, and leaves it there, if it is unknown."""
+        typed = self.entry.currentText()
         if typed.strip():
-            self.add(typed)
-            self._add.setCurrentIndex(-1)
-            self._add.clearEditText()
+            self._add(typed)
+            self.entry.setCurrentIndex(-1)
+            self.entry.clearEditText()
+
+    def _add_entered(self) -> None:
+        try:
+            self.take_typed()
+        except InvalidSearch as e:
+            self.refused.emit(str(e))
 
     def _remove_selected(self) -> None:
         for item in self._list.selectedItems():
@@ -208,7 +310,7 @@ class PartnerList(QWidget):
 
 
 def _moment(name: str) -> QDateTimeEdit:
-    edit = QDateTimeEdit()
+    edit = _steady(QDateTimeEdit())
     edit.setTimeZone(QTimeZone.utc())
     edit.setDisplayFormat("yyyy-MM-dd HH:mm")
     edit.setCalendarPopup(True)
@@ -217,7 +319,7 @@ def _moment(name: str) -> QDateTimeEdit:
 
 
 def _hours(name: str, tip: str) -> QDoubleSpinBox:
-    spin = QDoubleSpinBox(maximum=24 * 365, decimals=1, suffix=" h")
+    spin = _steady(QDoubleSpinBox(maximum=24 * 365, decimals=1, suffix=" h"))
     spin.setAccessibleName(name)
     spin.setToolTip(tip)
     return spin
@@ -241,7 +343,7 @@ class SearchForm(QWidget):
         self.partners = PartnerList()
         self.partners.refused.connect(self.message)
         self.partners.changed.connect(lambda: self.message.emit(""))
-        self.match = QComboBox()
+        self.match = _steady(QComboBox())
         self.match.addItem("with any of the partners", "any")
         self.match.addItem("with all the partners at once", "all")
         self.start, self.stop = _moment("From"), _moment("To")
@@ -323,10 +425,12 @@ class SearchForm(QWidget):
 
     def search(self) -> Search:
         """What the form asks for. Raises InvalidSearch with what is missing or wrong."""
+        self.partners.take_typed()
         self._require_choices()
+        reference = self.reference.currentText().strip()
         try:
-            return Search(name="search", reference=self.reference.currentText().strip(), partners=self.partners.names(),
-                          start=_to_datetime(self.start), stop=_to_datetime(self.stop), match=self.match.currentData(),
+            return Search(name="search", reference=_known_name(reference, self._bodies) or reference,
+                          partners=self.partners.names(), start=_to_datetime(self.start), stop=_to_datetime(self.stop), match=self.match.currentData(),
                           conditions=[box.use() for box in self.conditions],
                           merge_gap=self.merge_gap.value() * _HOUR, min_duration=self.min_duration.value() * _HOUR)
         except ValidationError as e:

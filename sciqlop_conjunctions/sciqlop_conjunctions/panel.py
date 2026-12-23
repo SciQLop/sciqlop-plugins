@@ -1,9 +1,9 @@
 """The Conjunctions dock: fill the form, look at the events, save them."""
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
                                QWidget)
 
@@ -11,7 +11,10 @@ from .api import ConjunctionsApi
 from .background import Task
 from .form import SearchForm
 from .model import ConjunctionError, InvalidSearch, SearchResult
+from .presentation import summary
 from .results import ResultsView
+
+log = logging.getLogger(__name__)
 
 
 class ConjunctionsPanel(QWidget):
@@ -44,13 +47,12 @@ class ConjunctionsPanel(QWidget):
     def _lay_out(self) -> None:
         scroll = QScrollArea(widgetResizable=True)
         scroll.setFrameShape(QScrollArea.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(self.form)
         running = QHBoxLayout()
         running.addWidget(self.progress, 1)
         running.addWidget(self.cancel_button)
         left = QWidget()
-        left.setMinimumWidth(340)
+        left.setMinimumWidth(380)
         layout = QVBoxLayout(left)
         layout.addWidget(scroll, 1)
         layout.addWidget(self.message)
@@ -101,9 +103,13 @@ class ConjunctionsPanel(QWidget):
         self.message.setVisible(bool(text))
 
     def _show_searching(self, searching: bool) -> None:
-        self.find_button.setVisible(not searching)
+        shown, hidden = (self.cancel_button, self.find_button) if searching else (self.find_button, self.cancel_button)
+        had_focus = hidden.hasFocus()
+        shown.show()
         self.progress.setVisible(searching)
-        self.cancel_button.setVisible(searching)
+        if had_focus:
+            shown.setFocus()
+        hidden.hide()
         self.progress.setValue(0)
 
     def _find(self) -> None:
@@ -133,7 +139,11 @@ class ConjunctionsPanel(QWidget):
 
     def _on_found(self, result: SearchResult) -> None:
         self._end()
-        self.results.show_result(result, {c.id: c for c in self._api.conditions()})
+        try:
+            self.results.show_result(result, {c.id: c for c in self._api.conditions()})
+        except Exception as e:  # a contributed condition can give anything
+            log.exception("could not show the result")
+            self._say(f"{summary(result)} found, but they could not be shown: {e!r}")
 
     def _on_failed(self, error: Exception) -> None:
         self._end()
