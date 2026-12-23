@@ -48,14 +48,13 @@ def _arrival_times(distance: np.ndarray, partner: OrbitLike, times: np.ndarray, 
     A gap in the partner's orbit is guessed across, because an early iteration can fall in it when the arrival
     doesn't. An arrival inside the gap has no position, so it still ends up unknown."""
     delay = np.zeros_like(times)
-    change = np.full_like(times, np.inf)
     for _ in range(_MAX_ITERATIONS):
         asked = times + delay
         updated = (_filled(asked, _norm(partner(asked, FRAME))) - distance) / speed
-        change, delay = np.abs(updated - delay), updated
-        if not np.any(change > _DELAY_TOLERANCE):
-            break
-    return np.where(change <= _DELAY_TOLERANCE, times + delay, np.nan)
+        settled, delay = not np.any(np.abs(updated - delay) > _DELAY_TOLERANCE), updated
+        if settled:
+            return times + delay
+    raise InvalidSearch(f"wind_speed is too low: at {speed:g} km/s the wind is not faster than the spacecraft")
 
 
 def _sun_footpoint(positions: np.ndarray, speed: float) -> np.ndarray:

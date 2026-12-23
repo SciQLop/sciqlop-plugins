@@ -209,6 +209,7 @@ def _raises(reference, partner, times, params):
     (lambda r, p, t, _: Evaluation(np.ones(len(t)), np.ones(3)), "shape"), (lambda r, p, t, _: None, "NoneType"),
     (lambda r, p, t, _: Evaluation(np.full(len(t), "a")), "could not convert"),
     (lambda r, p, t, _: Evaluation(np.ones(len(t)), t.astype("datetime64[s]")), "epoch seconds"),
+    (lambda r, p, t, _: Evaluation(np.where(t == t[3], -np.inf, 0.0)), "infinite"),
     (lambda r, p, t, _: Evaluation(np.zeros(len(np.add(t, 60, out=t)))), "read-only")])
 def test_broken_condition_is_named(evaluate, said):
     mine = _my_condition("other.broken", evaluate)
@@ -279,3 +280,17 @@ def test_values_warn_about_missing_orbits_and_need_one_partner():
     assert warnings == ("A: no orbit from 2024-01-11 to 2024-01-20",)
     with pytest.raises(OrbitError, match="A"):
         values(search(), CONDITIONS, {**ORBITS, "A": broken("A")}.__getitem__)
+
+
+def test_a_wind_slower_than_the_partner_is_refused():
+    def outward(times, frame):  # 30 km/s away from the Sun
+        return np.stack([0.5 * AU_KM + 30 * times, 0 * times, 0 * times], axis=-1)
+    with pytest.raises(InvalidSearch, match="wind_speed.*4 km/s"):
+        run(use(PLASMA, wind_speed=4), orbits={**ORBITS, "A": outward}, days=10)
+    assert run(use(PLASMA, wind_speed=400), orbits={**ORBITS, "A": outward}, days=10).warnings == ()
+
+
+def test_unknown_partner_times_inside_an_event_are_a_gap():
+    mine = _my_condition("other.lost", lambda r, p, t, _: Evaluation(np.zeros(len(t)), np.where(t == t[5], np.nan, t)))
+    event, = run({"id": "other.lost"}, conditions=_with(mine), days=1).events
+    assert event.attributes["has_gap"] is True

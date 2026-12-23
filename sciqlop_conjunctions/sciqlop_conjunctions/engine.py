@@ -78,7 +78,10 @@ def _one_number_per_time(given: Any, times: np.ndarray) -> np.ndarray:
         raise TypeError("it gave dates or durations: use numbers, and epoch seconds for times")
     if array.shape != times.shape:
         raise ValueError(f"it gave an array of shape {array.shape} for {len(times)} times")
-    return array.astype(float)
+    numbers = array.astype(float)
+    if np.isinf(numbers).any():
+        raise ValueError("it gave infinite numbers: use NaN where the number is unknown")
+    return numbers
 
 
 def _checked(evaluation: Evaluation, times: np.ndarray) -> Evaluation:
@@ -161,9 +164,10 @@ def _end_of_day(now: datetime) -> datetime:
 
 
 def _has_gap(evaluations: Mapping[str, list[Evaluation]], times: np.ndarray, span: Span) -> bool:
-    """Whether a number is unknown somewhere in the span, which merging can put there."""
+    """Whether a number or a partner's time is unknown somewhere in the span, which merging can put there."""
     inside = (times >= span.start) & (times <= span.stop)
-    return any(bool(np.isnan(e.value[inside]).any()) for its in evaluations.values() for e in its)
+    arrays = (a for its in evaluations.values() for e in its for a in (e.value, e.partner_times) if a is not None)
+    return any(bool(np.isnan(a[inside]).any()) for a in arrays)
 
 
 def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[Evaluation]], times: np.ndarray,

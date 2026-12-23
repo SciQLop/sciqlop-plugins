@@ -176,7 +176,7 @@ measured on 3DView once it is back.
 
 ### Missing data
 
-- Outside an orbit's coverage, or in a gap, the number is NaN and never matches. Interpolation never crosses a gap.
+- Outside an orbit's coverage, or in a gap, the number is NaN and never matches. Interpolation never crosses a gap; a single missing sample is not one (it costs less than 0.01°).
 - Each missing stretch becomes a warning in the result, such as "BepiColombo: no orbit after 2026-12-07".
 - If 3DView fails for a partner, that partner is reported as failed and the others are still searched. If the reference
   fails, or every partner does, the search raises an error.

@@ -11,7 +11,7 @@ from typing import Callable, Iterable, Mapping, Optional
 
 import numpy as np
 
-from .model import ConjunctionError, InvalidSearch, OrbitError, OrbitLike
+from .model import ConjunctionError, InvalidSearch, OrbitError, OrbitLike, as_utc
 
 AU_KM = 1.495978707e8
 STEP = 600.0
@@ -44,7 +44,9 @@ def _in_a_gap(times: np.ndarray, sampled: np.ndarray, spacing: float) -> np.ndar
 
 
 def interpolate(times: np.ndarray, samples: Samples) -> np.ndarray:
-    """Straight lines between samples; NaN outside them and inside their gaps."""
+    """Straight lines between samples; NaN outside them and inside their gaps.
+
+    One missing sample is not a gap: in 20 minutes the line is at most 0.01 degree off, even close to the Sun."""
     sampled, positions = samples
     if len(sampled) < 2:
         return np.full((len(times), 3), np.nan)
@@ -58,7 +60,7 @@ def _utc(epoch: float) -> datetime:
 
 
 def _epoch(iso: str) -> float:
-    return datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp()
+    return as_utc(datetime.fromisoformat(iso.replace("Z", "+00:00"))).timestamp()
 
 
 def fetch_3dview(body: str, start: float, stop: float, frame: str) -> Optional[Samples]:

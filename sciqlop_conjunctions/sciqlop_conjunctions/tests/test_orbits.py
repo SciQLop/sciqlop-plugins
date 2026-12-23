@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from sciqlop_conjunctions.model import Cancelled, ConjunctionError, InvalidSearch, OrbitError
-from sciqlop_conjunctions.orbits import CHUNK, STEP, CircularOrbit, ThreeDViewOrbits, bodies_3dview, fetch_3dview
+from sciqlop_conjunctions.orbits import (CHUNK, STEP, CircularOrbit, ThreeDViewOrbits, bodies_3dview, fetch_3dview,
+                                         interpolate)
 
 DAY = 86400.0
 EARTH = CircularOrbit(1.0, 0.0)
@@ -189,3 +190,19 @@ def test_usual_short_names_suggest_the_full_one(typed, first_hint):
 def test_a_name_like_nothing_known_points_to_the_list():
     with pytest.raises(InvalidSearch, match=r"bodies\(\)"):
         ThreeDViewOrbits(FakeServer(), {b: (0, 1) for b in BODIES})("Xylophone")
+
+
+def test_one_missing_sample_is_bridged_but_not_two():
+    times = np.arange(10) * STEP
+    line = np.stack([times, times, times], axis=-1)
+    for missing, bridged in (([4], True), ([4, 5], False)):
+        kept = np.delete(np.arange(10), missing)
+        assert np.isfinite(interpolate(times[4:5], (times[kept], line[kept]))).all() == bridged
+
+
+def test_coverage_dates_without_a_time_zone_are_utc(monkeypatch):
+    import speasy
+    body = SimpleNamespace(spz_uid=lambda: "X", start_date="2024-01-01T00:00:00", stop_date="2024-01-02T00:00:00Z")
+    flat = SimpleNamespace(cdpp3dview=SimpleNamespace(parameters={"X": body}))
+    monkeypatch.setattr(speasy.inventories, "flat_inventories", flat)
+    assert bodies_3dview() == {"X": (1704067200.0, 1704153600.0)}

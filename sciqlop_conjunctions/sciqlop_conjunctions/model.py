@@ -64,7 +64,7 @@ class ConditionUse(_Data):
     params: dict[str, Any] = {}
 
 
-def _as_utc(t: datetime) -> datetime:
+def as_utc(t: datetime) -> datetime:
     return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
 
 
@@ -83,7 +83,7 @@ def _refuse_bare_number(t: Any) -> Any:
     raise ValueError(f"{t!r} is not a date: write it like 2024-01-01 or 2024-01-01T12:00:00")
 
 
-UtcTime = Annotated[datetime, BeforeValidator(_refuse_bare_number), AfterValidator(_as_utc)]
+UtcTime = Annotated[datetime, BeforeValidator(_refuse_bare_number), AfterValidator(as_utc)]
 Name = Annotated[str, Field(min_length=1), AfterValidator(_usable_in_a_catalog_path)]
 
 
