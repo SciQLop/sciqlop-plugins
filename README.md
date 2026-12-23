@@ -74,6 +74,10 @@ A plugin contributes its conditions to the `sciqlop_conjunctions.conditions` ext
 
 Limits to know:
 
+- "Radially aligned" is the full angle, latitude included. Published lists often compare longitudes only, and latitudes can differ
+  by 7 degrees and more. To find the same events, use `c.longitude_difference(max=5)` with `c.latitude_difference(max=15)`, or
+  `c.radial_alignment(max=10)`. Either one finds all 168 alignments from 1976 to 2022 listed by
+  [Telloni (2023)](https://doi.org/10.1016/j.jastp.2022.105999); 5 degrees finds 132 of them.
 - Orbits have one point every 10 minutes, so shorter events can be missed.
 - It is meant for the solar wind, not for close conjunctions around a planet.
 - The magnetic connection is a Parker spiral, and the wind has the same speed everywhere: 400 km/s unless you change it.

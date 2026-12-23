@@ -144,7 +144,8 @@ def partner_sun_distance(reference: OrbitLike, partner: OrbitLike, times: np.nda
 
 RADIAL_ALIGNMENT = Condition(
     id="sciqlop_conjunctions.radial_alignment", label="Radially aligned",
-    description="Both spacecraft are in the same direction seen from the Sun. "
+    description="Both spacecraft are in the same direction seen from the Sun, latitude included. Published lists often "
+                "compare longitudes only: use Similar longitude for that, or about 10 degrees here. "
                 "At least 175 degrees puts them on opposite sides.",
     quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=radial_alignment)
 
