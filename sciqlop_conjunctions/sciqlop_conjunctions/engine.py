@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
-from functools import partial, reduce
+from functools import reduce
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 import numpy as np
@@ -17,6 +17,7 @@ from .orbits import STEP
 
 Orbits = Callable[[str], OrbitLike]
 _DAY = 86400.0
+_FIRST_VARIANTS, _MOST_VARIANTS = 9, 400
 
 
 @dataclass(frozen=True)
@@ -25,22 +26,23 @@ class _Check:
     condition: Condition
     limit: Limit
     params: BaseModel
-    variants: Sequence[BaseModel]
     key: str  # what its event attributes start with
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """What the most favourable of the parameters tried gave at each time."""
+    value: np.ndarray
+    partner_times: Optional[np.ndarray]
+    variant: np.ndarray  # index in `variants`
+    worst_margin: np.ndarray  # how far inside the limit the least favourable was, NaN if one is unknown
+    variants: Sequence[BaseModel]
+    too_coarse: bool = False
 
     def ranges(self) -> list[str]:
         """The parameters that change from one variant to another."""
         first, *others = (v.model_dump(mode="json") for v in self.variants)
         return [name for name, value in first.items() if any(o[name] != value for o in others)]
-
-
-@dataclass(frozen=True)
-class _Outcome:
-    """What the most favourable variant gave at each time, and how far inside the limit the least favourable was."""
-    value: np.ndarray
-    partner_times: Optional[np.ndarray]
-    variant: np.ndarray
-    worst_margin: np.ndarray
 
 
 class _Recorded:
@@ -59,12 +61,20 @@ class _Recorded:
         return positions
 
 
+def _wins(limit: Limit, b: np.ndarray, a: np.ndarray) -> np.ndarray:
+    """Where b is more favourable than a: deeper inside the limit or, when both are inside, smaller if that is better."""
+    margin_a, margin_b = limit.margin(a), limit.margin(b)
+    both_inside = (margin_a >= 0) & (margin_b >= 0)
+    deeper = (margin_b > margin_a) | (np.isnan(margin_a) & ~np.isnan(margin_b))
+    return deeper if limit.max is None else np.where(both_inside, b < a, deeper)
+
+
 def _more_favourable(limit: Limit, a: _Outcome, b: _Outcome) -> _Outcome:
-    margin_a, margin_b = limit.margin(a.value), limit.margin(b.value)
-    b_wins = (margin_b > margin_a) | (np.isnan(margin_a) & ~np.isnan(margin_b))
+    b_wins = _wins(limit, b.value, a.value)
     partner_times = None if a.partner_times is None else np.where(b_wins, b.partner_times, a.partner_times)
-    return _Outcome(np.where(b_wins, b.value, a.value), partner_times, np.where(b_wins, b.variant, a.variant),
-                    np.minimum(a.worst_margin, b.worst_margin))
+    return replace(a, value=np.where(b_wins, b.value, a.value), partner_times=partner_times,
+                   variant=np.where(b_wins, b.variant, a.variant),
+                   worst_margin=np.minimum(a.worst_margin, b.worst_margin))
 
 
 def _params(condition: Condition, use: ConditionUse) -> BaseModel:
@@ -94,8 +104,7 @@ def _checks(search: Search, conditions: Mapping[str, Condition]) -> list[_Check]
 
     def check(use: ConditionUse) -> _Check:
         condition = conditions[use.id]
-        params = _params(condition, use)
-        return _Check(condition, use.limit or condition.default_limit, params, condition.variants(params), keys[use.id])
+        return _Check(condition, use.limit or condition.default_limit, _params(condition, use), keys[use.id])
 
     return [check(use) for use in search.conditions]
 
@@ -125,12 +134,45 @@ def _checked(evaluation: Evaluation, times: np.ndarray) -> Evaluation:
                       None if partner_times is None else _one_number_per_time(partner_times, times))
 
 
+def _variants_needed(limit: Limit, largest_step: float, count: int) -> int:
+    """How many variants keep the number from jumping over the limit between two of them."""
+    width = abs(limit.max if limit.min is None else limit.min if limit.max is None else limit.max - limit.min)
+    wanted = max(width / 2, 1e-9)
+    return count if largest_step <= wanted else int(min((count - 1) * largest_step / wanted, 1e6)) + 2
+
+
+def _try_all(check: _Check, variants: Sequence[BaseModel], evaluate: Callable[[BaseModel], Evaluation]
+             ) -> tuple[_Outcome, float]:
+    """The most favourable outcome, and the largest change of the number from one variant to the next."""
+    best, previous, largest_step = None, None, 0.0
+    for index, params in enumerate(variants):
+        given = evaluate(params)
+        outcome = _Outcome(given.value, given.partner_times, np.full(len(given.value), index),
+                           check.limit.margin(given.value), variants)
+        if previous is not None:
+            steps = np.abs(given.value - previous)
+            largest_step = max(largest_step, float(np.max(steps, initial=0.0, where=np.isfinite(steps))))
+        best = outcome if best is None else _more_favourable(check.limit, best, outcome)
+        previous = given.value
+    # outside the limit for the known variants, but one is unknown: it may be inside
+    undecided = np.isnan(best.worst_margin) & (check.limit.margin(best.value) < 0)
+    return replace(best, value=np.where(undecided, np.nan, best.value)), largest_step
+
+
+def _try_enough(check: _Check, evaluate: Callable[[BaseModel], Evaluation]) -> _Outcome:
+    variants = check.condition.variants(check.params, _FIRST_VARIANTS)
+    outcome, largest_step = _try_all(check, variants, evaluate)
+    needed = _variants_needed(check.limit, largest_step, len(variants))
+    more = check.condition.variants(check.params, min(needed, _MOST_VARIANTS))
+    if needed == len(variants) or len(more) <= len(variants):  # enough, or a fixed list
+        return outcome
+    return replace(_try_all(check, more, evaluate)[0], too_coarse=len(more) < needed)
+
+
 def _evaluate(check: _Check, reference: OrbitLike, partner: OrbitLike, times: np.ndarray) -> _Outcome:
-    def outcome(index: int, params: BaseModel) -> _Outcome:
-        given = _checked(check.condition.evaluate(reference, partner, times, params), times)
-        return _Outcome(given.value, given.partner_times, np.full(len(times), index), check.limit.margin(given.value))
     try:
-        return reduce(partial(_more_favourable, check.limit), (outcome(i, v) for i, v in enumerate(check.variants)))
+        return _try_enough(check, lambda params: _checked(
+            check.condition.evaluate(reference, partner, times, params), times))
     except ConjunctionError:
         raise
     except Exception as e:
@@ -186,12 +228,12 @@ def _closest(check: _Check, evaluation: _Outcome, times: np.ndarray, span: Span)
 def _range_attributes(check: _Check, outcome: _Outcome, times: np.ndarray, span: Span) -> dict[str, Any]:
     """The value of a parameter known within a range that the event needs as it starts and as it stops, and whether
     any value would do at some time in between."""
-    if len(check.variants) == 1:
+    if len(outcome.variants) == 1:
         return {}
     inside = (times >= span.start) & (times <= span.stop)
-    needed = {edge: check.variants[outcome.variant[np.abs(times - when).argmin()]].model_dump(mode="json")
+    needed = {edge: outcome.variants[outcome.variant[np.abs(times - when).argmin()]].model_dump(mode="json")
               for edge, when in (("start", span.start), ("stop", span.stop))}
-    return {f"{check.key}_{edge}_{name}": best[name] for edge, best in needed.items() for name in check.ranges()} | {
+    return {f"{check.key}_{edge}_{name}": best[name] for edge, best in needed.items() for name in outcome.ranges()} | {
         f"{check.key}_whole_range": bool((outcome.worst_margin[inside] >= 0).any())}
 
 
@@ -245,6 +287,11 @@ def _events(search: Search, checks: list[_Check], evaluations: Mapping[str, list
     return [_event(search, checks, evaluations, times, span, known_until) for span in spans]
 
 
+def _coarse_warnings(evaluations: Mapping[str, list[_Outcome]]) -> list[str]:
+    return [f"{partner}: the range of {', '.join(o.ranges())} is too wide for so small a limit; events may be split or missed"
+            for partner, its in evaluations.items() for o in its if o.too_coarse]
+
+
 def _warnings(errors: list[OrbitError], orbits: Mapping[str, _Recorded]) -> tuple[str, ...]:
     missing = (f"{body}: no orbit from {_datetime(s.start):%Y-%m-%d} to {_datetime(s.stop):%Y-%m-%d}"
                for body, orbit in orbits.items() for s in _joined(orbit.missing))
@@ -274,7 +321,7 @@ def find(search: Search, conditions: Mapping[str, Condition], orbits: Orbits,
     known_until = _end_of_day(now or datetime.now(timezone.utc))
     events = [event for group in groups for event in _events(search, checks, group, times, known_until)]
     return SearchResult(search=search, events=tuple(sorted(events, key=lambda e: e.start)),
-                        warnings=_warnings(errors, recorded),
+                        warnings=(*_warnings(errors, recorded), *_coarse_warnings(evaluations)),
                         failed=tuple(e.body for e in errors), curves=_curves(checks, evaluations, times))
 
 

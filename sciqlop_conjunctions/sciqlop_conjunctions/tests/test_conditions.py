@@ -99,9 +99,9 @@ def test_a_gap_only_hides_the_plasma_that_arrives_during_it():
 
 
 def test_wind_speeds_are_spread_evenly_in_travel_time():
-    assert WindParams(wind_speed=350).variants() == [WindParams(wind_speed=350)]
-    speeds = np.array([v.wind_speed for v in WindParams(wind_speed=300, wind_speed_max=600).variants()])
-    assert (speeds[0], speeds[-1]) == pytest.approx((300, 600)) and len(speeds) > 20
+    assert WindParams(wind_speed=350).variants(9) == [WindParams(wind_speed=350)]
+    speeds = np.array([v.wind_speed for v in WindParams(wind_speed=300, wind_speed_max=600).variants(9)])
+    assert (speeds[0], speeds[-1]) == pytest.approx((300, 600)) and len(speeds) == 9
     np.testing.assert_allclose(np.diff(1 / speeds), (1 / 600 - 1 / 300) / (len(speeds) - 1))
 
 

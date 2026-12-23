@@ -13,7 +13,6 @@ FRAME = "HCI"  # inertial, so positions at different times compare, and z is the
 _SOLAR_ROTATION = 2 * np.pi / (25.38 * 86400)  # rad/s, sidereal
 _DELAY_TOLERANCE = 1.0  # s
 _MAX_ITERATIONS = 50
-_SPEEDS_TRIED = 41  # 300 to 600 km/s turns the spiral by 47 degrees at 1 AU: at most 1.2 degree between two speeds
 
 
 class WindParams(BaseModel):
@@ -28,11 +27,11 @@ class WindParams(BaseModel):
             raise ValueError(f"wind_speed_max ({self.wind_speed_max:g}) must be above wind_speed ({self.wind_speed:g})")
         return self
 
-    def variants(self) -> list[WindParams]:
+    def variants(self, count: int) -> list[WindParams]:
         """Evenly spread in travel time, because that is what the angle follows."""
         if self.wind_speed_max is None:
             return [self]
-        slowness = np.linspace(1 / self.wind_speed, 1 / self.wind_speed_max, _SPEEDS_TRIED)
+        slowness = np.linspace(1 / self.wind_speed, 1 / self.wind_speed_max, count)
         return [WindParams(wind_speed=float(1 / s)) for s in slowness]
 
 

@@ -104,3 +104,13 @@ def test_validation_errors_read_without_pydantic():
         WindParams(wind_speed="fast", wind_speed_max=-1)
     text = explain(e.value, WindParams)
     assert "Solar wind speed: " in text and "Up to: " in text and "pydantic" not in text and "Value error" not in text
+
+
+def test_nothing_found_although_each_condition_holds_at_times():
+    lines = closest_approaches(find(RADIAL, min_duration=400 * 86400), CONDITIONS)
+    assert len(lines) == 1 and "long enough" in lines[0] and "limit is" not in lines[0]
+
+
+def test_numbers_and_other_values_have_a_text():
+    from sciqlop_conjunctions.presentation import number
+    assert (number(0.0001), number(3.14159), number("fast"), number(True)) == ("< 0.001", "3.142", "fast", "True")

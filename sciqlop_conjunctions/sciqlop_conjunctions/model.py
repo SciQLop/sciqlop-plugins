@@ -50,12 +50,8 @@ class Limit(_Data):
         return np.minimum(above, below)
 
     def best(self, values: np.ndarray) -> int:
-        """Index of the most favourable value."""
-        if self.min is None:
-            return int(np.nanargmin(values))
-        if self.max is None:
-            return int(np.nanargmax(values))
-        return int(np.nanargmin(np.abs(values - (self.min + self.max) / 2)))
+        """Index of the most favourable value: the smallest, unless there is only a lower bound."""
+        return int(np.nanargmax(values) if self.max is None else np.nanargmin(values))
 
 
 class ConditionUse(_Data):
@@ -133,8 +129,9 @@ class Condition:
     """``evaluate(reference, partner, times, params)`` gives one number per time; the condition holds
     while that number is within the limit.
 
-    ``variants(params)`` lists the parameters to try when one is only known within a range: the condition holds
-    if it does for any of them."""
+    ``variants(params, count)`` lists parameters to try when one is only known within a range, `count` of them spread
+    evenly over it; the condition holds if it does for any. The engine asks again for more when the number changes too
+    much from one to the next."""
     id: str
     label: str
     description: str
@@ -143,7 +140,7 @@ class Condition:
     default_limit: Limit
     evaluate: Callable[[OrbitLike, OrbitLike, np.ndarray, BaseModel], Evaluation]
     params: type[BaseModel] = NoParams
-    variants: Callable[[BaseModel], Sequence[BaseModel]] = lambda params: [params]
+    variants: Callable[[BaseModel, int], Sequence[BaseModel]] = lambda params, count: [params]
 
     @property
     def short_name(self) -> str:

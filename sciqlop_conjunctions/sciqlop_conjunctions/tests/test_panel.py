@@ -324,3 +324,197 @@ def test_closing_during_a_search_is_safe(qtbot, api):
     api.go.set()
     api.threads[0].join(5)
     qtbot.wait(20)
+
+
+def pick_typed(qtbot, box, typed):
+    """Type, go down to the first name offered, press Enter: with the keys going where Qt sends them."""
+    box.setFocus()
+    qtbot.keyClicks(box.lineEdit(), typed)
+    popup = box.completer().popup()
+    qtbot.waitUntil(popup.isVisible)
+    qtbot.keyClick(popup, Qt.Key_Down)
+    qtbot.keyClick(popup, Qt.Key_Return)
+    qtbot.wait(20)
+
+
+@pytest.mark.parametrize("typed, name", [("park", "Parker Solar Probe"), ("orb", "Solar Orbiter"), ("solar", None), ("jui", "JUICE")])
+def test_picking_a_completion_with_the_keyboard_adds_only_that_one(qtbot, panel, typed, name):
+    box = panel.form.partners.entry
+    pick_typed(qtbot, box, typed)
+    names = panel.form.partners.names()
+    assert len(names) == 1 and typed in names[0].lower() and (name is None or names == [name])
+    assert box.currentText() == ""
+
+
+def test_typing_a_full_name_and_enter_adds_it(qtbot, panel):
+    box = panel.form.partners.entry
+    qtbot.keyClicks(box.lineEdit(), "Solar Orbiter")
+    box.completer().popup().hide()
+    qtbot.keyClick(box.lineEdit(), Qt.Key_Return)
+    qtbot.waitUntil(lambda: panel.form.partners.names() == ["Solar Orbiter"])
+    qtbot.keyClicks(box.lineEdit(), "SolX")
+    box.completer().popup().hide()
+    qtbot.keyClick(box.lineEdit(), Qt.Key_Return)
+    qtbot.waitUntil(panel.message.isVisible)
+    assert box.currentText() == "SolX"
+
+
+def test_the_down_key_offers_the_list_and_adds_nothing(qtbot, panel):
+    box = panel.form.partners.entry
+    qtbot.keyClick(box, Qt.Key_Down)
+    qtbot.wait(20)
+    assert box.view().isVisible() and panel.form.partners.names() == []
+    box.hidePopup()
+
+
+def test_the_wheel_never_changes_the_search(qtbot, panel):
+    from PySide6.QtCore import QPoint, QPointF
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox
+    fill(panel)
+    panel.form.reference.setCurrentIndex(0)
+    before = panel.form.search()
+    for kind in (QComboBox, QAbstractSpinBox):
+        for widget in panel.form.findChildren(kind):
+            for focused in (False, True):
+                widget.setFocus() if focused else widget.clearFocus()
+                QApplication.sendEvent(widget, QWheelEvent(QPointF(5, 5), widget.mapToGlobal(QPointF(5, 5)), QPoint(), QPoint(0, -120),
+                                                           Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    qtbot.wait(20)
+    assert panel.form.search() == before
+
+
+def test_a_partner_typed_but_not_entered_is_used_or_refused(panel):
+    fill(panel)
+    panel.form.partners.entry.setEditText("parker solar probe")
+    assert panel.form.search().partners == ("Solar Orbiter", "Parker Solar Probe")
+    panel.form.partners.entry.setEditText("SolX")
+    with pytest.raises(InvalidSearch, match="SolX"):
+        panel.form.search()
+
+
+def test_the_reference_can_be_typed_in_any_case(panel):
+    fill(panel)
+    panel.form.reference.setEditText(" juice")
+    assert panel.form.search().reference == "JUICE"
+
+
+def test_a_blank_field_is_refused_unless_optional(panel):
+    box = panel.form.add_condition("sciqlop_conjunctions.same_plasma")
+    box.field("wind_speed").setText("")
+    with pytest.raises(InvalidSearch, match="Solar wind speed"):
+        box.use()
+
+
+def condition_box(qtbot, params, **kwargs):
+    from sciqlop_conjunctions.form import ConditionBox
+    box = ConditionBox(Condition("x.y", "Mine", "", "Angle", "deg", Limit(max=kwargs.get("max", 1)), RADIAL_ALIGNMENT.evaluate, params))
+    qtbot.addWidget(box)
+    return box
+
+
+def test_defaults_are_used_exactly(qtbot):
+    class Params(BaseModel):
+        distance: float = 1234567.0
+    box = condition_box(qtbot, Params, max=1234567.25)
+    assert box.use().params == {"distance": 1234567.0} and box.use().limit.max == 1234567.25
+    assert box.field("distance").text() == "1234567"
+
+
+def test_fields_without_a_default_are_blank_and_must_be_filled(qtbot):
+    class Params(BaseModel):
+        station: str
+        count: int
+        strict: bool
+    box = condition_box(qtbot, Params)
+    assert box.field("station").text() == box.field("count").text() == "" and not box.field("strict").isChecked()
+    with pytest.raises(InvalidSearch, match="Station"):
+        box.use()
+    box.field("station").setText("Nançay")
+    box.field("count").setText("2")
+    assert box.use().params == {"station": "Nançay", "count": 2, "strict": False}
+
+
+def test_unusual_parameters_do_not_break_the_form(qtbot):
+    from enum import Enum
+
+    class Side(Enum):
+        DAY = "day"
+        NIGHT = "night"
+
+    class Inner(BaseModel):
+        a: int = 1
+
+    class Params(BaseModel):
+        side: Side = Side.NIGHT
+        speeds: list[float] = Field(default_factory=lambda: [1.0, 2.0])
+        inner: Inner = Inner()
+        made: float = Field(default_factory=lambda: 3.0, json_schema_extra=lambda schema: None)
+    box = condition_box(qtbot, Params)
+    validated = Params.model_validate(box.use().params)
+    assert validated == Params() and box.field("made").text() == "3"
+    box.field("side").setCurrentIndex(0)
+    assert Params.model_validate(box.use().params).side is Side.DAY
+    assert not box.field("speeds").isEnabled()
+
+
+def test_a_parameter_that_cannot_be_filled_in_here_is_explained(qtbot):
+    class Params(BaseModel):
+        speeds: list[float]
+    with pytest.raises(InvalidSearch, match="Speeds"):
+        condition_box(qtbot, Params).use()
+
+
+def test_events_that_cannot_be_shown_are_explained(qtbot, panel, monkeypatch):
+    fill(panel)
+    monkeypatch.setattr(panel.results, "show_result", lambda *_: 1 / 0)
+    search(qtbot, panel)
+    assert "division by zero" in panel.message.text() and panel.message.isVisible()
+
+
+def test_replacing_only_touches_the_catalog_asked_about(qtbot, panel, monkeypatch):
+    from sciqlop_conjunctions import catalog
+    go, saves = threading.Event(), []
+
+    def save(result, replace=False):
+        saves.append((result.search.name, replace))
+        go.wait(5)
+        if not replace:
+            raise FileExistsError
+        return result.search.name
+    monkeypatch.setattr(catalog, "save_result", save)
+    fill(panel)
+    search(qtbot, panel)
+    bar = panel.results.save_bar
+    bar.name.setText("mine")
+    qtbot.keyClick(bar.name, Qt.Key_Return)
+    qtbot.keyClick(bar.name, Qt.Key_Return)
+    bar.name.selectAll()
+    qtbot.keyClicks(bar.name, "precious")
+    go.set()
+    qtbot.waitUntil(bar.replace.isVisible)
+    assert "mine" in bar.message.text()
+    qtbot.mouseClick(bar.replace, Qt.LeftButton)
+    qtbot.waitUntil(lambda: "Saved" in bar.message.text())
+    assert saves == [("mine", False), ("mine", True)]
+
+
+def test_each_curve_says_which_condition_it_is(qtbot, panel):
+    from PySide6.QtWidgets import QLabel
+    fill(panel)
+    panel.form.add_condition("sciqlop_conjunctions.parker_connection")
+    search(qtbot, panel)
+    shown = {label.text() for label in panel.results.curves.findChildren(QLabel)}
+    assert {box.condition.label for box in panel.form.conditions} <= shown
+
+
+def test_the_keyboard_stays_on_the_button_after_a_search(qtbot, panel, api):
+    panel.activateWindow()
+    fill(panel)
+    panel.find_button.setFocus()
+    api.go.clear()
+    qtbot.keyClick(panel.find_button, Qt.Key_Space)
+    assert panel.focusWidget() is panel.cancel_button
+    api.go.set()
+    qtbot.waitUntil(lambda: not panel.searching)
+    assert panel.focusWidget() is panel.find_button

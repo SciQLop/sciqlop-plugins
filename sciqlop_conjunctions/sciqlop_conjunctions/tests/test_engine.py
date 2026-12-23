@@ -326,7 +326,7 @@ def test_the_most_favourable_variant_depends_on_the_limit(limit, expected):
         offset: float = 0
     mine = Condition(id="other.offset", label="", description="", quantity="", unit="", default_limit=Limit(max=5),
                      evaluate=lambda r, p, t, params: Evaluation(np.full(len(t), params.offset)), params=Offset,
-                     variants=lambda _: [Offset(offset=o) for o in (1, 2, 3)])
+                     variants=lambda params, count: [Offset(offset=o) for o in (1, 2, 3)])
     event, = run({"id": "other.offset", "limit": limit}, conditions=_with(mine), days=1).events
     assert event.attributes["offset_closest"] == event.attributes["offset_start_offset"] == expected
 
@@ -344,3 +344,46 @@ def test_renaming_a_result_renames_its_events():
     assert renamed.search.name == "better" and renamed.events[0].attributes["search"] == "better"
     with pytest.raises(ValidationError, match="'/'"):
         run().renamed("a/b")
+
+
+@pytest.mark.parametrize("radius, limit", [(5.2, 2.0), (5.2, 1.0), (0.3, 0.3)])
+def test_a_wide_speed_range_with_a_small_limit_is_not_split(radius, limit):
+    orbits = {"R": CircularOrbit(1, 0, T0), "A": CircularOrbit(radius, 1, T0)}
+
+    def events(**speeds):
+        return spans(run(use(PARKER, max=limit, **speeds), orbits=orbits, days=700))
+    wide = events(wind_speed=300, wind_speed_max=600)
+    for speed in (300, 587, 451, 600):
+        for alone in events(wind_speed=speed):
+            assert any(w.start - 700 <= alone.start and alone.stop <= w.stop + 700 for w in wide)
+    assert len(wide) <= len(events(wind_speed=300)) + 1
+
+
+def test_too_many_speeds_to_try_is_a_warning():
+    result = run(use(PARKER, max=0.001, wind_speed=300, wind_speed_max=600), days=20)
+    assert any("wind_speed" in w and "split" in w for w in result.warnings)
+
+
+def test_an_unknown_speed_does_not_count_as_no():
+    known = run(use(PLASMA, wind_speed=300, wind_speed_max=600)).events[0]
+    end = day_of(known.stop) - 2.5  # the partner's orbit ends while only the fast wind has a known arrival
+    orbits = {**ORBITS, "A": holed(ORBITS["A"], end, 1000)}
+    event, = run(use(PLASMA, wind_speed=300, wind_speed_max=600), orbits=orbits).events
+    assert event.stop < known.stop and event.attributes["truncated"] is True
+
+
+def test_closest_is_the_smallest_value_even_with_a_lower_bound():
+    plain, = run(use(RADIAL)).events
+    banded, = run({"id": RADIAL, "limit": {"min": 0, "max": 5}}).events
+    assert banded.attributes["radial_alignment_closest"] == plain.attributes["radial_alignment_closest"]
+    speeds = dict(wind_speed=300, wind_speed_max=600)
+    plain, = run(use(PARKER, **speeds)).events
+    banded, = run({"id": PARKER, "limit": {"min": 0, "max": 5}, "params": speeds}).events
+    assert banded.attributes["parker_connection_closest"] == pytest.approx(plain.attributes["parker_connection_closest"], abs=0.01)
+
+
+def test_failing_variants_name_the_condition():
+    mine = Condition(id="other.mine", label="", description="", quantity="", unit="", default_limit=Limit(max=5),
+                     evaluate=lambda r, p, t, params: Evaluation(t), variants=lambda params, count: 1 / 0)
+    with pytest.raises(ConjunctionError, match="other.mine"):
+        run({"id": "other.mine"}, conditions=_with(mine))
