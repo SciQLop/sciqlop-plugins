@@ -90,6 +90,12 @@ A dock in the centre, opened from the toolbar, the View menu or the Tools menu.
 - **"Radially aligned" starts at 10 degrees, not 5**: with 5, 36 of the 168 past alignments listed by Telloni (2023) are missed,
   because latitudes differ. An event too many is easier to discard than a missing one is to notice.
 - **Every event is ticked at first, and only ticked events are saved or copied.** Unticking removes nothing, so it can be undone.
+- **"Plot the data" opens a panel with the wind at each spacecraft**: field, speed and density, one row per spacecraft and quantity.
+  A partner that sees the plasma later is shifted to the time of the reference. The event is shaded. Events over 30 days use hourly
+  data. The products of each spacecraft are a table in `quicklook.py`: the finest first, the coarsest last.
+- **"Only during" limits a search to a catalog**, such as a list of CMEs: a conjunction is kept, whole, when it overlaps an event at
+  the time the reference sees it.
+- **The first visit offers examples**, which fill the form and search: one click shows what the plugin does.
 - **An existing catalog is never replaced silently**: the panel asks, in place, "Replace its events" or "Keep it".
 - States: nothing searched yet, searching (progress, cancel), found, found nothing (closest approach of each condition, so the user
   knows how far the limit is), failed (what happened, and the form is kept), 3DView unavailable (try again).
