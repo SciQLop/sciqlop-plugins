@@ -518,3 +518,22 @@ def test_the_keyboard_stays_on_the_button_after_a_search(qtbot, panel, api):
     api.go.set()
     qtbot.waitUntil(lambda: not panel.searching)
     assert panel.focusWidget() is panel.find_button
+
+
+def test_measured_wind_is_looked_up_when_asked(qtbot, panel, api):
+    from dataclasses import replace
+    asked = []
+
+    def measure(result):
+        asked.append(threading.current_thread())
+        return replace(result, events=tuple(replace(e, attributes=e.attributes | {
+            "reference_measured_fraction": 0.0, "partner_measured_wind_speed": 350.0, "partner_measured_fraction": 1.0})
+            for e in result.events))
+    api.with_measured_wind = measure
+    fill(panel)
+    search(qtbot, panel)
+    assert asked == [] and panel.results.table.columnCount() == 6
+    panel.form.measured_wind.setChecked(True)
+    search(qtbot, panel)
+    assert len(asked) == 1 and asked[0] is not threading.main_thread()
+    assert panel.results.table.columnCount() == 8

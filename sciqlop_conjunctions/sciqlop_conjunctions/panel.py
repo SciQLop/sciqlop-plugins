@@ -10,11 +10,16 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QProgressBar, QPushButton, Q
 from .api import ConjunctionsApi
 from .background import Task
 from .form import SearchForm
-from .model import ConjunctionError, InvalidSearch, SearchResult
+from .model import ConjunctionError, InvalidSearch, Search, SearchResult
 from .presentation import summary
 from .results import ResultsView
 
 log = logging.getLogger(__name__)
+
+
+def _found(api: ConjunctionsApi, search: Search, measured_wind: bool, task: Task) -> SearchResult:
+    result = api.find(search, progress=task.progress, cancel=task.abandoned)
+    return api.with_measured_wind(result) if measured_wind and not task.abandoned() else result
 
 
 class ConjunctionsPanel(QWidget):
@@ -124,7 +129,7 @@ class ConjunctionsPanel(QWidget):
         task.progressed.connect(self._on_progress)
         task.succeeded.connect(self._on_found)
         task.failed.connect(self._on_failed)
-        task.start(self._api.find, search, progress=task.progress, cancel=task.abandoned)
+        task.start(_found, self._api, search, self.form.measured_wind.isChecked(), task)
 
     def _cancel(self) -> None:
         self._task.abandon()

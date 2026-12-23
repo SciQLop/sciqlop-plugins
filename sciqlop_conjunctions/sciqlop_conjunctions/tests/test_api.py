@@ -97,7 +97,7 @@ def test_progress_is_monotonic_and_ends_at_one(c, server):
 
 def test_cancel_stops_the_search(c, server):
     with pytest.raises(Cancelled):
-        c.find(search(c), cancel=lambda: True)
+        c.find(search(c), cancel=lambda: len(server.calls) >= 1)
     assert len(server.calls) == 1
 
 
@@ -121,3 +121,21 @@ def test_values_log_coarse_orbits(c, server, caplog):
     with caplog.at_level(logging.WARNING):
         c.values(search(c, stop="2024-02-01"))
     assert "60 min" in caplog.text
+
+
+def test_cancel_also_stops_the_calculation(c):
+    asked = []
+
+    def orbit(times, frame):
+        asked.append(1)
+        return ORBITS["A"](times, frame)
+    with pytest.raises(Cancelled):
+        wide = search(c).model_copy(update={"conditions": (c.same_plasma(wind_speed=300, wind_speed_max=600),)})
+        c.find(wide, orbits={**ORBITS, "A": orbit}, cancel=lambda: len(asked) >= 3)
+    assert len(asked) == 3
+
+
+def test_measured_wind_warnings_are_logged(c, caplog):
+    with caplog.at_level(logging.WARNING):
+        result = c.with_measured_wind(c.find(search(c), orbits=ORBITS))
+    assert result.warnings and all(w in caplog.text for w in result.warnings)

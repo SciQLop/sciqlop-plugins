@@ -10,7 +10,7 @@ and a spacecraft at 0.5 AU, going from 400 to 600 km/s moves the magnetic connec
 
 ## Not in this step
 
-Measured wind speed; whether instruments have data during an event; searches saved in the panel; conjunctions around a planet.
+Searching with the measured wind speed; whether instruments other than the plasma ones have data during an event; searches saved in the panel; conjunctions around a planet.
 
 ## A range of wind speeds
 
@@ -18,12 +18,27 @@ Measured wind speed; whether instruments have data during an event; searches sav
 - An event is found when the condition holds for **at least one** speed of the range.
 - Its attributes say which speed it needs as it starts and as it stops (`<condition>_start_wind_speed`, `_stop_wind_speed`), to
   compare with a measurement, and `<condition>_whole_range`: true if, at some time during the event, any speed would do.
-- 41 speeds are tried, equally spaced in travel time because that is what moves the spiral evenly.
-- It is generic: a condition may declare `variants(params) -> [params, ...]`. The engine evaluates each, keeps the most favourable
+- The speeds tried are equally spaced in travel time because that is what moves the spiral evenly. The engine starts with 9, and
+  tries more (at most 400) when the number changes too much from one to the next for the limit. Beyond, a warning says so.
+- A speed whose result is unknown makes the time unknown, unless another speed is inside the limit.
+- It is generic: a condition may declare `variants(params, count) -> [params, ...]`. The engine evaluates each, keeps the most favourable
   at each time according to the limit, and remembers the least favourable. A plugin's condition can use it for any uncertainty.
 
 Approaches set aside: running one search per speed and comparing catalogs (left to the user, and hard to read); a closed formula
 for the spiral (exact, but only works for that condition).
+
+## The measured wind
+
+- A box in the panel, off by default, or `with_measured_wind(result)` in a notebook. It does not change which events are found.
+- Each event gets the median speed measured at each spacecraft, and which fraction of the event was measured, so it also says
+  whether there is plasma data. At the partner, it looks at the time the plasma or the field line is there.
+- NASA's hourly merged data on CDAWeb, for 12 bodies (`measurements.py`). Others, JUICE for one, are named in a warning.
+
+## The window never freezes
+
+Searches, downloads and saves run in a thread. Pauses in a real SciQLop window, once started: 6 ms during a search of one year,
+6 ms for nine years, about 50 ms to show the results. A separate process was considered: it would gain nothing measurable, and
+conditions defined in a notebook could not be sent to it. Cancel also stops the calculation, not only the downloads.
 
 ## More conditions
 

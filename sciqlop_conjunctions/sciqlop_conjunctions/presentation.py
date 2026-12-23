@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 from pydantic import BaseModel, ValidationError
@@ -17,15 +17,16 @@ _NOTES = {"truncated": "cut by the period or missing data", "has_gap": "orbit mi
 
 
 @dataclass(frozen=True)
-class Column:
-    title: str
-    attributes: tuple[str, ...] = ()  # of the event, after the partner's prefix
-
-
-@dataclass(frozen=True)
 class Cell:
     text: str
     key: Any  # what the column sorts on
+
+
+@dataclass(frozen=True)
+class Column:
+    title: str
+    attributes: tuple[str, ...] = ()  # of the event, after the partner's prefix
+    cell: Optional[Callable[[Search, Event], Cell]] = None  # for what is not the values of attributes
 
 
 def number(value: Any) -> str:
@@ -83,9 +84,32 @@ def _condition_columns(result: SearchResult, conditions: Conditions) -> list[Col
     return found
 
 
+def _measured_text(event: Event, start: str) -> str:
+    fraction = event.attributes.get(f"{start}_measured_fraction")
+    if fraction is None:
+        return "not known"
+    if fraction == 0:
+        return "none"
+    speed = number(event.attributes[f"{start}_measured_wind_speed"])
+    return speed if fraction > 0.95 else f"{speed} ({fraction:.0%} of the time)"
+
+
+def _measured_cell(event: Event, starts: list[str]) -> Cell:
+    return Cell(" / ".join(_measured_text(event, start) for start in starts),
+                event.attributes.get(f"{starts[0]}_measured_wind_speed", -1.0))
+
+
+def _measured_columns(result: SearchResult) -> list[Column]:
+    if not any(name.endswith("_measured_fraction") for event in result.events for name in event.attributes):
+        return []
+    return [Column("Measured wind at the reference (km/s)", cell=lambda search, e: _measured_cell(e, ["reference"])),
+            Column("Measured wind at the partner (km/s)", cell=lambda search, e: _measured_cell(
+                e, [f"{partner_prefix(search, p)}partner" for p in e.partners]))]
+
+
 def columns(result: SearchResult, conditions: Conditions) -> list[Column]:
     return [Column("Start (UTC)"), Column("Stop (UTC)"), Column("Duration"), Column("Partner"),
-            *_condition_columns(result, conditions), Column("Notes")]
+            *_condition_columns(result, conditions), *_measured_columns(result), Column("Notes")]
 
 
 def _value_cell(search: Search, event: Event, attributes: tuple[str, ...]) -> Cell:
@@ -94,19 +118,20 @@ def _value_cell(search: Search, event: Event, attributes: tuple[str, ...]) -> Ce
     return Cell(" / ".join(" to ".join(map(number, v)) for v in values), values[0][0])
 
 
-def _row(result: SearchResult, event: Event, attributes: list[tuple[str, ...]]) -> list[Cell]:
+def _row(result: SearchResult, event: Event, shown: list[Column]) -> list[Cell]:
     seconds = (event.stop - event.start).total_seconds()
     partners = ", ".join(event.partners)
     notes = "; ".join(text for name, text in _NOTES.items() if event.attributes[name])
     return [Cell(f"{event.start:%Y-%m-%d %H:%M}", event.start.timestamp()),
             Cell(f"{event.stop:%Y-%m-%d %H:%M}", event.stop.timestamp()),
             Cell(duration(seconds), seconds), Cell(partners, partners),
-            *(_value_cell(result.search, event, a) for a in attributes), Cell(notes, notes)]
+            *(c.cell(result.search, event) if c.cell else _value_cell(result.search, event, c.attributes) for c in shown),
+            Cell(notes, notes)]
 
 
 def rows(result: SearchResult, conditions: Conditions) -> list[list[Cell]]:
-    attributes = [c.attributes for c in columns(result, conditions) if c.attributes]
-    return [_row(result, event, attributes) for event in result.events]
+    shown = [c for c in columns(result, conditions) if c.attributes or c.cell]
+    return [_row(result, event, shown) for event in result.events]
 
 
 def summary(result: SearchResult) -> str:

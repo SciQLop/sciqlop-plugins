@@ -114,3 +114,24 @@ def test_nothing_found_although_each_condition_holds_at_times():
 def test_numbers_and_other_values_have_a_text():
     from sciqlop_conjunctions.presentation import number
     assert (number(0.0001), number(3.14159), number("fast"), number(True)) == ("< 0.001", "3.142", "fast", "True")
+
+
+def measured(result, fraction=1.0):
+    from dataclasses import replace
+    events = tuple(replace(e, attributes=e.attributes | {
+        "reference_measured_wind_speed": 401.2, "reference_measured_fraction": 1.0, "partner_measured_fraction": fraction}
+        | ({"partner_measured_wind_speed": 350.0} if fraction else {})) for e in result.events)
+    return replace(result, events=events)
+
+
+def test_measured_wind_has_its_columns():
+    result = measured(find(RADIAL))
+    titles = [c.title for c in columns(result, CONDITIONS)]
+    assert titles[-3:-1] == ["Measured wind at the reference (km/s)", "Measured wind at the partner (km/s)"]
+    row = [cell.text for cell in rows(result, CONDITIONS)[0]]
+    assert row[-3:-1] == ["401.2", "350"]
+
+
+def test_little_or_no_measured_wind_is_said():
+    assert [c.text for c in rows(measured(find(RADIAL), 0), CONDITIONS)[0]][-2] == "none"
+    assert [c.text for c in rows(measured(find(RADIAL), 0.25), CONDITIONS)[0]][-2] == "350 (25% of the time)"

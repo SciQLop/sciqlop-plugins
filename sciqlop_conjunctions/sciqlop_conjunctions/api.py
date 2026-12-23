@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Callable, Mapping, Optional
 
 import numpy as np
 
-from . import engine
+from . import engine, measurements
 from .model import Cancelled, Condition, ConditionUse, Evaluation, InvalidSearch, Limit, OrbitLike, Search, SearchResult
 from .orbits import CHUNK, CircularOrbit, ThreeDViewOrbits, bodies_3dview
 
@@ -26,6 +26,22 @@ def _mock_source(orbits: MockOrbits) -> engine.Orbits:
         if body not in orbits:
             raise InvalidSearch(f"no orbit given for {body!r}; given: {', '.join(orbits)}")
         return orbits[body]
+    return orbit
+
+
+def _cancellable(orbits: engine.Orbits, cancel: Optional[Callable[[], bool]]) -> engine.Orbits:
+    """The same orbits, that ask whether to stop each time a condition needs a position."""
+    if cancel is None:
+        return orbits
+
+    def orbit(body: str) -> OrbitLike:
+        position = orbits(body)
+
+        def checked(times: np.ndarray, frame: str) -> np.ndarray:
+            if cancel():
+                raise Cancelled("the search was cancelled")
+            return position(times, frame)
+        return checked
     return orbit
 
 
@@ -134,14 +150,22 @@ class ConjunctionsApi:
         """The events when the search's conditions hold. Blocks: don't call it on the GUI thread.
 
         `orbits` replaces 3DView, to try things on made-up orbits. `progress` gets a fraction from 0 to 1 and
-        `cancel` is asked whether to stop, both each time a piece of orbit has been fetched."""
+        `cancel` is asked whether to stop, each time a piece of orbit has been fetched or a position is needed."""
         source = _mock_source(orbits) if orbits is not None else ThreeDViewOrbits(
             on_chunk=_after_each_chunk(_expected_chunks(search), progress, cancel))
-        result = engine.find(search, self._by_id(), source)
+        result = engine.find(search, self._by_id(), _cancellable(source, cancel))
         result = dataclasses.replace(result, warnings=_logged(result.warnings, source))
         if progress is not None:
             progress(1.0)
         return result
+
+    def with_measured_wind(self, result: SearchResult) -> SearchResult:
+        """The same events, with the median solar wind speed really measured at each spacecraft, and which fraction of
+        the event was measured. Hourly data from CDAWeb. Blocks, like find."""
+        measured = measurements.with_measured_wind(result)
+        for warning in measured.warnings[len(result.warnings):]:
+            log.warning(warning)
+        return measured
 
     def values(self, search: Search, orbits: Optional[MockOrbits] = None) -> dict[str, dict[str, SpeasyVariable]]:
         """Each condition's number against time, by partner then condition id: shows why an event was found or not."""

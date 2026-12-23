@@ -349,6 +349,9 @@ class SearchForm(QWidget):
         self.start, self.stop = _moment("From"), _moment("To")
         self.merge_gap = _hours("Join events closer than", "Two events separated by less than this become one")
         self.min_duration = _hours("Ignore events shorter than", "Events shorter than this are left out")
+        self.measured_wind = QCheckBox("Look up the measured solar wind speed")
+        self.measured_wind.setToolTip("Adds to each event the median speed measured at each spacecraft, from hourly data "
+                                      "on CDAWeb, and how much of the event was measured")
         self._boxes = QVBoxLayout()
         self._add_condition = QPushButton("Add a condition")
         self._add_condition.setMenu(QMenu(self._add_condition))
@@ -370,6 +373,7 @@ class SearchForm(QWidget):
         events = QFormLayout()
         events.addRow("Join events closer than", self.merge_gap)
         events.addRow("Ignore events shorter than", self.min_duration)
+        events.addRow(self.measured_wind)
         layout = QVBoxLayout(self)
         layout.addLayout(who)
         layout.addLayout(self._boxes)
