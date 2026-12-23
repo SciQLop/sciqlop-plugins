@@ -1,8 +1,10 @@
 """The built-in conditions. Each gives one number against time for a reference and a partner."""
 from __future__ import annotations
 
+from typing import Optional
+
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .model import Condition, Evaluation, InvalidSearch, Limit, NoParams, OrbitLike
 from .orbits import AU_KM
@@ -11,21 +13,41 @@ FRAME = "HCI"  # inertial, so positions at different times compare, and z is the
 _SOLAR_ROTATION = 2 * np.pi / (25.38 * 86400)  # rad/s, sidereal
 _DELAY_TOLERANCE = 1.0  # s
 _MAX_ITERATIONS = 50
+_SPEEDS_TRIED = 41  # 300 to 600 km/s turns the spiral by 47 degrees at 1 AU: at most 1.2 degree between two speeds
 
 
 class WindParams(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     wind_speed: float = Field(400.0, gt=0, title="Solar wind speed", json_schema_extra={"unit": "km/s"})
+    wind_speed_max: Optional[float] = Field(None, gt=0, title="Up to", json_schema_extra={"unit": "km/s"},
+                                            description="Tries every speed from the first to this one")
+
+    @model_validator(mode="after")
+    def _is_in_order(self):
+        if self.wind_speed_max is not None and self.wind_speed_max <= self.wind_speed:
+            raise ValueError(f"wind_speed_max ({self.wind_speed_max:g}) must be above wind_speed ({self.wind_speed:g})")
+        return self
+
+    def variants(self) -> list[WindParams]:
+        """Evenly spread in travel time, because that is what the angle follows."""
+        if self.wind_speed_max is None:
+            return [self]
+        slowness = np.linspace(1 / self.wind_speed, 1 / self.wind_speed_max, _SPEEDS_TRIED)
+        return [WindParams(wind_speed=float(1 / s)) for s in slowness]
 
 
 def _norm(positions: np.ndarray) -> np.ndarray:
     return np.linalg.norm(positions, axis=-1)
 
 
+def _refuse_the_sun(*positions: np.ndarray) -> None:
+    if any(np.any(_norm(p) < 1) for p in positions):
+        raise InvalidSearch("the Sun has no direction seen from itself: it can only be used with a distance")
+
+
 def _angle(p: np.ndarray, q: np.ndarray) -> np.ndarray:
     """In degrees. Unlike arccos, accurate for small angles too."""
-    if np.any(_norm(p) < 1) or np.any(_norm(q) < 1):
-        raise InvalidSearch("the Sun has no direction seen from itself: it can only be used with a distance")
+    _refuse_the_sun(p, q)
     return np.degrees(np.arctan2(_norm(np.cross(p, q)), np.sum(p * q, axis=-1)))
 
 
@@ -81,26 +103,77 @@ def distance(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params
     return Evaluation(_norm(reference(times, FRAME) - partner(times, FRAME)) / AU_KM)
 
 
+def _longitude(positions: np.ndarray) -> np.ndarray:
+    _refuse_the_sun(positions)
+    return np.degrees(np.arctan2(positions[:, 1], positions[:, 0]))
+
+
+def _latitude(positions: np.ndarray) -> np.ndarray:
+    _refuse_the_sun(positions)
+    return np.degrees(np.arctan2(positions[:, 2], np.hypot(positions[:, 0], positions[:, 1])))
+
+
+def longitude_difference(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
+    apart = np.abs(_longitude(reference(times, FRAME)) - _longitude(partner(times, FRAME)))
+    return Evaluation(np.minimum(apart, 360 - apart))
+
+
+def latitude_difference(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
+    return Evaluation(np.abs(_latitude(reference(times, FRAME)) - _latitude(partner(times, FRAME))))
+
+
+def reference_sun_distance(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
+    return Evaluation(_norm(reference(times, FRAME)) / AU_KM)
+
+
+def partner_sun_distance(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
+    return Evaluation(_norm(partner(times, FRAME)) / AU_KM)
+
+
 RADIAL_ALIGNMENT = Condition(
     id="sciqlop_conjunctions.radial_alignment", label="Radially aligned",
-    description="Both spacecraft are in the same direction seen from the Sun.",
+    description="Both spacecraft are in the same direction seen from the Sun. "
+                "At least 175 degrees puts them on opposite sides.",
     quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=radial_alignment)
 
 SAME_PLASMA = Condition(
     id="sciqlop_conjunctions.same_plasma", label="Sees the same plasma",
     description="The solar wind that passes one spacecraft also passes the other, earlier or later. "
                 "The wind is assumed radial, at a constant speed.",
-    quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=same_plasma, params=WindParams)
+    quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=same_plasma, params=WindParams,
+    variants=WindParams.variants)
 
 PARKER_CONNECTION = Condition(
     id="sciqlop_conjunctions.parker_connection", label="Magnetically connected",
     description="Both spacecraft are on the same Parker spiral. An estimate from geometry: it ignores the magnetic "
                 "polarity and the real structure of the wind.",
-    quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=parker_connection, params=WindParams)
+    quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=parker_connection, params=WindParams,
+    variants=WindParams.variants)
 
 DISTANCE = Condition(
     id="sciqlop_conjunctions.distance", label="Distance",
     description="How far apart the spacecraft are. Not meant for separations below about 1000 km.",
     quantity="Distance", unit="AU", default_limit=Limit(max=0.1), evaluate=distance)
 
-BUILTIN = (RADIAL_ALIGNMENT, SAME_PLASMA, PARKER_CONNECTION, DISTANCE)
+LONGITUDE_DIFFERENCE = Condition(
+    id="sciqlop_conjunctions.longitude_difference", label="Similar longitude",
+    description="Both spacecraft are at about the same solar longitude, whatever their latitudes.",
+    quantity="Longitude difference", unit="deg", default_limit=Limit(max=5), evaluate=longitude_difference)
+
+LATITUDE_DIFFERENCE = Condition(
+    id="sciqlop_conjunctions.latitude_difference", label="Similar latitude",
+    description="Both spacecraft are at about the same latitude above the Sun's equator.",
+    quantity="Latitude difference", unit="deg", default_limit=Limit(max=5), evaluate=latitude_difference)
+
+REFERENCE_SUN_DISTANCE = Condition(
+    id="sciqlop_conjunctions.reference_sun_distance", label="Reference's distance to the Sun",
+    description="How far from the Sun the reference is.",
+    quantity="Distance to the Sun", unit="AU", default_limit=Limit(max=1), evaluate=reference_sun_distance)
+
+PARTNER_SUN_DISTANCE = Condition(
+    id="sciqlop_conjunctions.partner_sun_distance", label="Partner's distance to the Sun",
+    description="How far from the Sun the partner is.",
+    quantity="Distance to the Sun", unit="AU", default_limit=Limit(max=0.5), evaluate=partner_sun_distance)
+
+BUILTIN = (RADIAL_ALIGNMENT, SAME_PLASMA, PARKER_CONNECTION, DISTANCE, LONGITUDE_DIFFERENCE, LATITUDE_DIFFERENCE,
+           REFERENCE_SUN_DISTANCE, PARTNER_SUN_DISTANCE)

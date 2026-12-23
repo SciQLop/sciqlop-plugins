@@ -4,14 +4,14 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from functools import reduce
-from typing import Any, Callable, Mapping, Optional
+from functools import partial, reduce
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 import numpy as np
 from pydantic import BaseModel, ValidationError
 
 from .intervals import Span, drop_short, intersect, merge, spans_within
-from .model import (Condition, ConditionUse, ConjunctionError, Evaluation, Event, InvalidSearch, Limit, OrbitError,
+from .model import (Condition, ConditionUse, ConjunctionError, Curves, Evaluation, Event, InvalidSearch, Limit, OrbitError,
                     OrbitLike, Search, SearchResult)
 from .orbits import STEP
 
@@ -25,7 +25,22 @@ class _Check:
     condition: Condition
     limit: Limit
     params: BaseModel
+    variants: Sequence[BaseModel]
     key: str  # what its event attributes start with
+
+    def ranges(self) -> list[str]:
+        """The parameters that change from one variant to another."""
+        first, *others = (v.model_dump(mode="json") for v in self.variants)
+        return [name for name, value in first.items() if any(o[name] != value for o in others)]
+
+
+@dataclass(frozen=True)
+class _Outcome:
+    """What the most favourable variant gave at each time, and how far inside the limit the least favourable was."""
+    value: np.ndarray
+    partner_times: Optional[np.ndarray]
+    variant: np.ndarray
+    worst_margin: np.ndarray
 
 
 class _Recorded:
@@ -44,6 +59,14 @@ class _Recorded:
         return positions
 
 
+def _more_favourable(limit: Limit, a: _Outcome, b: _Outcome) -> _Outcome:
+    margin_a, margin_b = limit.margin(a.value), limit.margin(b.value)
+    b_wins = (margin_b > margin_a) | (np.isnan(margin_a) & ~np.isnan(margin_b))
+    partner_times = None if a.partner_times is None else np.where(b_wins, b.partner_times, a.partner_times)
+    return _Outcome(np.where(b_wins, b.value, a.value), partner_times, np.where(b_wins, b.variant, a.variant),
+                    np.minimum(a.worst_margin, b.worst_margin))
+
+
 def _params(condition: Condition, use: ConditionUse) -> BaseModel:
     try:
         return condition.params.model_validate(use.params)
@@ -60,7 +83,8 @@ def _checks(search: Search, conditions: Mapping[str, Condition]) -> list[_Check]
     def check(use: ConditionUse) -> _Check:
         condition = conditions[use.id]
         key = condition.short_name if names[condition.short_name] == 1 else condition.id.replace(".", "_")
-        return _Check(condition, use.limit or condition.default_limit, _params(condition, use), key)
+        params = _params(condition, use)
+        return _Check(condition, use.limit or condition.default_limit, params, condition.variants(params), key)
 
     return [check(use) for use in search.conditions]
 
@@ -90,21 +114,24 @@ def _checked(evaluation: Evaluation, times: np.ndarray) -> Evaluation:
                       None if partner_times is None else _one_number_per_time(partner_times, times))
 
 
-def _evaluate(check: _Check, reference: OrbitLike, partner: OrbitLike, times: np.ndarray) -> Evaluation:
+def _evaluate(check: _Check, reference: OrbitLike, partner: OrbitLike, times: np.ndarray) -> _Outcome:
+    def outcome(index: int, params: BaseModel) -> _Outcome:
+        given = _checked(check.condition.evaluate(reference, partner, times, params), times)
+        return _Outcome(given.value, given.partner_times, np.full(len(times), index), check.limit.margin(given.value))
     try:
-        return _checked(check.condition.evaluate(reference, partner, times, check.params), times)
+        return reduce(partial(_more_favourable, check.limit), (outcome(i, v) for i, v in enumerate(check.variants)))
     except ConjunctionError:
         raise
     except Exception as e:
         raise ConjunctionError(f"condition {check.condition.id} failed: {e}") from e
 
 
-def _evaluate_all(checks: list[_Check], reference: OrbitLike, partner: OrbitLike, times: np.ndarray) -> list[Evaluation]:
+def _evaluate_all(checks: list[_Check], reference: OrbitLike, partner: OrbitLike, times: np.ndarray) -> list[_Outcome]:
     return [_evaluate(check, reference, partner, times) for check in checks]
 
 
 def _evaluate_partners(search: Search, checks: list[_Check], orbits: Mapping[str, OrbitLike], times: np.ndarray,
-                       all_needed: bool) -> tuple[dict[str, list[Evaluation]], list[OrbitError]]:
+                       all_needed: bool) -> tuple[dict[str, list[_Outcome]], list[OrbitError]]:
     """The evaluations of each partner, and the errors of those without an orbit. Raises when too few are left."""
     evaluations, errors = {}, []
     for partner in search.partners:
@@ -119,7 +146,7 @@ def _evaluate_partners(search: Search, checks: list[_Check], orbits: Mapping[str
     return evaluations, errors
 
 
-def _matches(checks: list[_Check], evaluations: list[Evaluation], times: np.ndarray) -> list[Span]:
+def _matches(checks: list[_Check], evaluations: list[_Outcome], times: np.ndarray) -> list[Span]:
     return reduce(intersect, (spans_within(times, c.limit.margin(e.value)) for c, e in zip(checks, evaluations)))
 
 
@@ -136,7 +163,7 @@ def _at(when: list[float], times: np.ndarray, numbers: np.ndarray) -> np.ndarray
     return np.interp(when, times[known], numbers[known])
 
 
-def _closest(check: _Check, evaluation: Evaluation, times: np.ndarray, span: Span) -> tuple[float, float]:
+def _closest(check: _Check, evaluation: _Outcome, times: np.ndarray, span: Span) -> tuple[float, float]:
     """The most favourable value in the span and its time. The edges count too: a span can be shorter than a step."""
     inside = (times >= span.start) & (times <= span.stop)
     when = np.concatenate((times[inside], [span.start, span.stop]))
@@ -145,13 +172,24 @@ def _closest(check: _Check, evaluation: Evaluation, times: np.ndarray, span: Spa
     return float(numbers[best]), float(when[best])
 
 
-def _partner_attributes(checks: list[_Check], evaluations: list[Evaluation], times: np.ndarray, span: Span
+def _range_attributes(check: _Check, outcome: _Outcome, times: np.ndarray, span: Span, when: float) -> dict[str, Any]:
+    """Which value of a parameter known within a range gives the closest value, and whether they all agree at some time."""
+    if len(check.variants) == 1:
+        return {}
+    inside = (times >= span.start) & (times <= span.stop)
+    best = check.variants[outcome.variant[np.abs(times - when).argmin()]].model_dump(mode="json")
+    return {f"{check.key}_closest_{name}": best[name] for name in check.ranges()} | {
+        f"{check.key}_whole_range": bool((outcome.worst_margin[inside] >= 0).any())}
+
+
+def _partner_attributes(checks: list[_Check], evaluations: list[_Outcome], times: np.ndarray, span: Span
                         ) -> dict[str, Any]:
     attributes: dict[str, Any] = {}
     several_delays = sum(e.partner_times is not None for e in evaluations) > 1
     for check, evaluation in zip(checks, evaluations):
         value, when = _closest(check, evaluation, times, span)
         attributes |= {f"{check.key}_closest": value, f"{check.key}_closest_time": _iso(when)}
+        attributes |= _range_attributes(check, evaluation, times, span, when)
         if evaluation.partner_times is not None and np.isfinite(evaluation.partner_times).any():
             start, stop = _at([span.start, span.stop], times, evaluation.partner_times)
             prefix = f"{check.key}_" if several_delays else ""
@@ -163,14 +201,14 @@ def _end_of_day(now: datetime) -> datetime:
     return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
 
 
-def _has_gap(evaluations: Mapping[str, list[Evaluation]], times: np.ndarray, span: Span) -> bool:
+def _has_gap(evaluations: Mapping[str, list[_Outcome]], times: np.ndarray, span: Span) -> bool:
     """Whether a number or a partner's time is unknown somewhere in the span, which merging can put there."""
     inside = (times >= span.start) & (times <= span.stop)
     arrays = (a for its in evaluations.values() for e in its for a in (e.value, e.partner_times) if a is not None)
     return any(bool(np.isnan(a[inside]).any()) for a in arrays)
 
 
-def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[Evaluation]], times: np.ndarray,
+def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[_Outcome]], times: np.ndarray,
            span: Span, known_until: datetime) -> Event:
     partners = tuple(evaluations)
     attributes: dict[str, Any] = {
@@ -178,7 +216,7 @@ def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[
         "truncated": span.cut_start or span.cut_stop, "has_gap": _has_gap(evaluations, times, span),
         "predicted": _datetime(span.stop) > known_until}
     for check in checks:
-        attributes |= {f"{check.key}_{name}": value for name, value in check.params.model_dump(mode="json").items()}
+        attributes |= {f"{check.key}_{name}": value for name, value in check.params.model_dump(mode="json", exclude_none=True).items()}
     for partner, its_evaluations in evaluations.items():
         prefix = f"{partner.replace(' ', '_')}_" if search.match == "all" else ""
         found = _partner_attributes(checks, its_evaluations, times, span)
@@ -186,7 +224,7 @@ def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[
     return Event(_datetime(span.start), _datetime(span.stop), partners, attributes)
 
 
-def _events(search: Search, checks: list[_Check], evaluations: Mapping[str, list[Evaluation]], times: np.ndarray,
+def _events(search: Search, checks: list[_Check], evaluations: Mapping[str, list[_Outcome]], times: np.ndarray,
             known_until: datetime) -> list[Event]:
     """The events when every partner of `evaluations` matches at once."""
     together = reduce(intersect, (_matches(checks, e, times) for e in evaluations.values()))
@@ -224,10 +262,12 @@ def find(search: Search, conditions: Mapping[str, Condition], orbits: Orbits,
     events = [event for group in groups for event in _events(search, checks, group, times, known_until)]
     return SearchResult(search=search, events=tuple(sorted(events, key=lambda e: e.start)),
                         warnings=_warnings(errors, recorded),
-                        failed=tuple(e.body for e in errors))
+                        failed=tuple(e.body for e in errors), curves=_curves(checks, evaluations, times))
 
 
-Curves = dict[str, dict[str, tuple[np.ndarray, np.ndarray]]]
+def _curves(checks: list[_Check], evaluations: Mapping[str, list[_Outcome]], times: np.ndarray) -> Curves:
+    return {partner: {check.condition.id: (times, e.value) for check, e in zip(checks, its)}
+            for partner, its in evaluations.items()}
 
 
 def values(search: Search, conditions: Mapping[str, Condition], orbits: Orbits) -> tuple[Curves, tuple[str, ...]]:
@@ -237,6 +277,4 @@ def values(search: Search, conditions: Mapping[str, Condition], orbits: Orbits) 
     checks = _checks(search, conditions)
     recorded, times = _recorded(search, orbits), _times(search)
     evaluations, errors = _evaluate_partners(search, checks, recorded, times, all_needed=False)
-    curves = {partner: {check.condition.id: (times, e.value) for check, e in zip(checks, its)}
-              for partner, its in evaluations.items()}
-    return curves, _warnings(errors, recorded)
+    return _curves(checks, evaluations, times), _warnings(errors, recorded)

@@ -1,8 +1,11 @@
 import numpy as np
 import pytest
 
-from sciqlop_conjunctions.conditions import (BUILTIN, DISTANCE, PARKER_CONNECTION, RADIAL_ALIGNMENT, SAME_PLASMA,
-                                             WindParams)
+from pydantic import ValidationError
+
+from sciqlop_conjunctions.conditions import (BUILTIN, DISTANCE, LATITUDE_DIFFERENCE, LONGITUDE_DIFFERENCE,
+                                             PARKER_CONNECTION, PARTNER_SUN_DISTANCE, RADIAL_ALIGNMENT,
+                                             REFERENCE_SUN_DISTANCE, SAME_PLASMA, WindParams)
 from sciqlop_conjunctions.intervals import spans_within
 from sciqlop_conjunctions.model import Limit, NoParams
 from sciqlop_conjunctions.orbits import AU_KM, CircularOrbit
@@ -53,7 +56,7 @@ def test_distance_is_in_au():
     np.testing.assert_allclose(e.value, 2, rtol=1e-9)
 
 
-@pytest.mark.parametrize("c", BUILTIN, ids=lambda c: c.short_name)
+@pytest.mark.parametrize("c", [c for c in BUILTIN if c is not REFERENCE_SUN_DISTANCE], ids=lambda c: c.short_name)
 def test_missing_positions_give_nan(c):
     def nowhere(times, frame):
         return np.full((len(times), 3), np.nan)
@@ -76,7 +79,11 @@ def test_conditions_ask_for_the_inertial_frame(c):
 def test_builtin_ids_limits_and_units():
     assert [(c.id, c.default_limit.max, c.unit) for c in BUILTIN] == [
         ("sciqlop_conjunctions.radial_alignment", 5, "deg"), ("sciqlop_conjunctions.same_plasma", 5, "deg"),
-        ("sciqlop_conjunctions.parker_connection", 5, "deg"), ("sciqlop_conjunctions.distance", 0.1, "AU")]
+        ("sciqlop_conjunctions.parker_connection", 5, "deg"), ("sciqlop_conjunctions.distance", 0.1, "AU"),
+        ("sciqlop_conjunctions.longitude_difference", 5.0, "deg"),
+        ("sciqlop_conjunctions.latitude_difference", 5.0, "deg"),
+        ("sciqlop_conjunctions.reference_sun_distance", 1.0, "AU"),
+        ("sciqlop_conjunctions.partner_sun_distance", 0.5, "AU")]
 
 
 def test_a_gap_only_hides_the_plasma_that_arrives_during_it():
@@ -89,3 +96,29 @@ def test_a_gap_only_hides_the_plasma_that_arrives_during_it():
     unknown = T[np.isnan(e.value)] / DAY
     delay = 0.5 * AU_KM / 400 / DAY
     assert (unknown.min(), unknown.max()) == pytest.approx((20 + delay, 30 + delay), abs=0.02)
+
+
+def test_wind_speeds_are_spread_evenly_in_travel_time():
+    assert WindParams(wind_speed=350).variants() == [WindParams(wind_speed=350)]
+    speeds = np.array([v.wind_speed for v in WindParams(wind_speed=300, wind_speed_max=600).variants()])
+    assert (speeds[0], speeds[-1]) == pytest.approx((300, 600)) and len(speeds) > 20
+    np.testing.assert_allclose(np.diff(1 / speeds), (1 / 600 - 1 / 300) / (len(speeds) - 1))
+
+
+@pytest.mark.parametrize("fastest", [400, 300, -1])
+def test_a_wind_speed_range_must_be_in_order(fastest):
+    with pytest.raises(ValidationError, match="wind_speed_max"):
+        WindParams(wind_speed=400, wind_speed_max=fastest)
+
+
+def at(radius_au, longitude, latitude=0.0):
+    lon, lat = np.radians([longitude, latitude])
+    position = radius_au * AU_KM * np.array([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)])
+    return lambda times, frame: np.tile(position, (len(times), 1))
+
+
+@pytest.mark.parametrize("condition, expected", [
+    (LONGITUDE_DIFFERENCE, 20.0), (LATITUDE_DIFFERENCE, 15.0), (REFERENCE_SUN_DISTANCE, 1.0), (PARTNER_SUN_DISTANCE, 0.3)])
+def test_simple_quantities(condition, expected):
+    e = condition.evaluate(at(1.0, 350, 5), at(0.3, 10, -10), T[:2], NoParams())
+    np.testing.assert_allclose(e.value, expected)

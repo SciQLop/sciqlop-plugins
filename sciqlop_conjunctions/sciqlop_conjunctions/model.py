@@ -1,9 +1,9 @@
 """What a search is made of, as plain data. Neither SciQLop nor Qt is imported here."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Annotated, Any, Callable, Literal, Optional
+from typing import Annotated, Any, Callable, Literal, Mapping, Optional, Sequence
 
 import numpy as np
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
@@ -131,7 +131,10 @@ class Evaluation:
 @dataclass(frozen=True)
 class Condition:
     """``evaluate(reference, partner, times, params)`` gives one number per time; the condition holds
-    while that number is within the limit."""
+    while that number is within the limit.
+
+    ``variants(params)`` lists the parameters to try when one is only known within a range: the condition holds
+    if it does for any of them."""
     id: str
     label: str
     description: str
@@ -140,6 +143,7 @@ class Condition:
     default_limit: Limit
     evaluate: Callable[[OrbitLike, OrbitLike, np.ndarray, BaseModel], Evaluation]
     params: type[BaseModel] = NoParams
+    variants: Callable[[BaseModel], Sequence[BaseModel]] = lambda params: [params]
 
     @property
     def short_name(self) -> str:
@@ -154,12 +158,22 @@ class Event:
     attributes: dict[str, Any]
 
 
+Curves = Mapping[str, Mapping[str, tuple[np.ndarray, np.ndarray]]]
+"""Times and numbers, by partner then condition id."""
+
+
 @dataclass(frozen=True)
 class SearchResult:
     search: Search
     events: tuple[Event, ...]
     warnings: tuple[str, ...]
     failed: tuple[str, ...]
+    curves: Curves = field(default_factory=dict, repr=False, compare=False)
+
+    def renamed(self, name: str) -> SearchResult:
+        search = Search.model_validate({**self.search.model_dump(), "name": name})
+        events = tuple(replace(e, attributes={**e.attributes, "search": name}) for e in self.events)
+        return replace(self, search=search, events=events)
 
     def save(self, path: Optional[str] = None, replace: bool = False) -> str:
         """Saves the events as a SciQLop catalog and returns its path, by default named after the search."""

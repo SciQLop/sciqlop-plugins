@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from sciqlop_conjunctions.conditions import BUILTIN
 from sciqlop_conjunctions.engine import find, values
@@ -259,7 +260,8 @@ def test_unknown_partner_times_leave_the_partner_interval_out():
     assert "partner_start" not in event.attributes
 
 
-@pytest.mark.parametrize("condition", [RADIAL, PLASMA, PARKER])
+@pytest.mark.parametrize("condition", [RADIAL, PLASMA, PARKER, "sciqlop_conjunctions.longitude_difference",
+                                       "sciqlop_conjunctions.latitude_difference"])
 def test_the_sun_has_no_direction(condition):
     orbits = {**ORBITS, "Sun": lambda times, frame: np.zeros((len(times), 3))}
     for pair in (dict(partners=("Sun",)), dict(reference="Sun")):
@@ -294,3 +296,52 @@ def test_unknown_partner_times_inside_an_event_are_a_gap():
     mine = _my_condition("other.lost", lambda r, p, t, _: Evaluation(np.zeros(len(t)), np.where(t == t[5], np.nan, t)))
     event, = run({"id": "other.lost"}, conditions=_with(mine), days=1).events
     assert event.attributes["has_gap"] is True
+
+
+def test_a_wind_speed_range_finds_what_any_speed_finds():
+    slow, = spans(run(use(PARKER, wind_speed=300)))
+    fast, = spans(run(use(PARKER, wind_speed=600)))
+    event, = run(use(PARKER, wind_speed=300, wind_speed_max=600)).events
+    assert (day_of(event.start), day_of(event.stop)) == pytest.approx(
+        ((fast.start - T0) / DAY, (slow.stop - T0) / DAY), abs=0.01)
+    a = event.attributes
+    assert (a["parker_connection_wind_speed"], a["parker_connection_wind_speed_max"]) == (300, 600)
+    assert a["parker_connection_whole_range"] is False
+    needed = run(use(PARKER, wind_speed=a["parker_connection_closest_wind_speed"])).events[0]
+    assert needed.start < datetime.fromisoformat(a["parker_connection_closest_time"]) < needed.stop
+
+
+def test_whole_range_is_true_when_every_speed_agrees_at_some_time():
+    event, = run(use(PLASMA, wind_speed=390, wind_speed_max=410)).events
+    assert event.attributes["same_plasma_whole_range"] is True
+
+
+def test_one_wind_speed_adds_no_range_attribute():
+    event, = run(use(PLASMA)).events
+    assert not [k for k in event.attributes if "range" in k or "wind_speed_max" in k or "closest_wind" in k]
+
+
+@pytest.mark.parametrize("limit, expected", [({"max": 5}, 1.0), ({"min": 0}, 3.0)])
+def test_the_most_favourable_variant_depends_on_the_limit(limit, expected):
+    class Offset(BaseModel):
+        offset: float = 0
+    mine = Condition(id="other.offset", label="", description="", quantity="", unit="", default_limit=Limit(max=5),
+                     evaluate=lambda r, p, t, params: Evaluation(np.full(len(t), params.offset)), params=Offset,
+                     variants=lambda _: [Offset(offset=o) for o in (1, 2, 3)])
+    event, = run({"id": "other.offset", "limit": limit}, conditions=_with(mine), days=1).events
+    assert event.attributes["offset_closest"] == event.attributes["offset_closest_offset"] == expected
+
+
+def test_the_result_keeps_the_curves():
+    result = run(use(), use(PLASMA), partners=("A", "B"), days=10)
+    times, angles = result.curves["B"][PLASMA]
+    assert set(result.curves) == {"A", "B"} and set(result.curves["A"]) == {RADIAL, PLASMA}
+    assert times.shape == angles.shape == (10 * 144 + 1,)
+    assert "curves" not in repr(result)
+
+
+def test_renaming_a_result_renames_its_events():
+    renamed = run().renamed("better")
+    assert renamed.search.name == "better" and renamed.events[0].attributes["search"] == "better"
+    with pytest.raises(ValidationError, match="'/'"):
+        run().renamed("a/b")

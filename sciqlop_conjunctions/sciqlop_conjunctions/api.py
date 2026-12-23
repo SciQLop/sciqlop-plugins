@@ -106,7 +106,8 @@ class ConjunctionsApi:
         """A condition for a search, by id or short name. Without min nor max, its default limit is used."""
         candidates = self._named(id)
         if len(candidates) != 1:
-            problem, among = ("several conditions are", candidates) if candidates else ("no condition is", self.conditions())
+            problem = "several conditions are" if candidates else "no condition is"
+            among = candidates or self.conditions()
             raise InvalidSearch(f"{problem} named {id!r}; use one of: {', '.join(c.id for c in among)}")
         limit = None if min is None and max is None else Limit(min=min, max=max)
         return ConditionUse(id=candidates[0].id, limit=limit, params=params)
