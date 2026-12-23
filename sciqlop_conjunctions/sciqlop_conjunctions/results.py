@@ -439,7 +439,7 @@ class ResultsView(QWidget):
         except Exception as e:
             log.exception("could not plot the data")
             return f"Could not plot the data: {e}"
-        return f"No solar wind data is known for {', '.join(missing)} at that time." if missing else ""
+        return f"Not known at that time: {'; '.join(missing)}." if missing else ""
 
     def _tick_all(self, ticked: bool) -> None:
         self.table.tick_all(ticked)

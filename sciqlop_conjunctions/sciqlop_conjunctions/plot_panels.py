@@ -7,7 +7,7 @@ from typing import Iterable, Optional
 from .model import ConjunctionError
 from .orbits import epoch
 from .places import Place
-from .quicklook import Row, quicklook, without_data
+from .quicklook import Row, quicklook, unknown
 
 _MARGIN = 0.15  # of the event, on each side
 _COMPONENTS = ("#1f77b4", "#ff7f0e", "#2ca02c")  # as SciQLop draws a vector
@@ -38,7 +38,10 @@ def show(name: Optional[str], start: datetime, stop: datetime) -> None:
 
 def _covers(product: str, start: float, stop: float) -> bool:
     import speasy
-    index = speasy.inventories.flat_inventories.cda.parameters.get(product)
+    known = speasy.inventories.flat_inventories.cda.parameters
+    if not known:
+        raise ConjunctionError("Speasy has no product of CDAWeb: the server was down when Speasy started, or it is disabled")
+    index = known.get(product)
     return index is not None and epoch(index.start_date) <= stop and epoch(index.stop_date) >= start
 
 
@@ -92,7 +95,7 @@ def _mark(panel, start: datetime, stop: datetime) -> None:
 
 
 def show_data(name: str, seen: list[Place], start: datetime, stop: datetime) -> list[str]:
-    """The solar wind at each spacecraft, in a new panel at the time of the reference. Gives those without data."""
+    """The solar wind at each spacecraft, in a new panel at the time of the reference. Gives what is not known, in words."""
     from SciQLop.user_api import plot
     rows = quicklook(seen, start.timestamp(), stop.timestamp(), _covers)
     if rows:
@@ -104,4 +107,4 @@ def show_data(name: str, seen: list[Place], start: datetime, stop: datetime) -> 
         for row in rows:
             _add(panel, row, paths)
         _mark(panel, start, stop)
-    return without_data(seen, rows)
+    return unknown(seen, rows)

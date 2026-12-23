@@ -132,3 +132,20 @@ def test_only_events_that_overlap_one_of_the_catalog_are_kept(provider):
 def test_a_catalog_that_is_gone_is_named(provider):
     with pytest.raises(ConjunctionError, match="no catalog named 'In memory//gone'"):
         catalog.intervals("In memory//gone")
+
+
+def test_a_catalog_that_did_not_load_is_not_an_empty_answer(provider, monkeypatch):
+    """SciQLop gives no event, and no error, when a download failed."""
+    from SciQLop.user_api.catalogs import catalogs
+    catalogs.save("In memory//empty", [])
+    with pytest.raises(ConjunctionError, match="has no event, or could not be loaded"):
+        catalog.intervals("In memory//empty")
+    catalogs.save("In memory//slow", [(START, START + timedelta(days=1))])
+    monkeypatch.setattr(type(catalogs), "_still_loading", lambda self, path: True)
+    with pytest.raises(ConjunctionError, match="still loading"):
+        catalog.intervals("In memory//slow")
+
+
+def test_a_catalog_whose_name_sciqlop_cannot_read_is_explained(provider):
+    with pytest.raises(ConjunctionError, match="cannot read the catalog 'In memory//ACE/Wind list'"):
+        catalog.intervals("In memory//ACE/Wind list")

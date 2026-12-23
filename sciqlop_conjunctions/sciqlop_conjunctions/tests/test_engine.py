@@ -68,6 +68,7 @@ def test_radial_events_and_attributes():
     assert event.partners == ("A",)
     closest, when = event.attributes.pop("radial_alignment_closest"), event.attributes.pop("radial_alignment_closest_time")
     assert closest < 0.01 and when.endswith("Z") and day_of(when) == pytest.approx(167.969, abs=0.01)
+    assert event.attributes.pop("partner_at_best") == when
     assert event.attributes == {"search": "s", "reference": "R", "partners": "A", "truncated": False, "has_gap": False, "predicted": True}
 
 

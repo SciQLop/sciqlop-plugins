@@ -271,6 +271,16 @@ def _partner_attributes(checks: list[_Check], evaluations: list[_Outcome], times
     return attributes
 
 
+def _partner_at_best(checks: list[_Check], evaluations: Mapping[str, list[_Outcome]], times: np.ndarray, span: Span
+                     ) -> dict[str, float]:
+    """When each partner sees what the reference sees at the best time, which is that of the first condition with the
+    first partner. Like the interval at the partner, it is that of the first condition with a delay."""
+    _, best = _closest(checks[0], next(iter(evaluations.values()))[0], times, span)
+    delayed = {partner: next((e.partner_times for e in its if e.partner_times is not None and np.isfinite(e.partner_times).any()), None)
+               for partner, its in evaluations.items()}
+    return {partner: best if there is None else float(_at([best], times, there)[0]) for partner, there in delayed.items()}
+
+
 def _end_of_day(now: datetime) -> datetime:
     return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
 
@@ -295,6 +305,8 @@ def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[
         prefix = partner_prefix(search, partner)
         found = _partner_attributes(checks, its_evaluations, times, span)
         attributes |= {prefix + name: value for name, value in found.items()}
+    attributes |= {f"{partner_prefix(search, partner)}partner_at_best": _iso(when)
+                   for partner, when in _partner_at_best(checks, evaluations, times, span).items()}
     return Event(_datetime(span.start), _datetime(span.stop), partners, attributes)
 
 

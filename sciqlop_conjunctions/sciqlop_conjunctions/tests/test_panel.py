@@ -873,14 +873,14 @@ def test_a_new_search_starts_with_every_event_ticked(qtbot, panel, found):
 def test_the_data_of_the_selected_event_is_plotted(qtbot, found, monkeypatch):
     from sciqlop_conjunctions import plot_panels
     asked = []
-    monkeypatch.setattr(plot_panels, "show_data", lambda *a: asked.append(a) or ["JUICE"])
+    monkeypatch.setattr(plot_panels, "show_data", lambda *a: asked.append(a) or ["solar wind data for JUICE", "speed for ACE"])
     found.table.selectRow(1)
     qtbot.mouseClick(found.plot_data, Qt.LeftButton)
     event = found.selected()
     (name, seen, start, stop), = asked
     assert name == f"JUICE - {event.partners[0]} {event.start:%Y-%m-%d}" and (start, stop) == (event.start, event.stop)
     assert [p.body for p in seen] == ["JUICE", event.partners[0]]
-    assert "No solar wind data is known for JUICE at that time" in found.about.text()
+    assert "Not known at that time: solar wind data for JUICE; speed for ACE." in found.about.text()
 
 
 def test_an_event_to_come_has_no_data_yet(qtbot, found, monkeypatch):

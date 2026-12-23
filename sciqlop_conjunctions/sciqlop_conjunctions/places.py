@@ -9,7 +9,7 @@ from typing import Any, Mapping
 import numpy as np
 
 from .conditions import FRAME, SOLAR_ROTATION
-from .engine import Orbits, partner_interval, partner_prefix
+from .engine import Orbits, partner_prefix
 from .measurements import measured_speeds
 from .model import Event, OrbitError, Search, SearchResult
 from .orbits import AU_KM
@@ -44,11 +44,10 @@ def best_time(event: Event) -> float:
 
 def _looked_at(search: Search, event: Event) -> dict[str, tuple[str, float]]:
     """What the attributes about each spacecraft start with, its name, and when it is at the best time."""
-    start, stop, closest = event.start.timestamp(), event.stop.timestamp(), best_time(event)
-    seen = {"reference": (search.reference, closest)}
+    seen = {"reference": (search.reference, best_time(event))}
     for partner in event.partners:
-        prefix = partner_prefix(search, partner)
-        seen[f"{prefix}partner"] = partner, float(np.interp(closest, (start, stop), partner_interval(event, prefix)))
+        start = f"{partner_prefix(search, partner)}partner"
+        seen[start] = partner, datetime.fromisoformat(event.attributes[f"{start}_at_best"]).timestamp()
     return seen
 
 

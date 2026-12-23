@@ -25,5 +25,5 @@ def examples(now: datetime) -> list[Example]:
                 Search(name="example", reference="Earth", partners=("Parker Solar Probe", "Solar Orbiter", "Stereo-A"),
                        start="2021-01-01", stop="2021-06-01", conditions=[{"id": PARKER_CONNECTION.id}]), measured_wind=True),
         Example("Aligned with JUICE in the coming year",
-                Search(name="example", reference="JUICE", partners=("Parker Solar Probe", "Solar Orbiter", "BepiColombo", "Stereo-A"),
+                Search(name="example", reference="JUICE", partners=("Parker Solar Probe", "Solar Orbiter", "Stereo-A"),
                        start=today, stop=today + timedelta(days=365), conditions=[{"id": RADIAL_ALIGNMENT.id}]))]

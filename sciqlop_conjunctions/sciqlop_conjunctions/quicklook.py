@@ -10,6 +10,7 @@ Covers = Callable[[str, float, float], bool]
 """(product, start, stop) -> whether it may have data then."""
 
 UNITS = {"B": "nT", "V": "km/s", "N": "cm⁻³"}
+_NAMES = {"B": "magnetic field", "V": "speed", "N": "density"}
 
 
 @dataclass(frozen=True)
@@ -91,5 +92,10 @@ def quicklook(seen: list[Place], start: float, stop: float, covers: Covers) -> l
     return [r for quantity in UNITS for place in seen for r in row(place, quantity)]
 
 
-def without_data(seen: list[Place], rows: list[Row]) -> list[str]:
-    return [place.body for place in seen if place.body not in {row.body for row in rows}]
+def unknown(seen: list[Place], rows: list[Row]) -> list[str]:
+    """What has no row, in words."""
+    def missing(body: str) -> list[str]:
+        return [name for quantity, name in _NAMES.items() if (body, quantity) not in {(r.body, r.quantity) for r in rows}]
+    lacking = {place.body: missing(place.body) for place in seen}
+    return [f"{'solar wind data' if len(names) == len(_NAMES) else ' and '.join(names)} for {body}"
+            for body, names in lacking.items() if names]

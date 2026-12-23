@@ -27,4 +27,5 @@ def test_every_example_finds_something(which):
     from sciqlop_conjunctions.api import ConjunctionsApi
     from .test_api import Conditions
     c = ConjunctionsApi(Conditions(*BUILTIN))
-    assert c.find(examples(datetime.now(timezone.utc))[which].search).events
+    result = c.find(examples(datetime.now(timezone.utc))[which].search)
+    assert result.events and result.warnings == ()

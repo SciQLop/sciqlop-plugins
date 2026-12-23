@@ -29,6 +29,12 @@ def intervals(path: str) -> list[tuple[float, float]]:
         events = catalogs.get(path)
     except KeyError as e:
         raise ConjunctionError(f"there is no catalog named {path!r}") from e
+    except ValueError as e:
+        raise ConjunctionError(f"cannot read the catalog {path!r}: {e}") from e
+    if catalogs._still_loading(path):  # no public way to know that `get` stopped waiting and gave only a part
+        raise ConjunctionError(f"the catalog {path!r} is still loading, try again in a moment")
+    if not len(events):  # SciQLop only logs a failed download
+        raise ConjunctionError(f"the catalog {path!r} has no event, or could not be loaded")
     return [(as_utc(e.start_time).timestamp(), as_utc(e.stop_time).timestamp()) for e in events]
 
 

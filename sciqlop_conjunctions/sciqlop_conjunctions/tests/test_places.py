@@ -122,3 +122,21 @@ def test_the_sun_is_at_no_distance_from_itself():
     by_name = {"Sun": orbits["R"], "A": orbits["A"]}.__getitem__
     result = with_places(engine.find(search, CONDITIONS, by_name), by_name)
     assert [(p.body, p.distance) for p in places(search, result.events[0])] == [("Sun", 0), ("A", pytest.approx(0.5))]
+
+
+@pytest.mark.parametrize("names", [("same_plasma",), ("radial_alignment", "same_plasma")])
+def test_with_a_range_of_speeds_the_partner_is_where_the_plasma_arrives(names):
+    """The best speed changes during the event: the arrival is not a straight line from its start to its stop."""
+    orbits = {"R": CircularOrbit(0.1, 0.0, T0), "A": CircularOrbit(1.0, 1.0, T0)}
+    wide = {"wind_speed": 300, "wind_speed_max": 600}
+    search = Search(name="s", reference="R", partners=("A",), start="2024-01-01", stop="2024-03-01", conditions=[
+        {"id": f"sciqlop_conjunctions.{n}", "params": wide if n == "same_plasma" else {}, "limit": {"max": 60 if len(names) > 1 else 5}}
+        for n in names])
+    result = with_places(engine.find(search, CONDITIONS, orbits.__getitem__), orbits.__getitem__)
+    times, angles = result.curves["A"]["sciqlop_conjunctions.same_plasma"]
+    assert result.events
+    for event in result.events:
+        here, there = places(search, event)
+        r, p = (orbits[x.body](np.array([x.when]), "HCI")[0] for x in (here, there))
+        angle = np.degrees(np.arccos(r @ p / np.linalg.norm(r) / np.linalg.norm(p)))
+        assert angle == pytest.approx(np.interp(here.when, times, angles), abs=0.1)

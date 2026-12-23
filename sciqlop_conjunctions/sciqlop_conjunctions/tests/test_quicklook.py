@@ -7,10 +7,11 @@ import pytest
 from sciqlop_conjunctions import plot_panels
 from sciqlop_conjunctions.model import ConjunctionError
 from sciqlop_conjunctions.places import Place
-from sciqlop_conjunctions.quicklook import PRODUCTS, quicklook, without_data
+from sciqlop_conjunctions.quicklook import PRODUCTS, quicklook, unknown
 
 T = datetime(2022, 3, 8, tzinfo=timezone.utc).timestamp()
 DAY = 86400.0
+COVERS = plot_panels._covers
 
 
 def place(body, distance=1.0, delay=0.0):
@@ -48,7 +49,7 @@ def test_the_products_must_cover_the_time_the_spacecraft_sees_the_event():
     rows = quicklook([place("Earth"), place("Solar Orbiter", 0.5, -DAY)], T, T + DAY, covers)
     assert [r.body for r in rows] == ["Earth"] * 3 and all("COHO1HR" in p for r in rows for p in r.products)
     assert {(start, stop) for product, start, stop in asked if product.startswith("SOLO")} == {(T - DAY, T)}
-    assert without_data([place("Earth"), place("Solar Orbiter", 0.5, -DAY)], rows) == ["Solar Orbiter"]
+    assert unknown([place("Earth"), place("Solar Orbiter", 0.5, -DAY)], rows) == ["solar wind data for Solar Orbiter"]
 
 
 @pytest.mark.parametrize("distance, dataset", [(0.1, "SPI"), (0.6, "COHO1HR")])
@@ -68,7 +69,7 @@ def test_an_event_of_several_months_is_plotted_from_hourly_data(body, dataset):
 def test_a_spacecraft_without_known_products_has_no_row():
     seen = [place("JUICE"), place("Earth")]
     rows = quicklook(seen, T, T + DAY, everything)
-    assert {r.body for r in rows} == {"Earth"} and without_data(seen, rows) == ["JUICE"]
+    assert {r.body for r in rows} == {"Earth"} and unknown(seen, rows) == ["solar wind data for JUICE"]
 
 
 class FakePlot:
@@ -110,7 +111,7 @@ def test_the_rows_become_plots_with_the_names_on_the_axes(panels):
     start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + 2 * DAY))
     missing = plot_panels.show_data("Earth - Solar Orbiter", [place("Earth"), place("Solar Orbiter", 0.5, DAY), place("JUICE")], start, stop)
     panel, = panels
-    assert panel.name == "Earth - Solar Orbiter" and missing == ["JUICE"]
+    assert panel.name == "Earth - Solar Orbiter" and missing == ["solar wind data for JUICE"]
     assert [p.label for p in panel.plots[:2]] == [("y", "Earth\nB GSE", "nT"), ("y", "Solar Orbiter\nB RTN", "nT")]
     earth = [d for d in panel.drawn if "BX_GSE" in d[0][2] or "BY_GSE" in d[0][2]]
     assert [index for _, index, _ in earth] == [-1, 0]
@@ -130,9 +131,24 @@ def test_components_drawn_one_by_one_have_the_colors_of_a_vector(panels):
     assert panel.colors["OMNI_COHO1HR_MERGED_MAG_PLASMA/V"] is None
 
 
+def test_quantities_that_end_before_the_others_are_named():
+    rows = quicklook([place("ACE")], T, T + DAY, lambda product, *_: "SWE" not in product)
+    assert [r.quantity for r in rows] == ["B"] and unknown([place("ACE")], rows) == ["speed and density for ACE"]
+
+
+def test_without_the_products_of_cdaweb_no_spacecraft_is_blamed(panels, monkeypatch):
+    import speasy
+    monkeypatch.setattr(speasy.inventories, "flat_inventories", SimpleNamespace(cda=SimpleNamespace(parameters={})))
+    monkeypatch.setattr(plot_panels, "_covers", COVERS)
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
+    with pytest.raises(ConjunctionError, match="CDAWeb"):
+        plot_panels.show_data("x", [place("Earth")], start, stop)
+    assert panels == []
+
+
 def test_nothing_to_plot_opens_no_panel(panels):
     start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
-    assert plot_panels.show_data("x", [place("JUICE")], start, stop) == ["JUICE"] and panels == []
+    assert plot_panels.show_data("x", [place("JUICE")], start, stop) == ["solar wind data for JUICE"] and panels == []
 
 
 def test_no_empty_panel_is_left_while_sciqlop_loads_its_products(panels, monkeypatch):
