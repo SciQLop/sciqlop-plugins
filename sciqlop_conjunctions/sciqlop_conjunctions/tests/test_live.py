@@ -57,3 +57,15 @@ def test_published_encounters_with_the_same_plasma_are_found(wind_speed, at_park
     partner = [_as_epoch(event.attributes[k].rstrip("Z")) for k in ("partner_start", "partner_stop")]
     assert event.start.timestamp() < seen[1] and event.stop.timestamp() > seen[0]
     assert partner[0] < arrived[1] and partner[1] > arrived[0]
+
+
+@pytest.mark.live
+def test_the_wind_at_parker_is_measured_during_a_published_encounter():
+    """Telloni et al. 2021 measured 315 km/s; the hourly data has nothing there."""
+    c = ConjunctionsApi(Conditions(*BUILTIN))
+    result = c.with_measured_wind(c.find(c.Search(
+        name="published", reference="Parker Solar Probe", partners=["Solar Orbiter"], start="2020-09-20", stop="2020-10-05",
+        conditions=[c.same_plasma(max=5, wind_speed=300, wind_speed_max=600)])))
+    attributes = result.events[0].attributes
+    assert attributes["reference_measured_wind_speed"] == pytest.approx(315, rel=0.1)
+    assert attributes["reference_measured_wind_instrument"] == "SPAN-i"

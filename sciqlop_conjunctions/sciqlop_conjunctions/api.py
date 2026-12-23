@@ -162,7 +162,8 @@ class ConjunctionsApi:
     def with_measured_wind(self, result: SearchResult, orbits: Optional[MockOrbits] = None,
                            cancel: Callable[[], bool] = lambda: False) -> SearchResult:
         """The same events, with the median solar wind speed really measured at each spacecraft, which fraction of
-        the event was measured, and whether the conditions still hold with these speeds. Hourly data from CDAWeb.
+        the event was measured, and whether the conditions still hold with these speeds. Hourly data from CDAWeb,
+        or SPAN-i at Parker Solar Probe when there is none.
         Blocks, like find."""
         source = _mock_source(orbits) if orbits is not None else ThreeDViewOrbits()
         measured = measurements.with_measured_wind(result, conditions=self._by_id(),

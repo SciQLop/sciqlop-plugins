@@ -215,3 +215,64 @@ def test_the_events_that_cannot_be_confirmed_are_counted():
         raise OSError("no more orbits")
     after = with_measured_wind(result, hourly(lambda t: 0 * t + 400), BY_ID, orbits)
     assert len(result.events) > 1 and any(f"{len(result.events)} events" in w for w in after.warnings)
+
+
+def nothing(times):
+    return np.full(len(times), np.nan)
+
+
+def at_parker(fetch, backup, **kwargs):
+    return with_measured_wind(find(partners=("Parker Solar Probe",), stop="2027-01-01"), fetch, fetch_backup=backup, **kwargs)
+
+
+def test_parkers_own_instrument_is_used_for_events_without_hourly_data():
+    backup = hourly(lambda t: 0 * t + 305)
+    result = at_parker(hourly(nothing), backup)
+    a = result.events[0].attributes
+    assert a["partner_measured_wind_speed"] == 305 and a["partner_measured_fraction"] == pytest.approx(1, abs=0.05)
+    assert a["partner_measured_wind_instrument"] == "SPAN-i" and "reference_measured_wind_instrument" not in a
+    assert {body for body, *_ in backup.asked} == {"Parker Solar Probe"} and len(backup.asked) == len(result.events) > 1
+    for event, (_, start, stop) in zip(result.events, backup.asked):
+        assert stop - start == pytest.approx((event.stop - event.start).total_seconds() + 7200)
+
+
+def test_the_hourly_data_comes_first():
+    backup = hourly(lambda t: 0 * t + 305)
+    a = at_parker(hourly(lambda t: 0 * t + 400), backup).events[0].attributes
+    assert a["partner_measured_wind_speed"] == 400 and "partner_measured_wind_instrument" not in a and backup.asked == []
+
+
+def test_nothing_from_the_instrument_either_is_not_measured():
+    a = at_parker(hourly(nothing), lambda *_: None).events[0].attributes
+    assert a["partner_measured_fraction"] == 0 and "partner_measured_wind_instrument" not in a
+
+
+def test_a_failure_of_the_instrument_data_is_said_once_and_the_events_are_kept():
+    def backup(*_):
+        raise OSError("server is down")
+    result = at_parker(hourly(nothing), backup)
+    assert len(result.events) > 1 and result.events[0].attributes["partner_measured_fraction"] == 0
+    assert len([w for w in result.warnings if "SPAN-i" in w and "server is down" in w]) == 1
+
+
+def test_cancelling_stops_before_the_next_instrument_download():
+    from sciqlop_conjunctions.model import Cancelled
+    backup = hourly(lambda t: 0 * t + 305)
+    with pytest.raises(Cancelled):
+        at_parker(hourly(nothing), backup, cancel=lambda: len(backup.asked) >= 1)
+    assert len(backup.asked) == 1
+
+
+def test_instrument_data_becomes_hourly_speeds(monkeypatch):
+    import speasy
+    from sciqlop_conjunctions.measurements import fetch_backup
+    times = np.array(["2024-01-01T00:10", "2024-01-01T00:20", "2024-01-01T00:30", "2024-01-01T02:10"], dtype="datetime64[ns]")
+    values = np.array([[300.0, 40, 0], [-1e31] * 3, [-300.0, 40, 0], [400.0, 0, 0]])
+    asked = []
+    monkeypatch.setattr(speasy, "get_data", lambda product, *a, **k: asked.append(product) or SimpleNamespace(time=times, values=values))
+    got_times, speeds = fetch_backup("Parker Solar Probe", T0, T0 + 3 * 3600)
+    assert asked == ["cda/PSP_SWP_SPI_SF00_L3_MOM/VEL_RTN_SUN"]
+    assert got_times.tolist() == [T0 + 1800, T0 + 2.5 * 3600]
+    np.testing.assert_allclose(speeds, [np.hypot(300, 40), 400])
+    monkeypatch.setattr(speasy, "get_data", lambda *a, **k: None)
+    assert fetch_backup("Parker Solar Probe", T0, T0 + 7200) is None

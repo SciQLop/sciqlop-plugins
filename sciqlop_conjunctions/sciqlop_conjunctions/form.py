@@ -376,7 +376,8 @@ class SearchForm(QWidget):
         self.min_duration = _hours("Ignore events shorter than", "Events shorter than this are left out")
         self.measured_wind = QCheckBox("Look up the measured solar wind speed")
         self.measured_wind.setToolTip("Adds to each event the median speed measured at each spacecraft, from hourly data "
-                                      "on CDAWeb, and how much of the event was measured")
+                                      "on CDAWeb (or SPAN-i when Parker Solar Probe has none), and how much of the "
+                                      "event was measured")
         self.usual_partners = QPushButton("Add the solar wind spacecraft")
         self.usual_partners.setToolTip("Those that measured the wind and have an orbit in the chosen period, among "
                                        + ", ".join(_USUAL_PARTNERS))

@@ -116,8 +116,9 @@ def _measured_text(event: Event, start: str) -> str:
         return "not known"
     if fraction == 0:
         return "none"
-    speed = number(event.attributes[f"{start}_measured_wind_speed"])
-    return speed if fraction > 0.95 else f"{speed} ({fraction:.0%} of the time)"
+    speed, instrument = number(event.attributes[f"{start}_measured_wind_speed"]), event.attributes.get(f"{start}_measured_wind_instrument")
+    details = [*([instrument] if instrument else []), *([f"{fraction:.0%} of the time"] if fraction <= 0.95 else [])]
+    return f"{speed} ({', '.join(details)})" if details else speed
 
 
 def _measured_cell(event: Event, starts: list[str]) -> Cell:

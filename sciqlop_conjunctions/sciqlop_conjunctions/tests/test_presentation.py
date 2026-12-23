@@ -188,3 +188,13 @@ def test_wind_measured_at_one_place_only_is_noted():
 def test_a_small_negative_number_keeps_its_sign():
     from sciqlop_conjunctions.presentation import number
     assert number(-0.0001) == "> -0.001"
+
+
+def test_the_instrument_that_measured_the_wind_is_shown():
+    from dataclasses import replace
+
+    def shown(fraction):
+        result = measured(find(RADIAL), fraction)
+        return rows(replace(result, events=tuple(replace(e, attributes=e.attributes | {
+            "partner_measured_wind_instrument": "SPAN-i"}) for e in result.events)), CONDITIONS)[0][-2].text
+    assert shown(1.0) == "350 (SPAN-i)" and shown(0.25) == "350 (SPAN-i, 25% of the time)"

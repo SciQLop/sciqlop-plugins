@@ -1,7 +1,7 @@
 """Adds to each event the solar wind speed that was really measured, and how much of the event was measured."""
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Mapping, Optional
 
@@ -27,7 +27,23 @@ SPEED_PRODUCTS: Mapping[str, str] = {
 }
 """3DView's name of a body, and NASA's hourly merged plasma data for it, on CDAWeb. OMNI is the wind at the Earth."""
 
+@dataclass(frozen=True)
+class Instrument:
+    name: str
+    velocity: str
+    """Its product on CDAWeb, a vector in km/s relative to the Sun."""
+
+
+BACKUPS: Mapping[str, Instrument] = {
+    "Parker Solar Probe": Instrument("SPAN-i", "PSP_SWP_SPI_SF00_L3_MOM/VEL_RTN_SUN"),
+}
+"""Where to look for an event without hourly data. Parker often has none close to the Sun, where SPAN-i works best.
+
+Over three orbits in 2020-2022 the medians agree within 5 % beyond 0.15 au; closer there are few hours to compare."""
+
 _HOUR = 3600.0
+_FASTEST = 1e5
+"""km/s: anything above is a fill value."""
 
 Samples = tuple[np.ndarray, np.ndarray]
 FetchSpeed = Callable[[str, float, float], Optional[Samples]]
@@ -36,13 +52,39 @@ Interval = tuple[float, float]
 Cancel = Callable[[], bool]
 
 
-def fetch_speed(body: str, start: float, stop: float) -> Optional[Samples]:
+def _from_cdaweb(product: str, start: float, stop: float) -> Optional[Samples]:
+    """One row per time, whatever the shape of the product."""
     import speasy
-    speed = speasy.get_data(f"cda/{SPEED_PRODUCTS[body]}", *(datetime.fromtimestamp(t, tz=timezone.utc) for t in (start, stop)))
+    data = speasy.get_data(f"cda/{product}", *(datetime.fromtimestamp(t, tz=timezone.utc) for t in (start, stop)))
+    if data is None:
+        return None
+    values = np.asarray(data.values, dtype=np.float64).reshape(len(data.time), -1)
+    return data.time.astype("datetime64[ns]").astype("int64") / 1e9, values
+
+
+def fetch_speed(body: str, start: float, stop: float) -> Optional[Samples]:
+    speed = _from_cdaweb(SPEED_PRODUCTS[body], start, stop)
     if speed is None:
         return None
-    values = np.asarray(speed.values, dtype=np.float64).reshape(len(speed.time), -1)[:, 0]
-    return speed.time.astype("datetime64[ns]").astype("int64") / 1e9, np.where(values > 0, values, np.nan)
+    times, values = speed
+    return times, np.where(values[:, 0] > 0, values[:, 0], np.nan)
+
+
+def _hourly(times: np.ndarray, speeds: np.ndarray) -> Samples:
+    """The median of each hour that has data, at the middle of the hour."""
+    known = np.isfinite(speeds)
+    hours, speeds = times[known] // _HOUR, speeds[known]
+    present = np.unique(hours)
+    return (present + 0.5) * _HOUR, np.array([np.median(speeds[hours == hour]) for hour in present])
+
+
+def fetch_backup(body: str, start: float, stop: float) -> Optional[Samples]:
+    velocity = _from_cdaweb(BACKUPS[body].velocity, start, stop)
+    if velocity is None:
+        return None
+    times, vectors = velocity
+    speeds = np.linalg.norm(vectors, axis=1)
+    return _hourly(times, np.where(speeds < _FASTEST, speeds, np.nan))
 
 
 def _looked_at(result: SearchResult, event: Event) -> dict[str, tuple[str, Interval]]:
@@ -83,6 +125,21 @@ def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed, cancel
         except Exception as e:
             warnings.append(f"{body}: could not get the measured solar wind speed: {e}")
     return samples, warnings
+
+
+def _with_backup(body: str, measured: dict[str, Any], interval: Interval, fetch: FetchSpeed, cancel: Cancel,
+                 warnings: list[str]) -> dict[str, Any]:
+    """What was measured, or else what the backup instrument measured. Only around the event: it has a point every few seconds."""
+    if measured["measured_fraction"] or body not in BACKUPS:
+        return measured
+    _stop_if(cancel)
+    instrument, (start, stop) = BACKUPS[body].name, interval
+    try:
+        found = _measured(fetch(body, start - _HOUR, stop + _HOUR), interval)
+    except Exception as e:
+        warnings.append(f"{body}: could not get the wind measured by {instrument}: {e}")
+        return measured
+    return found | {"measured_wind_instrument": instrument} if found["measured_fraction"] else measured
 
 
 def _event_times(event: Event) -> np.ndarray:
@@ -142,7 +199,8 @@ def _all_confirmed(search: Search, events: list[Event], conditions: Mapping[str,
 
 def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed,
                        conditions: Optional[Mapping[str, Condition]] = None,
-                       orbits: Optional[Orbits] = None, cancel: Cancel = lambda: False) -> SearchResult:
+                       orbits: Optional[Orbits] = None, cancel: Cancel = lambda: False,
+                       fetch_backup: FetchSpeed = fetch_backup) -> SearchResult:
     """The same result, whose events also have the median speed measured at each spacecraft and the fraction measured.
 
     With `conditions` and `orbits`, also what the conditions that depend on the wind give for these speeds."""
@@ -155,9 +213,10 @@ def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed,
     events = [
         replace(event, attributes=event.attributes | {
             f"{prefix}_{name}": value for prefix, (body, interval) in spacecraft.items() if body in samples
-            for name, value in _measured(samples[body], interval).items()})
+            for name, value in _with_backup(body, _measured(samples[body], interval), interval, fetch_backup, cancel,
+                                            warnings).items()})
         for event, spacecraft in zip(result.events, looked_at)]
     if conditions is not None and orbits is not None:
         events, problems = _all_confirmed(result.search, events, conditions, orbits, cancel)
         warnings += problems
-    return replace(result, events=tuple(events), warnings=(*result.warnings, *warnings))
+    return replace(result, events=tuple(events), warnings=(*result.warnings, *dict.fromkeys(warnings)))
