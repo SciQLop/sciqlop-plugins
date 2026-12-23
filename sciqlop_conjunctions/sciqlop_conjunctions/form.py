@@ -25,6 +25,9 @@ Coverage = Mapping[str, tuple[datetime, datetime]]
 _HOUR = 3600.0
 _FAR = ("Voyager_1", "Voyager_2", "Pioneer10", "Pioneer11")
 _USUAL_PARTNERS = [body for body in SPEED_PRODUCTS if body not in _FAR]
+_LAST_WIND = {"Helios1": datetime(1981, 12, 31, tzinfo=timezone.utc),
+              "ULYSSES": datetime(2009, 6, 30, tzinfo=timezone.utc)}
+"""3DView gives their orbits for years after they stopped measuring."""
 _READ_FROM_TEXT = (int, float, str, date, datetime)
 
 
@@ -379,7 +382,7 @@ class SearchForm(QWidget):
                                       "on CDAWeb (or SPAN-i when Parker Solar Probe has none), and how much of the "
                                       "event was measured")
         self.usual_partners = QPushButton("Add the solar wind spacecraft")
-        self.usual_partners.setToolTip("Those that measured the wind and have an orbit in the chosen period, among "
+        self.usual_partners.setToolTip("Those that could measure the wind in the chosen period, among "
                                        + ", ".join(_USUAL_PARTNERS))
         self.usual_partners.clicked.connect(self._add_usual_partners)
         self.all_dates = QPushButton("All dates with known orbits")
@@ -429,7 +432,7 @@ class SearchForm(QWidget):
         start, stop, reference = _to_datetime(self.start), _to_datetime(self.stop), self.reference.currentText().strip().lower()
         for body in _USUAL_PARTNERS:
             known = self._bodies.get(body)
-            if known and body.lower() != reference and known[0] < stop and known[1] > start:
+            if known and body.lower() != reference and known[0] < stop and min(known[1], _LAST_WIND.get(body, known[1])) > start:
                 self.partners.add(body)
 
     def _choose_all_dates(self) -> None:

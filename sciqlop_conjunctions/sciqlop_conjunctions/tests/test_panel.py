@@ -628,6 +628,17 @@ def test_the_solar_wind_spacecraft_are_added_at_once(panel):
     assert panel.form.partners.names() == ["Earth", "Solar Orbiter"]
 
 
+@pytest.mark.parametrize("year, offered", [(2008, ["ULYSSES"]), (2021, [])])
+def test_a_spacecraft_is_not_offered_after_its_mission(panel, year, offered):
+    """3DView knows the orbit of Ulysses until 2050, but it was switched off in 2009."""
+    day = lambda y: datetime(y, 1, 1, tzinfo=timezone.utc)
+    panel.form.set_bodies({"Venus": (day(1900), day(2050)), "ULYSSES": (day(1990), day(2050))})
+    panel.form.set_period(datetime(year, 1, 1), datetime(year, 7, 1))
+    panel.form.reference.setEditText("Venus")
+    panel.form.usual_partners.click()
+    assert panel.form.partners.names() == offered
+
+
 def test_the_whole_period_can_be_seen_again(qtbot, panel):
     fill(panel)
     search(qtbot, panel)

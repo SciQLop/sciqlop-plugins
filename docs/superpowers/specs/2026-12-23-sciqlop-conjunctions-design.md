@@ -42,8 +42,8 @@ Many other conditions will follow, and nobody can list them today.
 - SciQLop >= 0.15, `activate(ctx)` contract. It is provisional, so pin `<0.16`.
 - Orbits come from Speasy's 3DView provider: `cdpp3dview/<body>`, with `coordinate_frame` and `sampling`.
   It gives any body directly in the requested frame, so step 1 needs no rotation matrix.
-- 3DView was down when this was written (HTTP 400, "No space left on device", checked 2026-12-23).
-  Development and tests use mock orbits. A run on real orbits is still required before release.
+- Development and regular tests use mock orbits. The live tests (`-m live`) use 3DView, and find two published encounters of
+  Parker Solar Probe and Solar Orbiter.
 - No network or heavy work on the GUI thread.
 - Only dependencies SciQLop already has: numpy, pydantic, speasy.
 
@@ -171,8 +171,8 @@ The step is fixed at 10 minutes. There is no coarse pass followed by a fine one,
 A match shorter than 10 minutes can be missed, and the documentation says so. The source of orbits checks the spacing
 it receives, and warns if it is coarser than 10 minutes.
 
-Orbits are fetched in pieces, so a long search can report progress and be cancelled. The size of the pieces has to be
-measured on 3DView once it is back.
+Orbits are fetched in pieces, so a long search can report progress and be cancelled. A piece is 30 days:
+about 2 s from 3DView. Asking for several at once is not faster, the server is the limit.
 
 ### Missing data
 
