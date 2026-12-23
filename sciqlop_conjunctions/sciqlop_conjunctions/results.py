@@ -29,7 +29,8 @@ _LIMIT, _EVENT, _SELECTED = QColor("#dc2626"), QColor(59, 130, 246, 22), QColor(
 _WARNING = QColor("#ef4444")
 _UNTICKED = "QTableView::indicator:unchecked { width: 12px; height: 12px; border: 1px solid palette(text); border-radius: 3px; }"
 _MOST_MARKED = 200  # simplify: beyond, no event is marked; one drawn item each would slow the plot down
-_TITLE_WIDTH = 16
+_TITLE_WIDTH = 13
+_AROUND_TITLE = 40  # px, for the margins and the arrow of the sorted column
 _HOUR = 3600.0
 _PLOT_HEIGHT = 170  # below that, the axis labels leave no room for the curve
 
@@ -64,14 +65,15 @@ class EventTable(QTableWidget):
         self.horizontalHeader().setStretchLastSection(True)
 
     @staticmethod
-    def _on_several_lines(title: str) -> str:
-        return "\n".join(wrap(title, _TITLE_WIDTH))
+    def _on_several_lines(title: str, cells: list[Cell]) -> str:
+        """As many characters on a line as the longest cell."""
+        return "\n".join(wrap(title, max([_TITLE_WIDTH, *(len(cell.text) for cell in cells)])))
 
     def show_events(self, titles: list[str], cells: list[list[Cell]]) -> None:
         self.setSortingEnabled(False)  # sorting while filling would scatter a row's cells
         self.clear()
         self.setColumnCount(len(titles))
-        self.setHorizontalHeaderLabels([self._on_several_lines(t) for t in titles])
+        self.setHorizontalHeaderLabels([self._on_several_lines(t, [row[c] for row in cells]) for c, t in enumerate(titles)])
         self.setRowCount(len(cells))
         for r, row in enumerate(cells):
             for c, cell in enumerate(row):
@@ -80,7 +82,14 @@ class EventTable(QTableWidget):
             self.item(r, 0).setCheckState(Qt.Checked)
         self.sortByColumn(0, Qt.AscendingOrder)
         self.setSortingEnabled(True)
-        self.resizeColumnsToContents()
+        self._fit_columns()
+
+    def _fit_columns(self) -> None:
+        """Qt's own fit leaves room for a sort arrow as tall as the header, 60 pixels too many with 3 lines."""
+        text_width = self.horizontalHeader().fontMetrics().horizontalAdvance
+        for c in range(self.columnCount()):
+            title = max(map(text_width, self.horizontalHeaderItem(c).text().split("\n")))
+            self.setColumnWidth(c, max(title + _AROUND_TITLE, self.sizeHintForColumn(c)))
 
     def event_index(self) -> Optional[int]:
         """Which event is selected, whatever the order shown."""

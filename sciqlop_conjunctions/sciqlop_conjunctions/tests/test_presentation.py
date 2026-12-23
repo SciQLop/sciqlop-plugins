@@ -127,14 +127,14 @@ def measured(result, fraction=1.0):
 def test_measured_wind_has_its_columns():
     result = measured(find(RADIAL))
     titles = [c.title for c in columns(result, CONDITIONS)]
-    assert titles[-3:-1] == ["Measured wind at the reference (km/s)", "Measured wind at the partner (km/s)"]
+    assert titles[-2] == "Measured wind, reference and partner (km/s)"
     row = [cell.text for cell in rows(result, CONDITIONS)[0]]
-    assert row[-3:-1] == ["401", "350"]
+    assert row[-2] == "401 / 350"
 
 
 def test_little_or_no_measured_wind_is_said():
-    assert [c.text for c in rows(measured(find(RADIAL), 0), CONDITIONS)[0]][-2] == "none"
-    assert [c.text for c in rows(measured(find(RADIAL), 0.25), CONDITIONS)[0]][-2] == "350 (25% of the time)"
+    assert [c.text for c in rows(measured(find(RADIAL), 0), CONDITIONS)[0]][-2] == "401 / none"
+    assert [c.text for c in rows(measured(find(RADIAL), 0.25), CONDITIONS)[0]][-2] == "401 / 350 (25% of the time)"
 
 
 def test_the_angle_with_the_measured_wind_is_shown_and_disagreement_is_noted():
@@ -197,7 +197,7 @@ def test_the_instrument_that_measured_the_wind_is_shown():
         result = measured(find(RADIAL), fraction)
         return rows(replace(result, events=tuple(replace(e, attributes=e.attributes | {
             "partner_measured_wind_instrument": "SPAN-i"}) for e in result.events)), CONDITIONS)[0][-2].text
-    assert shown(1.0) == "350 (SPAN-i)" and shown(0.25) == "350 (SPAN-i, 25% of the time)"
+    assert shown(1.0) == "401 / 350 (SPAN-i)" and shown(0.25) == "401 / 350 (SPAN-i, 25% of the time)"
 
 
 def test_the_distances_to_the_sun_are_shown():

@@ -136,9 +136,8 @@ def _measured_cell(event: Event, starts: list[str]) -> Cell:
 def _measured_columns(result: SearchResult) -> list[Column]:
     if not any(name.endswith("_measured_fraction") for event in result.events for name in event.attributes):
         return []
-    return [Column("Measured wind at the reference (km/s)", cell=lambda search, e: _measured_cell(e, ["reference"])),
-            Column("Measured wind at the partner (km/s)", cell=lambda search, e: _measured_cell(
-                e, [f"{partner_prefix(search, p)}partner" for p in e.partners]))]
+    return [Column("Measured wind, reference and partner (km/s)", cell=lambda search, e: _measured_cell(
+        e, ["reference", *(f"{partner_prefix(search, p)}partner" for p in e.partners)]))]
 
 
 def _distance_columns(result: SearchResult) -> list[Column]:

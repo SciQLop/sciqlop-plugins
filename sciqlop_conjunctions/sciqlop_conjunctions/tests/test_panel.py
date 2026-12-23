@@ -537,7 +537,7 @@ def test_measured_wind_is_looked_up_when_asked(qtbot, panel, api):
     panel.form.measured_wind.setChecked(True)
     search(qtbot, panel)
     assert len(asked) == 1 and asked[0] is not threading.main_thread()
-    assert panel.results.table.columnCount() == 9
+    assert panel.results.table.columnCount() == 8
 
 
 def restarted(qtbot, api, history):
@@ -706,6 +706,22 @@ def test_wide_titles_are_on_several_lines(qtbot, panel):
     table = panel.results.table
     titles = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
     assert max(len(line) for t in titles for line in t.split("\n")) <= 24
+
+
+def test_a_title_uses_the_width_of_its_column(qtbot):
+    from sciqlop_conjunctions.presentation import Cell
+    from sciqlop_conjunctions.results import EventTable
+    table = EventTable()
+    qtbot.addWidget(table)
+    table.show_events(["Measured wind, reference and partner (km/s)"] * 2, [[Cell("401 / 350 (47% of the time)", 1), Cell("401", 1)]])
+    assert [table.horizontalHeaderItem(c).text().count("\n") for c in (0, 1)] == [1, 4]
+
+
+def test_columns_are_no_wider_than_what_they_show(qtbot, found):
+    table = found.table
+    for c in range(table.columnCount() - 1):
+        title = max(table.fontMetrics().horizontalAdvance(line) for line in table.horizontalHeaderItem(c).text().split("\n"))
+        assert title < table.columnWidth(c) <= max(title + 45, table.sizeHintForColumn(c))
 
 
 def test_the_progress_does_not_look_finished_while_the_wind_is_looked_up(qtbot, panel, api):
