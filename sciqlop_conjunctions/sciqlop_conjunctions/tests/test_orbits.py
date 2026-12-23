@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from sciqlop_conjunctions.model import Cancelled, ConjunctionError, InvalidSearch, OrbitError
-from sciqlop_conjunctions.orbits import (CHUNK, STEP, CircularOrbit, ThreeDViewOrbits, bodies_3dview, fetch_3dview,
+from sciqlop_conjunctions.orbits import (CHUNK, SAMPLING, STEP, CircularOrbit, ThreeDViewOrbits, bodies_3dview, fetch_3dview,
                                          interpolate)
 
 DAY = 86400.0
@@ -16,7 +16,7 @@ ALWAYS = {"Earth": (0.0, 1000 * CHUNK)}
 class FakeServer:
     """Serves the circular Earth orbit, minus an optional hole, and remembers what it was asked."""
 
-    def __init__(self, step=STEP, hole=(0.0, 0.0)):
+    def __init__(self, step=SAMPLING, hole=(0.0, 0.0)):
         self.calls, self.step, self.hole = [], step, hole
 
     def __call__(self, body, start, stop, frame):
@@ -32,7 +32,7 @@ def orbit_of(server, coverage=ALWAYS, **kwargs):
 
 def test_positions_match_the_source():
     times = np.arange(10 * DAY, 12 * DAY, 777.0)
-    np.testing.assert_allclose(orbit_of(FakeServer())(times, "HCI"), EARTH(times, "HCI"), atol=1)
+    np.testing.assert_allclose(orbit_of(FakeServer())(times, "HCI"), EARTH(times, "HCI"), atol=10)  # km
 
 
 def test_chunks_are_fetched_once_per_frame():
@@ -67,7 +67,7 @@ def test_a_gap_in_the_samples_is_nan_not_a_straight_line():
 
 def test_chunk_boundaries_leave_no_gap():
     orbit = orbit_of(FakeServer())
-    assert np.isfinite(orbit(np.arange(CHUNK - 3 * STEP, CHUNK + 3 * STEP, 60.0), "HCI")).all()
+    assert np.isfinite(orbit(np.arange(CHUNK - 3 * SAMPLING, CHUNK + 3 * SAMPLING, 60.0), "HCI")).all()
     assert np.isfinite(orbit_of(FakeServer())(np.array([CHUNK - 1.0]), "HCI")).all()
 
 
@@ -104,11 +104,11 @@ def test_on_chunk_runs_after_each_fetch_and_can_stop_it():
 
 
 def test_coarse_samples_warn_once():
-    orbits = ThreeDViewOrbits(FakeServer(step=3600.0), ALWAYS)
+    orbits = ThreeDViewOrbits(FakeServer(step=4 * 3600.0), ALWAYS)
     orbit = orbits("Earth")
     orbit(np.array([DAY]), "HCI"), orbit(np.array([40 * DAY]), "HCI")
     assert len(orbits.warnings) == 1
-    assert "Earth" in orbits.warnings[0] and "60 min" in orbits.warnings[0]
+    assert "Earth" in orbits.warnings[0] and "4 h" in orbits.warnings[0]
 
 
 def test_usual_samples_do_not_warn():
@@ -144,7 +144,7 @@ def test_fetch_3dview_asks_speasy_for_the_body_in_the_frame(monkeypatch):
     asked = _speasy_answers(monkeypatch, answer)
     times, positions = fetch_3dview("JUICE", 0.0, DAY, "HCI")
     assert asked == [(("cdpp3dview/JUICE", datetime(1970, 1, 1, tzinfo=timezone.utc),
-                       datetime(1970, 1, 2, tzinfo=timezone.utc)), {"coordinate_frame": "HCI", "sampling": "600"})]
+                       datetime(1970, 1, 2, tzinfo=timezone.utc)), {"coordinate_frame": "HCI", "sampling": "3600", "disable_proxy": True})]
     assert times.tolist() == [0, 600] and positions.dtype == np.float64 and positions.shape == (2, 3)
 
 
@@ -193,7 +193,7 @@ def test_a_name_like_nothing_known_gets_no_hint():
 
 
 def test_one_missing_sample_is_bridged_but_not_two():
-    times = np.arange(10) * STEP
+    times = np.arange(10) * SAMPLING
     line = np.stack([times, times, times], axis=-1)
     for missing, bridged in (([4], True), ([4, 5], False)):
         kept = np.delete(np.arange(10), missing)
@@ -219,5 +219,71 @@ def test_pieces_are_merged_once_for_overlapping_requests(monkeypatch):
     np.testing.assert_array_equal(orbit(wide[100:-100], "HCI"), first[100:-100])
     np.testing.assert_array_equal(orbit(wide, "HCI"), first)
     assert len(merges) == 1
-    assert np.isfinite(orbit(np.array([125 * DAY]), "HCI")).all()
+    assert np.isfinite(orbit(np.array([95 * DAY + CHUNK]), "HCI")).all()
     np.testing.assert_array_equal(orbit(wide, "HCI"), first)
+
+
+def test_the_proxy_is_asked_when_3dview_does_not_answer(monkeypatch):
+    import speasy
+    answer = SimpleNamespace(time=np.array([0, 600], "datetime64[s]").astype("datetime64[ns]"), unit="km", values=np.ones((2, 3)))
+
+    def get_data(*args, disable_proxy=False, **kwargs):
+        if disable_proxy:
+            raise OSError("3DView is down")
+        return answer
+    monkeypatch.setattr(speasy, "get_data", get_data)
+    assert len(fetch_3dview("JUICE", 0.0, DAY, "HCI")[0]) == 2
+
+
+def test_pieces_with_different_samplings_have_no_false_gaps():
+    """The proxy gives a point every 10 minutes, 3DView every hour."""
+    def mixed(body, start, stop, frame):
+        times = np.arange(start, stop, STEP if start < 3 * CHUNK else SAMPLING)
+        return times, EARTH(times, frame)
+    orbits = ThreeDViewOrbits(mixed, ALWAYS)
+    assert np.isfinite(orbits("Earth")(np.arange(0.5 * CHUNK, 4.5 * CHUNK, 3 * 3600.0) + 1000, "HCI")).all()
+    assert orbits.warnings == []
+
+
+def test_hourly_positions_are_enough_close_to_the_sun():
+    """At 0.05 au, where a spacecraft turns fastest."""
+    near = CircularOrbit(0.05, 0.0)
+    exact, times = near, np.arange(0, 5 * DAY, 600.0)
+    hourly = np.arange(0, 5 * DAY + 3600, SAMPLING)
+    p, q = interpolate(times, (hourly, near(hourly, "HCI"))), exact(times, "HCI")
+    cosine = (p * q).sum(axis=1) / np.linalg.norm(p, axis=1) / np.linalg.norm(q, axis=1)
+    assert np.degrees(np.arccos(np.clip(cosine, -1, 1))).max() < 0.01
+
+
+def _around_the_earth(times, frame):
+    """25 Earth radii at most and once a day, seen from the Sun."""
+    angle = 2 * np.pi * times / DAY
+    return EARTH(times, frame) + 6e4 * np.stack([np.cos(angle), np.sin(angle), 0 * angle], axis=-1)
+
+
+@pytest.mark.parametrize("orbit, samplings", [
+    (_around_the_earth, ["3600", "600"]), (EARTH, ["3600"]), (CircularOrbit(0.05, 0.0), ["3600"]), (CircularOrbit(165.0, 0.0), ["3600"])])
+def test_only_a_spacecraft_near_a_planet_needs_a_point_every_10_minutes(monkeypatch, orbit, samplings):
+    import speasy
+    asked = []
+
+    def get_data(product, start, stop, sampling, **_):
+        asked.append(sampling)
+        times = np.arange(start.timestamp(), stop.timestamp(), float(sampling))
+        return SimpleNamespace(time=(times * 1e9).astype("datetime64[ns]"), unit="km", values=orbit(times, "HCI").astype(np.float32))
+    monkeypatch.setattr(speasy, "get_data", get_data)
+    times, _ = fetch_3dview("X", 0.0, 5 * DAY, "HCI")
+    assert asked == samplings and np.diff(times).max() == float(samplings[-1])
+
+
+def test_a_hole_in_an_orbit_is_not_a_planet(monkeypatch):
+    import speasy
+    asked = []
+
+    def get_data(product, start, stop, sampling, **_):
+        asked.append(sampling)
+        times = np.delete(np.arange(0, 5 * DAY, 3600.0), slice(20, 60))
+        return SimpleNamespace(time=(times * 1e9).astype("datetime64[ns]"), unit="km", values=EARTH(times, "HCI"))
+    monkeypatch.setattr(speasy, "get_data", get_data)
+    fetch_3dview("X", 0.0, 5 * DAY, "HCI")
+    assert asked == ["3600"]

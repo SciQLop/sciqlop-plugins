@@ -143,8 +143,7 @@ can be run again. It has to hop to the main thread, where extension points live.
 
 Step 1 targets spacecraft in the solar wind. Close conjunctions around a planet need three things it doesn't have:
 
-- **Finer orbits.** The Speasy proxy ignores the requested `sampling` and answers with 10-minute orbits. Near perigee a
-  spacecraft moves thousands of km in that time. The proxy has to be fixed first.
+- **Finer orbits** than 10 minutes. Near perigee a spacecraft moves thousands of km in that time.
 - **A frame centred on the planet.** 3DView positions are float32, so in a Sun-centred frame they are rounded to 8-16 km
   at 1 AU. That is about the separation of the MMS spacecraft. The angles above are not affected.
 - **Better interpolation** than linear.
@@ -160,19 +159,24 @@ None of this changes the engine or the search format: it adds a step to the sear
 5. Apply `merge_gap`, then `min_duration`.
 6. Return a `SearchResult`: the events, the search, and a list of warnings.
 
-The step is fixed at 10 minutes. There is no coarse pass followed by a fine one, because it isn't needed:
+A search looks every 10 minutes. There is no coarse pass followed by a fine one, because it isn't needed:
 
 - Scanning three years at that step took under 0.1 s per pair and condition on mock orbits. Fetching orbits is the real cost.
 - At a Parker-like perihelion (0.046 AU), longitude moves by up to 5.7 degrees per hour, so a pass through a
   +/-5 degree window lasts well over the step.
-- Linear interpolation of 10-minute orbits is then wrong by about 2e-6 degree, so orbits are interpolated linearly.
-- 600 s is also Speasy's default sampling, so the plugin shares its cache.
+
+Orbits have a point every hour, interpolated linearly. On Parker's closest pass this is at most 0.0005 degree off. A satellite of a
+planet would be thousands of km off (MMS: 2500 km). An orbit that bends more than the Sun can bend it is therefore fetched again
+with a point every 10 minutes (MMS: 90 km off).
+
+Orbits come from 3DView directly. Speasy's proxy ignores the requested `sampling` and always answers every 10 minutes. It is
+only asked when 3DView does not answer.
 
 A match shorter than 10 minutes can be missed, and the documentation says so. The source of orbits checks the spacing
-it receives, and warns if it is coarser than 10 minutes.
+it receives, and warns if it is coarser than one hour.
 
-Orbits are fetched in pieces, so a long search can report progress and be cancelled. A piece is 30 days:
-about 2 s from 3DView. Asking for several at once is not faster, the server is the limit.
+Orbits are fetched in pieces, so a long search can report progress and be cancelled. A piece is 90 days:
+1 to 2 s from 3DView, or about 15 s near a planet. Asking for several at once is not faster, the server is the limit.
 
 ### Missing data
 

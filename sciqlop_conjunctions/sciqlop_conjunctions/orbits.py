@@ -14,8 +14,10 @@ import numpy as np
 from .model import ConjunctionError, InvalidSearch, OrbitError, OrbitLike, as_utc
 
 AU_KM = 1.495978707e8
-STEP = 600.0
-CHUNK = 30 * 86400.0
+STEP = 600.0  # between the times a search looks at
+SAMPLING = 3600.0  # between the positions asked for; at 0.05 au a straight line is then 0.0005 degree off
+CHUNK = 90 * 86400.0
+_SUN_GM = 1.327e11  # km3/s2
 _YEAR = 365.25 * 86400
 
 Samples = tuple[np.ndarray, np.ndarray]
@@ -44,13 +46,13 @@ def _spacing(sampled: np.ndarray) -> float:
 
 def _in_a_gap(times: np.ndarray, sampled: np.ndarray, spacing: float) -> np.ndarray:
     after = np.clip(np.searchsorted(sampled, times), 1, len(sampled) - 1)
-    return sampled[after] - sampled[after - 1] > 2 * spacing
+    return sampled[after] - sampled[after - 1] > 2 * max(spacing, SAMPLING)
 
 
 def interpolate(times: np.ndarray, samples: Samples, spacing: Optional[float] = None) -> np.ndarray:
     """Straight lines between samples; NaN outside them and inside their gaps.
 
-    One missing sample is not a gap: in 20 minutes the line is at most 0.01 degree off, even close to the Sun."""
+    One missing sample is not a gap: in 2 hours the line is at most 0.01 degree off, even close to the Sun."""
     sampled, positions = samples
     if len(sampled) < 2:
         return np.full((len(times), 3), np.nan)
@@ -81,10 +83,38 @@ def _epoch(iso: str) -> float:
     return as_utc(datetime.fromisoformat(iso.replace("Z", "+00:00"))).timestamp()
 
 
-def fetch_3dview(body: str, start: float, stop: float, frame: str) -> Optional[Samples]:
+def _from_speasy(body: str, start: float, stop: float, frame: str, sampling: float):
+    """From 3DView itself: Speasy's proxy gives a point every 10 minutes whatever it is asked, 4 times slower.
+    The proxy may still know the orbit when 3DView is down."""
     import speasy
-    orbit = speasy.get_data(f"cdpp3dview/{body}", _utc(start), _utc(stop), coordinate_frame=frame,
-                            sampling=str(int(STEP)))
+    get = partial(speasy.get_data, f"cdpp3dview/{body}", _utc(start), _utc(stop), coordinate_frame=frame,
+                  sampling=str(int(sampling)))
+    try:
+        return get(disable_proxy=True)
+    except Exception:
+        return get()
+
+
+def _near_a_planet(samples: Samples) -> bool:
+    """Whether the orbit bends more than the Sun alone can bend it, by over 200 km between two hourly points."""
+    times, positions = samples
+    regular = np.flatnonzero(np.isclose(np.diff(times)[1:], SAMPLING) & np.isclose(np.diff(times)[:-1], SAMPLING))
+    before, here, after = (positions[regular + i] for i in range(3))
+    distance = np.linalg.norm(here, axis=1)
+    bend = np.linalg.norm(before - 2 * here + after, axis=1) / 8
+    by_the_sun = _SUN_GM / np.maximum(distance, 1.0) ** 2 * SAMPLING ** 2 / 8
+    rounding = 1e-7 * distance  # 3DView's positions have 7 digits
+    return bool((bend > by_the_sun + rounding + 200).any())
+
+
+def fetch_3dview(body: str, start: float, stop: float, frame: str) -> Optional[Samples]:
+    """Every hour, or every 10 minutes near a planet: a satellite would be thousands of km off a straight line."""
+    hourly = _samples(body, start, stop, frame, SAMPLING)
+    return _samples(body, start, stop, frame, STEP) if hourly is not None and _near_a_planet(hourly) else hourly
+
+
+def _samples(body: str, start: float, stop: float, frame: str, sampling: float) -> Optional[Samples]:
+    orbit = _from_speasy(body, start, stop, frame, sampling)
     if orbit is None:
         return None
     if orbit.unit != "km":
@@ -163,7 +193,7 @@ class ThreeDViewOrbits:
         known = times[np.isfinite(times)]
         if len(known) == 0:
             return np.full((len(times), 3), np.nan)
-        track = self._track(body, frame, int(known.min() // CHUNK), int((known.max() + STEP) // CHUNK))
+        track = self._track(body, frame, int(known.min() // CHUNK), int((known.max() + SAMPLING) // CHUNK))
         self._warn_if_coarse(body, track.spacing)
         return interpolate(times, track.samples, track.spacing)
 
@@ -194,7 +224,7 @@ class ThreeDViewOrbits:
         return _NO_SAMPLES if samples is None else samples
 
     def _warn_if_coarse(self, body: str, spacing: float) -> None:
-        if body not in self._warned and spacing > 1.5 * STEP:
+        if body not in self._warned and spacing > 1.5 * SAMPLING:
             self._warned.add(body)
-            self.warnings.append(f"{body}: 3DView gave one position every {spacing / 60:.0f} min instead of "
-                                 f"{STEP / 60:.0f}: short events may be missed")
+            self.warnings.append(f"{body}: 3DView gave one position every {spacing / 3600:.0f} h instead of "
+                                 "every hour: short events may be missed")

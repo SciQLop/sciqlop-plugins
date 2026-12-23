@@ -78,7 +78,7 @@ Limits to know:
 - "Radially aligned" is the full angle, latitude included, up to 10 degrees unless you change it. Published lists often compare
   longitudes only: that is `c.longitude_difference(max=5)`, with `c.latitude_difference(max=15)`. Either one finds all 168 alignments from 1976 to 2022 listed by
   [Telloni (2023)](https://doi.org/10.1016/j.jastp.2022.105999); a limit of 5 degrees finds 132 of them.
-- Orbits have one point every 10 minutes, so shorter events can be missed.
+- A search looks every 10 minutes, so shorter events can be missed. Orbits have a point every hour, or every 10 minutes near a planet.
 - It is meant for the solar wind, not for close conjunctions around a planet.
 - The magnetic connection is a Parker spiral, and the wind has the same speed everywhere: 400 km/s unless you change it.
   Give a range when you don't know it: `c.parker_connection(wind_speed=300, wind_speed_max=600)`. An event is found if any speed

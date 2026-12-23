@@ -91,7 +91,7 @@ def test_3dview_orbits_give_the_same_events_as_the_mocks(c, server):
 def test_progress_is_monotonic_and_ends_at_one(c, server):
     seen = []
     c.find(search(c, conditions=[c.radial_alignment(), c.same_plasma()]), progress=seen.append)
-    assert len(seen) > 10 and seen == sorted(seen) and 0 < seen[0] < 0.2 and seen[-1] == 1
+    assert len(seen) > 5 and seen == sorted(seen) and 0 < seen[0] < 0.2 and seen[-1] == 1
     assert sum(s == 1 for s in seen) == 1
 
 
@@ -102,10 +102,10 @@ def test_cancel_stops_the_search(c, server):
 
 
 def test_warnings_are_logged_and_include_coarse_orbits(c, server, caplog):
-    server.step = 3600.0
+    server.step = 4 * 3600.0
     with caplog.at_level(logging.WARNING):
         result = c.find(search(c, stop="2024-02-01"))
-    assert any("60 min" in w for w in result.warnings)
+    assert any("4 h" in w for w in result.warnings)
     assert all(w in caplog.text for w in result.warnings)
 
 
@@ -117,10 +117,10 @@ def test_values_are_speasy_variables(c):
 
 
 def test_values_log_coarse_orbits(c, server, caplog):
-    server.step = 3600.0
+    server.step = 4 * 3600.0
     with caplog.at_level(logging.WARNING):
         c.values(search(c, stop="2024-02-01"))
-    assert "60 min" in caplog.text
+    assert "4 h" in caplog.text
 
 
 def test_cancel_also_stops_the_calculation(c):
