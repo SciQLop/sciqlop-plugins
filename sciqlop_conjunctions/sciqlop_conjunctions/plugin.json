@@ -1,0 +1,16 @@
+{
+  "name": "Conjunctions",
+  "version": "0.1.0",
+  "description": "Find when spacecraft are aligned, see the same plasma or are magnetically connected, and save it as a catalog",
+  "authors": [
+    {
+      "name": "Alexis Jeandet",
+      "email": "alexis.jeandet@member.fsf.org",
+      "organization": "LPP"
+    }
+  ],
+  "license": "MIT",
+  "python_dependencies": ["numpy", "pydantic>=2", "speasy>=1.11.0", "SciQLop>=0.15.0.dev0,<0.16.0"],
+  "dependencies": [],
+  "disabled": false
+}

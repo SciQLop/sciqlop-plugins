@@ -1,0 +1,153 @@
+"""What a search is made of, as plain data. Neither SciQLop nor Qt is imported here."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Annotated, Any, Callable, Literal, Optional
+
+import numpy as np
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+
+
+class ConjunctionError(Exception):
+    pass
+
+
+class InvalidSearch(ConjunctionError, ValueError):
+    pass
+
+
+class OrbitError(ConjunctionError):
+    def __init__(self, body: str, reason: str):
+        super().__init__(f"could not get the orbit of {body}: {reason}")
+        self.body = body
+
+
+class Cancelled(ConjunctionError):
+    pass
+
+
+class _Data(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class Limit(_Data):
+    min: Optional[float] = None
+    max: Optional[float] = None
+
+    @model_validator(mode="after")
+    def _has_bounds_in_order(self):
+        if self.min is None and self.max is None:
+            raise ValueError("a limit needs a min, a max or both")
+        if None not in (self.min, self.max) and self.min > self.max:
+            raise ValueError(f"min ({self.min}) is above max ({self.max})")
+        return self
+
+    def margin(self, values: np.ndarray) -> np.ndarray:
+        """How far inside the limit each value is: negative outside, NaN where the value is."""
+        above = values - (-np.inf if self.min is None else self.min)
+        below = (np.inf if self.max is None else self.max) - values
+        return np.minimum(above, below)
+
+    def best(self, values: np.ndarray) -> int:
+        """Index of the most favourable value."""
+        if self.min is None:
+            return int(np.nanargmin(values))
+        if self.max is None:
+            return int(np.nanargmax(values))
+        return int(np.nanargmin(np.abs(values - (self.min + self.max) / 2)))
+
+
+class ConditionUse(_Data):
+    id: str
+    limit: Optional[Limit] = None
+    params: dict[str, Any] = {}
+
+
+def _as_utc(t: datetime) -> datetime:
+    return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+
+
+def _usable_in_a_catalog_path(name: str) -> str:
+    if "//" in name:
+        raise ValueError("a name cannot contain '//', which separates the parts of a catalog path")
+    return name
+
+
+UtcTime = Annotated[datetime, AfterValidator(_as_utc)]
+Name = Annotated[str, Field(min_length=1), AfterValidator(_usable_in_a_catalog_path)]
+
+
+def _refuse_duplicates(what: str, items: list[str]) -> None:
+    twice = sorted({i for i in items if items.count(i) > 1})
+    if twice:
+        raise ValueError(f"{what} listed twice: {', '.join(twice)}")
+
+
+class Search(_Data):
+    name: Name
+    reference: str
+    partners: tuple[str, ...] = Field(min_length=1)
+    start: UtcTime
+    stop: UtcTime
+    match: Literal["any", "all"] = "any"
+    conditions: tuple[ConditionUse, ...] = Field(min_length=1)
+    merge_gap: float = Field(0.0, ge=0)
+    min_duration: float = Field(0.0, ge=0)
+
+    @model_validator(mode="after")
+    def _is_consistent(self):
+        if self.stop <= self.start:
+            raise ValueError("stop must be after start")
+        _refuse_duplicates("spacecraft", [self.reference, *self.partners])
+        _refuse_duplicates("condition", [c.id for c in self.conditions])
+        return self
+
+
+class NoParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+OrbitLike = Callable[[np.ndarray, str], np.ndarray]
+"""(epoch seconds, frame) -> (n, 3) positions in km, NaN where unknown."""
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    """A condition's number at each time, and the time it looks at the partner when that is another one."""
+    value: np.ndarray
+    partner_times: Optional[np.ndarray] = None
+
+
+@dataclass(frozen=True)
+class Condition:
+    """``evaluate(reference, partner, times, params)`` gives one number per time; the condition holds
+    while that number is within the limit."""
+    id: str
+    label: str
+    description: str
+    quantity: str
+    unit: str
+    default_limit: Limit
+    evaluate: Callable[[OrbitLike, OrbitLike, np.ndarray, BaseModel], Evaluation]
+    params: type[BaseModel] = NoParams
+
+    @property
+    def short_name(self) -> str:
+        return self.id.rsplit(".", 1)[-1]
+
+
+@dataclass(frozen=True)
+class Event:
+    start: datetime
+    stop: datetime
+    partners: tuple[str, ...]
+    attributes: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    search: Search
+    events: tuple[Event, ...]
+    warnings: tuple[str, ...]
+    failed: tuple[str, ...]

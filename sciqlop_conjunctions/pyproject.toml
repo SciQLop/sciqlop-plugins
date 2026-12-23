@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sciqlop-conjunctions"
+version = "0.1.0"
+description = "Find when spacecraft are aligned, see the same plasma or are magnetically connected, and save it as a catalog"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pydantic>=2",
+    "speasy>=1.11.0",
+    "SciQLop>=0.15.0.dev0,<0.16.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest", "pytest-qt"]
+
+[project.entry-points."sciqlop.plugins"]
+sciqlop_conjunctions = "sciqlop_conjunctions"
+
+[tool.setuptools.packages.find]
+include = ["sciqlop_conjunctions*"]
+
+[tool.setuptools.package-data]
+sciqlop_conjunctions = ["plugin.json"]
+
+[tool.pytest.ini_options]
+markers = ["live: tests that fetch real 3DView orbits (slow; skipped by default)"]
+addopts = "-m 'not live'"
