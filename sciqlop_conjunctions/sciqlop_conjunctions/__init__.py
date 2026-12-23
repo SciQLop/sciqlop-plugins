@@ -1,0 +1,12 @@
+"""Finds when spacecraft are in a chosen configuration, and saves the intervals as a catalog."""
+
+
+def activate(ctx):
+    from .api import ConjunctionsApi
+    from .conditions import BUILTIN
+    from .model import Condition
+    point = ctx.extension_point("sciqlop_conjunctions.conditions", Condition,
+                                doc="Conditions a conjunction search can use: a number against time, and a limit.")
+    for condition in BUILTIN:
+        ctx.contribute(point.id, condition)
+    return ConjunctionsApi(point)

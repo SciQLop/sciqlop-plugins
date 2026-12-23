@@ -12,5 +12,14 @@
   "license": "MIT",
   "python_dependencies": ["numpy", "pydantic>=2", "speasy>=1.11.0", "SciQLop>=0.15.0.dev0,<0.16.0"],
   "dependencies": [],
+  "provides": {
+    "extension_points": ["sciqlop_conjunctions.conditions"],
+    "sciqlop_conjunctions.conditions": [
+      "sciqlop_conjunctions.distance",
+      "sciqlop_conjunctions.parker_connection",
+      "sciqlop_conjunctions.radial_alignment",
+      "sciqlop_conjunctions.same_plasma"
+    ]
+  },
   "disabled": false
 }

@@ -27,6 +27,48 @@ MSA instrument data access and quick-look panels for the BepiColombo/MMO mission
 
 Dependencies: `speasy`
 
+### Conjunctions
+
+Finds when spacecraft are radially aligned, see the same plasma, are magnetically connected or are close to each
+other, and saves the intervals as a catalog. Needs SciQLop 0.15. For now it is used from a notebook:
+
+```python
+c = plugins.sciqlop_conjunctions
+search = c.Search(name="JUICE alignments", reference="JUICE",
+                  partners=["Solar Orbiter", "Parker Solar Probe"],   # any of them; match="all" for all at once
+                  start="2024-01-01", stop="2026-12-01",
+                  conditions=[c.radial_alignment(max=5)])             # several conditions must all hold
+result = c.find(search)
+result.save()          # a catalog named after the search
+c.values(search)       # the angles against time, to see why an event was found
+c.bodies()             # what can be searched, and when
+```
+
+`c.conditions()` lists the conditions with their parameters. To add yours, give a function that returns one number
+per time:
+
+```python
+import numpy as np
+
+def heliocentric_distance_difference(reference, partner, times, params):
+    r, p = (np.linalg.norm(orbit(times, "HCI"), axis=1) for orbit in (reference, partner))   # km
+    return c.Evaluation(np.abs(r - p) / 1.496e8)
+
+c.register_condition(c.Condition(
+    id="mine.same_distance", label="Same distance to the Sun", description="", quantity="Distance difference",
+    unit="AU", default_limit=c.Limit(max=0.05), evaluate=heliocentric_distance_difference))
+```
+
+A plugin contributes its conditions to the `sciqlop_conjunctions.conditions` extension point instead.
+
+Limits to know:
+
+- Orbits have one point every 10 minutes, so shorter events can be missed.
+- It is meant for the solar wind, not for close conjunctions around a planet.
+- The wind speed is a constant (400 km/s unless you change it), and the magnetic connection is a Parker spiral.
+
+Dependencies: `speasy`
+
 ## Installation
 
 Install from the SciQLop AppStore, or manually:

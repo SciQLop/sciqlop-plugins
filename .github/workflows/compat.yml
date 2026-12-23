@@ -1,7 +1,7 @@
 name: SciQLop compatibility smoke
 
-# Verifies each plugin imports cleanly and that its `load(main_window)`
-# entry-point runs against a real SciQLopMainWindow built from a
+# Verifies each plugin imports cleanly and that its `activate(ctx)` or
+# `load(main_window)` entry-point runs against a real SciQLopMainWindow built from a
 # configurable SciQLop ref. Catches API-contract breakage before a SciQLop
 # release ships — e.g. signature changes on CatalogProvider, removal of an
 # attribute plugins relied on, etc.
@@ -98,7 +98,7 @@ jobs:
           subprocess.check_call([sys.executable, "-m", "pip", "install", *deps])
           PY
 
-      - name: Smoke — import and load(main_window)
+      - name: Smoke — import and activate(ctx) or load(main_window)
         env:
           # SciQLop's MainWindow embeds a QWebEngineView; under xvfb
           # Chromium needs these flags or it segfaults at startup. Same
@@ -133,10 +133,14 @@ jobs:
 
           plugin_pkg = "${{ matrix.plugin }}"
           mod = importlib.import_module(plugin_pkg)
-          assert hasattr(mod, "load"), f"{plugin_pkg} has no load() entry point"
+          assert hasattr(mod, "activate") or hasattr(mod, "load"), f"{plugin_pkg} has no activate() or load()"
 
           from SciQLop.core.ui.mainwindow import SciQLopMainWindow
           mw = SciQLopMainWindow()
-          result = mod.load(mw)
-          print(f"OK — {plugin_pkg}.load() returned {type(result).__name__ if result is not None else 'None'}")
+          if hasattr(mod, "activate"):
+              from SciQLop.components.plugins.backend.loader.context import PluginContext
+              entry, result = "activate", mod.activate(PluginContext(plugin_pkg, "0", mw, frozenset()))
+          else:
+              entry, result = "load", mod.load(mw)
+          print(f"OK — {plugin_pkg}.{entry}() returned {type(result).__name__ if result is not None else 'None'}")
           PY
