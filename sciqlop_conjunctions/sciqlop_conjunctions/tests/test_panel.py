@@ -89,7 +89,7 @@ def test_the_form_gives_the_search_it_shows(panel):
     assert (s.reference, s.partners, s.match, s.merge_gap) == ("JUICE", ("Solar Orbiter", "Parker Solar Probe"), "all", 7200)
     assert (s.start.isoformat(), s.stop.isoformat()) == ("2024-01-01T00:00:00+00:00", "2024-12-01T00:00:00+00:00")
     use, = s.conditions
-    assert use.id == RADIAL_ALIGNMENT.id and use.limit == Limit(max=5)
+    assert use.id == RADIAL_ALIGNMENT.id and use.limit == Limit(max=10)
 
 
 def test_a_condition_gets_its_fields_from_its_parameters(panel):
@@ -290,7 +290,7 @@ def test_a_second_search_replaces_the_first(qtbot, panel):
     search(qtbot, panel)
     panel.form.add_condition("sciqlop_conjunctions.distance").maximum.setText("3")
     search(qtbot, panel)
-    assert len(panel.results.curves.plots) == 2 and panel.results.table.columnCount() == 7
+    assert len(panel.results.curves.plots) == 2 and panel.results.table.columnCount() == 8
 
 
 def test_plots_stay_readable_in_a_small_window(qtbot, panel):
@@ -532,11 +532,11 @@ def test_measured_wind_is_looked_up_when_asked(qtbot, panel, api):
     api.with_measured_wind = measure
     fill(panel)
     search(qtbot, panel)
-    assert asked == [] and panel.results.table.columnCount() == 6
+    assert asked == [] and panel.results.table.columnCount() == 7
     panel.form.measured_wind.setChecked(True)
     search(qtbot, panel)
     assert len(asked) == 1 and asked[0] is not threading.main_thread()
-    assert panel.results.table.columnCount() == 8
+    assert panel.results.table.columnCount() == 9
 
 
 def restarted(qtbot, api, history):
@@ -752,3 +752,21 @@ def test_the_results_say_which_search_they_are_from(qtbot, panel, api):
     api.fail = ConjunctionError("the server is down")
     search(qtbot, panel)
     assert "Solar Orbiter" in panel.results.title.text() and "2024-01-01" in panel.results.title.text()
+
+
+def test_the_map_shows_where_the_spacecraft_of_the_event_are(qtbot, panel):
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"))
+    search(qtbot, panel)
+    result = panel.results
+    for row in range(result.table.rowCount()):
+        result.table.selectRow(row)
+        assert result.map.bodies() == ["JUICE", *result.selected().partners]
+
+
+def test_the_map_can_be_hidden_and_stays_so(qtbot, panel):
+    fill(panel)
+    search(qtbot, panel)
+    panel.results.show_map.click()
+    assert not panel.results.map.isVisible()
+    search(qtbot, panel)
+    assert not panel.results.map.isVisible() and panel.results.curves.isVisible()

@@ -134,9 +134,21 @@ def _measured_columns(result: SearchResult) -> list[Column]:
                 e, [f"{partner_prefix(search, p)}partner" for p in e.partners]))]
 
 
+def _distance_columns(result: SearchResult) -> list[Column]:
+    def distances(search: Search, event: Event) -> list[float]:
+        starts = ["reference", *(f"{partner_prefix(search, p)}partner" for p in event.partners)]
+        return [event.attributes.get(f"{start}_distance_au", float("nan")) for start in starts]
+
+    def cell(search: Search, event: Event) -> Cell:
+        known = distances(search, event)
+        return Cell(" / ".join("not known" if d != d else f"{d:.2f}" for d in known), known[0] if known[0] == known[0] else -1.0)
+    known = any(name.endswith("_distance_au") for event in result.events for name in event.attributes)
+    return [Column("Distance to the Sun, reference and partner (AU)", cell=cell)] if known else []
+
+
 def columns(result: SearchResult, conditions: Conditions) -> list[Column]:
     return [Column("Start (UTC)"), Column("Stop (UTC)"), Column("Duration"), Column("Partner"),
-            *_condition_columns(result, conditions), *_measured_columns(result), Column("Notes")]
+            *_distance_columns(result), *_condition_columns(result, conditions), *_measured_columns(result), Column("Notes")]
 
 
 def _value_cell(search: Search, event: Event, attributes: tuple[str, ...]) -> Cell:

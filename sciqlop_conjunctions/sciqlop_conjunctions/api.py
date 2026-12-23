@@ -12,6 +12,7 @@ import numpy as np
 from . import engine, measurements
 from .model import Cancelled, Condition, ConditionUse, Evaluation, InvalidSearch, Limit, OrbitLike, Search, SearchResult
 from .orbits import CHUNK, CircularOrbit, ThreeDViewOrbits, bodies_3dview
+from .places import with_places
 
 if TYPE_CHECKING:
     from speasy.products.variable import SpeasyVariable
@@ -154,7 +155,7 @@ class ConjunctionsApi:
         source = _mock_source(orbits) if orbits is not None else ThreeDViewOrbits(
             on_chunk=_after_each_chunk(_expected_chunks(search), progress, cancel))
         result = engine.find(search, self._by_id(), _cancellable(source, cancel))
-        result = dataclasses.replace(result, warnings=_logged(result.warnings, source))
+        result = with_places(dataclasses.replace(result, warnings=_logged(result.warnings, source)), _cancellable(source, cancel))
         if progress is not None:
             progress(1.0)
         return result

@@ -8,12 +8,14 @@ import numpy as np
 from pydantic import ValidationError
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
-from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
                                QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import catalog, plot_panels
 from .background import Task
+from .map import MapView
 from .model import Condition, Event, Search, SearchResult
+from .places import places, spiral_speed
 from .presentation import Cell, as_text, closest_approaches, columns, default_name, explain, moments, rows, search_text, summary
 
 _SORT_KEY = Qt.UserRole + 1
@@ -23,6 +25,10 @@ _MOST_MARKED = 200  # simplify: beyond, no event is marked; one drawn item each 
 _TITLE_WIDTH = 24
 _HOUR = 3600.0
 _PLOT_HEIGHT = 170  # below that, the axis labels leave no room for the curve
+
+
+def curve_colors(result: SearchResult) -> dict[str, QColor]:
+    return {partner: _CURVES[i % len(_CURVES)] for i, partner in enumerate(result.curves)}
 
 
 class _Item(QTableWidgetItem):
@@ -273,18 +279,27 @@ class ResultsView(QWidget):
         self.whole.setToolTip("Shows the curves over the whole search; click an event to come back to it")
         self.copy = QPushButton("Copy the table")
         self.curves = CurvesView()
+        self.map = MapView()
+        self.show_map = QCheckBox("Map", checked=True)
+        self.show_map.setToolTip("Shows where the spacecraft of the selected event are, around the Sun")
+        self.show_map.toggled.connect(self._show_or_hide_map)
         self.whole.clicked.connect(self.curves.show_everything)
         self.copy.clicked.connect(self._copy)
         self.save_bar = SaveBar()
         self._split = QSplitter(Qt.Vertical)
         self._split.addWidget(self.table)
-        self._split.addWidget(self.curves)
+        why = QSplitter()
+        why.addWidget(self.curves)
+        why.addWidget(self.map)
+        why.setStretchFactor(0, 1)
+        why.setChildrenCollapsible(False)
+        self._split.addWidget(why)
         self._split.setStretchFactor(1, 2)
         layout = QVBoxLayout(self)
         self._actions = QWidget()
         actions = QHBoxLayout(self._actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        for button in (self.show_in_plot, self.whole, self.copy):
+        for button in (self.show_in_plot, self.whole, self.show_map, self.copy):
             actions.addWidget(button)
         actions.addStretch(1)
         for widget in (self.title, self.notice, self._actions, self._split, self.save_bar):
@@ -305,6 +320,7 @@ class ResultsView(QWidget):
         self.table.setVisible(bool(result.events))
         self.curves.show_result(result, conditions)
         self._split.show()
+        self._show_or_hide_map()
         self.save_bar.setVisible(bool(result.events))
         self._actions.setVisible(bool(result.events))
         if result.events:
@@ -320,6 +336,10 @@ class ResultsView(QWidget):
         event = self.selected()
         if event is not None:
             self.curves.show_event(self.table.event_index(), event)
+            self.map.show_places(places(self.result.search, event), spiral_speed(event), curve_colors(self.result))
+
+    def _show_or_hide_map(self) -> None:
+        self.map.setVisible(self.show_map.isChecked() and self.result is not None and bool(self.result.events))
 
     def _copy(self) -> None:
         QGuiApplication.clipboard().setText(as_text(*self._shown))

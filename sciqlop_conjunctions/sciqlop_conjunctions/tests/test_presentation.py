@@ -48,10 +48,10 @@ def test_a_row_per_event_with_the_closest_values():
     result = find(RADIAL)
     assert [c.title for c in columns(result, CONDITIONS)] == ["Start (UTC)", "Stop (UTC)", "Duration", "Partner", "Smallest angle (deg)", "Notes"]
     row, = rows(result, CONDITIONS)
-    assert [cell.text for cell in row][:4] == ["2024-06-14 04:39", "2024-06-19 17:50", "5.5 d", "A"]
+    assert [cell.text for cell in row][:4] == ["2024-06-11 10:04", "2024-06-22 12:25", "11.1 d", "A"]
     assert float(row[4].text.strip("< ")) < 0.01
     assert row[4].key == result.events[0].attributes["radial_alignment_closest"]
-    assert row[2].key == pytest.approx(5.549 * 86400, abs=100)
+    assert row[2].key == pytest.approx(11.098 * 86400, abs=100)
 
 
 def test_the_wind_speed_an_event_needs_has_its_column():
@@ -95,7 +95,7 @@ def test_summary_counts_events():
 
 def test_finding_nothing_says_how_close_it_got():
     line, = closest_approaches(find(RADIAL, stop="2024-06-01"), CONDITIONS)
-    assert line.startswith("Closest to A: angle ") and line.endswith("deg on 2024-06-01, the limit is at most 5 deg")
+    assert line.startswith("Closest to A: angle ") and line.endswith("deg on 2024-06-01, the limit is at most 10 deg")
     assert closest_approaches(find(RADIAL), CONDITIONS) == []
 
 
@@ -198,3 +198,13 @@ def test_the_instrument_that_measured_the_wind_is_shown():
         return rows(replace(result, events=tuple(replace(e, attributes=e.attributes | {
             "partner_measured_wind_instrument": "SPAN-i"}) for e in result.events)), CONDITIONS)[0][-2].text
     assert shown(1.0) == "350 (SPAN-i)" and shown(0.25) == "350 (SPAN-i, 25% of the time)"
+
+
+def test_the_distances_to_the_sun_are_shown():
+    from sciqlop_conjunctions.places import with_places
+    result = with_places(find(RADIAL, partners=("A",)), ORBITS.__getitem__)
+    titles = [c.title for c in columns(result, CONDITIONS)]
+    cell = rows(result, CONDITIONS)[0][titles.index("Distance to the Sun, reference and partner (AU)")]
+    a = result.events[0].attributes
+    assert cell.text == f"{a['reference_distance_au']:.2f} / {a['partner_distance_au']:.2f}"
+    assert not any("Distance to the Sun" in c.title for c in columns(find(RADIAL), CONDITIONS))

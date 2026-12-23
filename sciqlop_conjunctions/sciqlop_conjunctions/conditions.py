@@ -10,7 +10,7 @@ from .model import Condition, Evaluation, InvalidSearch, Limit, NoParams, OrbitL
 from .orbits import AU_KM
 
 FRAME = "HCI"  # inertial, so positions at different times compare, and z is the Sun's rotation axis
-_SOLAR_ROTATION = 2 * np.pi / (25.38 * 86400)  # rad/s, sidereal
+SOLAR_ROTATION = 2 * np.pi / (25.38 * 86400)  # rad/s, sidereal
 _DELAY_TOLERANCE = 1.0  # s
 _MAX_ITERATIONS = 50
 
@@ -80,7 +80,7 @@ def _arrival_times(distance: np.ndarray, partner: OrbitLike, times: np.ndarray, 
 
 def _sun_footpoint(positions: np.ndarray, speed: float) -> np.ndarray:
     """The position followed back to the Sun along its Parker spiral; only its direction is meaningful."""
-    return _rotate_z(positions, _SOLAR_ROTATION * _norm(positions) / speed)
+    return _rotate_z(positions, SOLAR_ROTATION * _norm(positions) / speed)
 
 
 def radial_alignment(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
@@ -144,24 +144,21 @@ def partner_sun_distance(reference: OrbitLike, partner: OrbitLike, times: np.nda
 
 RADIAL_ALIGNMENT = Condition(
     id="sciqlop_conjunctions.radial_alignment", label="Radially aligned",
-    description="Both spacecraft are in the same direction seen from the Sun, latitude included. Published lists often "
-                "compare longitudes only: use Similar longitude for that, or about 10 degrees here. "
-                "At least 175 degrees puts them on opposite sides.",
-    quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=radial_alignment)
+    description="Same direction seen from the Sun, latitude included. Published lists often compare longitudes only: "
+                "that is Similar longitude. For opposite sides, ask for at least 170 degrees.",
+    quantity="Angle", unit="deg", default_limit=Limit(max=10), evaluate=radial_alignment)
 
 SAME_PLASMA = Condition(
     id="sciqlop_conjunctions.same_plasma", label="Sees the same plasma",
     description="The solar wind that passes one spacecraft also passes the other, earlier or later. "
-                "The wind is assumed radial, and its speed the same all the way. "
-                "With two speeds, an event is found if any speed between them works.",
+                "It is assumed radial, at a constant speed. With two speeds, any speed between them counts.",
     quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=same_plasma, params=WindParams,
     variants=WindParams.variants, with_wind=same_plasma_with_wind, largest=180)
 
 PARKER_CONNECTION = Condition(
     id="sciqlop_conjunctions.parker_connection", label="Magnetically connected",
-    description="Both spacecraft are on the same Parker spiral. An estimate from geometry: it ignores the magnetic "
-                "polarity and the real structure of the wind. "
-                "With two speeds, an event is found if any speed between them works.",
+    description="On the same Parker spiral. A geometric estimate: polarity and the real structure of the wind are ignored. "
+                "With two speeds, any speed between them counts.",
     quantity="Angle", unit="deg", default_limit=Limit(max=5), evaluate=parker_connection, params=WindParams,
     variants=WindParams.variants, with_wind=parker_connection_with_wind, largest=180)
 

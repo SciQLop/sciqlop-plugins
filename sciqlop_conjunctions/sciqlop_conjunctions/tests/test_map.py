@@ -1,0 +1,84 @@
+from itertools import combinations
+
+import pytest
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QColor
+
+from sciqlop_conjunctions.map import MapView
+from sciqlop_conjunctions.places import Place, earth
+
+WHEN = 1.7e9
+
+
+@pytest.fixture
+def view(qtbot):
+    v = MapView()
+    qtbot.addWidget(v)
+    v.resize(300, 300)
+    return v
+
+
+def near_earth(body, distance, away=0.0, when=WHEN):
+    return Place(body, when, earth(WHEN).longitude + away, 0.0, distance)
+
+
+def show(view, *places, speed=400.0):
+    view.show_places(list(places), speed, {p.body: QColor("red") for p in places})
+
+
+def test_the_earth_is_at_the_bottom_and_longitudes_turn_counterclockwise(view):
+    show(view, near_earth("JUICE", 1.0), near_earth("Solar Orbiter", 0.5, away=90))
+    sun, here, there = view.point(0, 0), view.position("JUICE"), view.position("Solar Orbiter")
+    assert here.y() > sun.y() and here.x() == pytest.approx(sun.x(), abs=0.5)
+    assert there.x() > sun.x() and there.y() == pytest.approx(sun.y(), abs=0.5)
+    assert (here.y() - sun.y()) == pytest.approx(2 * (there.x() - sun.x()), rel=0.01)
+
+
+@pytest.mark.parametrize("distance", [0.05, 0.3, 1.0, 5.4, 120.0])
+def test_everything_fits_at_any_distance(view, distance):
+    show(view, near_earth("A", distance, 45), near_earth("B", distance / 2, 200))
+    for body in "AB":
+        assert view.rect().contains(view.position(body).toPoint())
+
+
+def test_labels_of_neighbours_do_not_overlap(view):
+    show(view, near_earth("Parker Solar Probe", 0.98, 1), near_earth("Solar Orbiter", 1.0, 0.5), near_earth("Stereo-A", 0.97, 2))
+    view.grab()
+    labels = view.labels()
+    assert len(labels) == 4
+    assert not any(a.intersects(b) for a, b in combinations(labels.values(), 2))
+
+
+def test_a_partner_seen_later_says_so(view):
+    show(view, near_earth("R", 0.1), near_earth("A", 1.0, when=WHEN + 4.5 * 86400))
+    assert "4.5 d later" in view.text_of("A") and "later" not in view.text_of("R")
+    show(view, near_earth("R", 1.0), near_earth("A", 0.5, when=WHEN - 7200 * 2))
+    assert "4.0 h earlier" in view.text_of("A")
+
+
+def test_the_map_can_be_read_without_seeing_it(view):
+    show(view, near_earth("R", 0.1), near_earth("A", 0.98, 10))
+    text = view.accessibleDescription()
+    assert "R: 0.1 AU" in text and "A: 0.98 AU" in text
+
+
+def test_without_places_it_says_so(view):
+    show(view)
+    view.grab()
+    assert "not known" in view.accessibleDescription()
+
+
+def test_names_do_not_cover_the_distances_of_the_rings(view):
+    top = near_earth("Solar Orbiter", 0.55, 180)
+    show(view, top, near_earth("Parker Solar Probe", 0.1, 150))
+    rings = view.ring_labels()
+    assert set(rings) == {"0.5 AU", "1 AU"}
+    assert not any(name.intersects(ring) for name in view.labels().values() for ring in rings.values())
+
+
+@pytest.mark.parametrize("away", range(0, 360, 30))
+def test_names_do_not_cover_the_dots(view, away):
+    show(view, near_earth("JUICE", 1.0, away), near_earth("Parker Solar Probe", 0.7, away, when=WHEN - 29 * 3600))
+    for name in view.labels().values():
+        assert not any(name.contains(view.position(body)) for body in ("JUICE", "Parker Solar Probe", "Earth"))
+        assert view.rect().contains(name.toRect())

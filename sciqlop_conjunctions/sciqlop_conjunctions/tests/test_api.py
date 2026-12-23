@@ -139,3 +139,11 @@ def test_measured_wind_warnings_are_logged(c, caplog):
     with caplog.at_level(logging.WARNING):
         result = c.with_measured_wind(c.find(search(c), orbits=ORBITS), orbits=ORBITS)
     assert result.warnings and all(w in caplog.text for w in result.warnings)
+
+
+def test_events_say_how_far_from_the_sun_the_spacecraft_are():
+    c = ConjunctionsApi(Conditions(*BUILTIN))
+    orbits = {"R": CircularOrbit(1, 0), "A": CircularOrbit(0.5, 1)}
+    result = c.find(c.Search(name="s", reference="R", partners=["A"], start="2024-01-01", stop="2024-12-01",
+                             conditions=[c.radial_alignment()]), orbits=orbits)
+    assert result.events[0].attributes["partner_distance_au"] == pytest.approx(0.5)

@@ -37,7 +37,8 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 1. Choose a reference and one or several partners. Type the first letters of a name to find it, or add the usual solar wind
    spacecraft at once.
 2. Choose the period and the conditions. An event is found when all the conditions hold.
-3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue.
+3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue. A map seen from above
+   the Sun shows where the spacecraft are, with their Parker spirals.
 4. *Show in a plot panel* sets the time range of one of your plots to the event, as the reference or as the partner sees it.
 5. Name the catalog and save it. *Recent searches* brings a search back, also after a restart.
 
@@ -74,10 +75,9 @@ A plugin contributes its conditions to the `sciqlop_conjunctions.conditions` ext
 
 Limits to know:
 
-- "Radially aligned" is the full angle, latitude included. Published lists often compare longitudes only, and latitudes can differ
-  by 7 degrees and more. To find the same events, use `c.longitude_difference(max=5)` with `c.latitude_difference(max=15)`, or
-  `c.radial_alignment(max=10)`. Either one finds all 168 alignments from 1976 to 2022 listed by
-  [Telloni (2023)](https://doi.org/10.1016/j.jastp.2022.105999); 5 degrees finds 132 of them.
+- "Radially aligned" is the full angle, latitude included, up to 10 degrees unless you change it. Published lists often compare
+  longitudes only: that is `c.longitude_difference(max=5)`, with `c.latitude_difference(max=15)`. Either one finds all 168 alignments from 1976 to 2022 listed by
+  [Telloni (2023)](https://doi.org/10.1016/j.jastp.2022.105999); a limit of 5 degrees finds 132 of them.
 - Orbits have one point every 10 minutes, so shorter events can be missed.
 - It is meant for the solar wind, not for close conjunctions around a planet.
 - The magnetic connection is a Parker spiral, and the wind has the same speed everywhere: 400 km/s unless you change it.

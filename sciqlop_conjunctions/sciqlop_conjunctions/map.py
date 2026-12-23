@@ -1,0 +1,160 @@
+"""The spacecraft of one event seen from above the Sun, with the Earth at the bottom."""
+from __future__ import annotations
+
+from typing import Mapping, Optional
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtWidgets import QSizePolicy, QWidget
+
+from .places import Place, earth, spiral
+from .presentation import duration, number
+
+_SUN, _EARTH = QColor("#eab308"), QColor("#64748b")
+_MARGIN, _DOT, _GAP = 16.0, 5.0, 4.0
+_LEAST_REACH = 1.05  # au: the Earth is always there, to know where one looks from
+_EARTH_VISIBLE = 10.0  # au: beyond, it would be on the Sun
+_SAME_TIME = 60.0
+
+
+def _rings(reach: float) -> list[float]:
+    step = next((s for s in (0.5, 1, 2, 5, 10, 20, 50) if reach / s < 4), 100)
+    return [r for r in np.arange(step, reach, step)]
+
+
+def _apart_from(taken: list[QRectF], wanted: QRectF) -> QRectF:
+    """The nearest place up or down where a label covers no other."""
+    step = wanted.height() / 2
+    for i in range(40):
+        moved = wanted.translated(0, step * ((i + 1) // 2) * (1 if i % 2 else -1))
+        if not any(moved.intersects(other) for other in taken):
+            return moved
+    return wanted
+
+
+class MapView(QWidget):
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setAccessibleName("Map of the event")
+        self.setMinimumSize(200, 200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setToolTip("Seen from above the Sun's north pole, in the middle of the event. "
+                        "Each spacecraft is drawn when it sees the event. Dashed: magnetic field lines (Parker spirals).")
+        self.show_places([], 400.0, {})
+
+    def sizeHint(self) -> QSize:
+        return QSize(300, 300)
+
+    def show_places(self, places: list[Place], speed: float, colors: Mapping[str, QColor]) -> None:
+        self._places, self._speed, self._colors = places, speed, colors
+        self._earth = earth(places[0].when) if places else None
+        self._reach = max(_LEAST_REACH, *(p.distance for p in places)) if places else _LEAST_REACH
+        self.setAccessibleDescription("; ".join(f"{p.body}: {number(p.distance)} AU" for p in places)
+                                      or "The positions are not known")
+        self.update()
+
+    def bodies(self) -> list[str]:
+        return [p.body for p in self._places]
+
+    def _drawn(self) -> list[Place]:
+        hidden = self._earth is None or "Earth" in self.bodies() or self._reach > _EARTH_VISIBLE
+        return self._places if hidden else [*self._places, self._earth]
+
+    def _caption_height(self) -> float:
+        return 1.5 * self.fontMetrics().height()
+
+    def point(self, longitude: float, distance: float) -> QPointF:
+        """Where a place is on the screen; the longitude is in the frame of the places."""
+        height = self.height() - self._caption_height()
+        scale = (min(self.width(), height) / 2 - _MARGIN) / self._reach
+        angle = np.radians(longitude - (self._earth.longitude if self._earth else 0))
+        return QPointF(self.width() / 2 + scale * distance * np.sin(angle), height / 2 + scale * distance * np.cos(angle))
+
+    def position(self, body: str) -> QPointF:
+        place = next(p for p in self._drawn() if p.body == body)
+        return self.point(place.longitude, place.distance)
+
+    def _dot(self, body: str) -> QRectF:
+        at = self.position(body)
+        return QRectF(at.x() - _DOT, at.y() - _DOT, 2 * _DOT, 2 * _DOT)
+
+    def text_of(self, body: str) -> str:
+        place = next(p for p in self._drawn() if p.body == body)
+        delay = place.when - self._places[0].when
+        if abs(delay) < _SAME_TIME:
+            return body
+        return f"{body}, {duration(abs(delay))} {'later' if delay > 0 else 'earlier'}"
+
+    def _ring_radius(self, ring: float) -> float:
+        return self.point(self._earth.longitude, ring).y() - self.point(0, 0).y()
+
+    def ring_labels(self) -> dict[str, QRectF]:
+        """Just above each circle, over the Sun."""
+        sun, metrics = self.point(0, 0), self.fontMetrics()
+        texts = {f"{ring:g} AU": self._ring_radius(ring) for ring in _rings(self._reach)}
+        return {text: QRectF(sun.x() + 3, sun.y() - radius - metrics.height(), metrics.horizontalAdvance(text) + 2, metrics.height())
+                for text, radius in texts.items()}
+
+    def labels(self) -> dict[str, QRectF]:
+        """Where each name is written: next to its dot, inside the widget, over no dot and no other text."""
+        metrics, placed = self.fontMetrics(), {}
+        taken = [*self.ring_labels().values(), *(self._dot(p.body) for p in self._drawn())]
+        for place in self._drawn():
+            at, width = self.position(place.body), metrics.horizontalAdvance(self.text_of(place.body)) + 2
+            right = at.x() + _DOT + _GAP
+            left = right if right + width <= self.width() else max(0.0, at.x() - _DOT - _GAP - width)
+            wanted = QRectF(left, at.y() - metrics.height() / 2, width, metrics.height())
+            placed[place.body] = _apart_from([*taken, *placed.values()], wanted)
+        return placed
+
+    def paintEvent(self, _) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        if not self._places:
+            painter.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, "The positions are not known")
+            return
+        self._draw_rings(painter)
+        for place in self._places:
+            self._draw_spiral(painter, place)
+        self._draw_bodies(painter)
+        self._draw_caption(painter)
+
+    def _faint(self) -> QColor:
+        color = QColor(self.palette().text().color())
+        color.setAlpha(70)
+        return color
+
+    def _color(self, body: str) -> QColor:
+        return self._colors.get(body, _EARTH if body == "Earth" else self.palette().text().color())
+
+    def _draw_rings(self, painter: QPainter) -> None:
+        painter.setPen(QPen(self._faint(), 1))
+        for radius in map(self._ring_radius, _rings(self._reach)):
+            painter.drawEllipse(self.point(0, 0), radius, radius)
+        for text, rect in self.ring_labels().items():
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, text)
+
+    def _draw_spiral(self, painter: QPainter, place: Place) -> None:
+        color = QColor(self._color(place.body))
+        color.setAlpha(150)
+        painter.setPen(QPen(color, 1, Qt.DashLine))
+        painter.drawPolyline(QPolygonF([self.point(*at) for at in zip(*spiral(place, self._speed, self._reach))]))
+
+    def _draw_bodies(self, painter: QPainter) -> None:
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(_SUN)
+        painter.drawEllipse(self.point(0, 0), _DOT + 1, _DOT + 1)
+        for body in (p.body for p in self._drawn()):
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(self._color(body))
+            painter.drawEllipse(self.position(body), _DOT, _DOT)
+        painter.setPen(self.palette().text().color())
+        for body, rect in self.labels().items():
+            painter.drawText(rect, Qt.AlignLeft | Qt.AlignVCenter, self.text_of(body))
+
+    def _draw_caption(self, painter: QPainter) -> None:
+        height = self._caption_height()
+        painter.setPen(self.palette().text().color())
+        painter.drawText(QRectF(0, self.height() - height, self.width(), height), Qt.AlignCenter,
+                         f"Field lines at {number(self._speed)} km/s")

@@ -78,7 +78,7 @@ def test_conditions_ask_for_the_inertial_frame(c):
 
 def test_builtin_ids_limits_and_units():
     assert [(c.id, c.default_limit.max, c.unit) for c in BUILTIN] == [
-        ("sciqlop_conjunctions.radial_alignment", 5, "deg"), ("sciqlop_conjunctions.same_plasma", 5, "deg"),
+        ("sciqlop_conjunctions.radial_alignment", 10, "deg"), ("sciqlop_conjunctions.same_plasma", 5, "deg"),
         ("sciqlop_conjunctions.parker_connection", 5, "deg"), ("sciqlop_conjunctions.distance", 0.1, "AU"),
         ("sciqlop_conjunctions.longitude_difference", 5.0, "deg"),
         ("sciqlop_conjunctions.latitude_difference", 5.0, "deg"),
