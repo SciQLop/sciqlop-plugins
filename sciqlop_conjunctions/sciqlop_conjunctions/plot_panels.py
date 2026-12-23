@@ -9,6 +9,8 @@ from .places import Place
 from .quicklook import Row, quicklook, without_data
 
 _MARGIN = 0.15  # of the event, on each side
+_COMPONENTS = ("#1f77b4", "#ff7f0e", "#2ca02c")  # as SciQLop draws a vector
+_EVENT = "#223b82f6"  # a light blue, as in the results
 _SHORT = {"Parker Solar Probe": "Parker"}  # to fit along an axis
 
 
@@ -57,14 +59,29 @@ def _paths(products: Iterable[str]) -> dict[str, list[str]]:
     return found
 
 
+def _colors(row: Row) -> list[dict]:
+    """Of components drawn one by one: SciQLop would give theirs in the order the data arrives."""
+    from PySide6.QtGui import QColor
+    return [{"colors": [QColor(color)]} for color in _COMPONENTS] if len(row.products) > 1 else [{}]
+
+
 def _add(panel, row: Row, paths: dict[str, list[str]]) -> None:
     shift = {"time_offset": row.delay} if row.delay else {}
-    first, *others = (paths[p] for p in row.products)
-    plot, _ = panel.plot_product(first, **shift)
+    (first, look), *others = zip((paths[p] for p in row.products), _colors(row))
+    plot, _ = panel.plot_product(first, **shift, **look)
     index = len(panel.plots) - 1
-    for path in others:
-        panel.plot_product(path, plot_index=index, **shift)
-    plot.set_axis_label("y", f"{_SHORT.get(row.body, row.body)}\n{row.quantity}", row.unit)
+    for path, look in others:
+        panel.plot_product(path, plot_index=index, **shift, **look)
+    plot.set_axis_label("y", f"{_SHORT.get(row.body, row.body)}\n{row.label}", row.unit)
+
+
+def _mark(panel, start: datetime, stop: datetime) -> None:
+    """On every plot. A layer belongs to the panel; a line would vanish when Python forgets it."""
+    from SciQLop.user_api.layers import Span
+
+    def conjunction(shown_from: float, shown_to: float) -> list[Span]:
+        return [Span(start.timestamp(), stop.timestamp(), color=_EVENT)]
+    panel.add_layer(conjunction, scope="panel")
 
 
 def show_data(name: str, seen: list[Place], start: datetime, stop: datetime) -> list[str]:
@@ -77,4 +94,5 @@ def show_data(name: str, seen: list[Place], start: datetime, stop: datetime) -> 
         _show_time(panel, start, stop)
         for row in rows:
             _add(panel, row, paths)
+        _mark(panel, start, stop)
     return without_data(seen, rows)

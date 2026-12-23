@@ -11,7 +11,7 @@ T = datetime(2024, 3, 1, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-def panels(monkeypatch):
+def panels(qapp, monkeypatch):
     from SciQLop.user_api import plot
     known = {"A": SimpleNamespace(zoom_limit_seconds=86400.0, time_range=None),
              "free": SimpleNamespace(zoom_limit_seconds=0.0, time_range=None)}

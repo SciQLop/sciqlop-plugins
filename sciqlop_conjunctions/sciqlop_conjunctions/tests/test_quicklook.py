@@ -56,6 +56,14 @@ def test_parkers_wind_comes_from_its_own_instrument_only_close_to_the_sun(distan
     assert all(dataset in r.products[0] for r in rows if r.quantity != "B")
 
 
+@pytest.mark.parametrize("body, dataset", [("Earth", "COHO1HR"), ("Stereo-A", "COHO1HR"), ("Helios1", "COHO1HR"), ("ACE", "H2")])
+def test_an_event_of_several_months_is_plotted_from_hourly_data(body, dataset):
+    long = quicklook([place(body)], T, T + 90 * DAY, everything)
+    short = quicklook([place(body)], T, T + 5 * DAY, everything)
+    assert len(long) == 3 and all(dataset in r.products[0] for r in long)
+    assert not any(dataset in r.products[0] for r in short)
+
+
 def test_a_spacecraft_without_known_products_has_no_row():
     seen = [place("JUICE"), place("Earth")]
     rows = quicklook(seen, T, T + DAY, everything)
@@ -71,17 +79,23 @@ class FakePanel:
     zoom_limit_seconds = 86400.0
 
     def __init__(self, name):
-        self.name, self.plots, self.drawn = name, [], []
+        self.name, self.plots, self.drawn, self.colors, self.layers = name, [], [], {}, []
 
-    def plot_product(self, product, plot_index=-1, **options):
+    def add_layer(self, marks, scope):
+        assert self.plots and scope == "panel"
+        self.layers.append(marks)
+
+    def plot_product(self, product, plot_index=-1, colors=None, **options):
+        """A graph has no color to set until its data is there: what is returned can't take one."""
         if plot_index == -1:
             self.plots.append(FakePlot())
         self.drawn.append((product, plot_index, options))
-        return self.plots[plot_index], None
+        self.colors[product[-1]] = colors and [c.name() for c in colors]
+        return self.plots[plot_index], object()
 
 
 @pytest.fixture
-def panels(monkeypatch):
+def panels(qapp, monkeypatch):
     from SciQLop.user_api import plot
     made = []
     monkeypatch.setattr(plot, "create_plot_panel", lambda name=None: made.append(FakePanel(name)) or made[-1])
@@ -95,11 +109,23 @@ def test_the_rows_become_plots_with_the_names_on_the_axes(panels):
     missing = plot_panels.show_data("Earth - Solar Orbiter", [place("Earth"), place("Solar Orbiter", 0.5, DAY), place("JUICE")], start, stop)
     panel, = panels
     assert panel.name == "Earth - Solar Orbiter" and missing == ["JUICE"]
-    assert [p.label for p in panel.plots[:2]] == [("y", "Earth\nB", "nT"), ("y", "Solar Orbiter\nB", "nT")]
+    assert [p.label for p in panel.plots[:2]] == [("y", "Earth\nB GSE", "nT"), ("y", "Solar Orbiter\nB RTN", "nT")]
     earth = [d for d in panel.drawn if "BX_GSE" in d[0][2] or "BY_GSE" in d[0][2]]
     assert [index for _, index, _ in earth] == [-1, 0]
     assert all(options == ({"time_offset": DAY} if "SOLO" in path[2] else {}) for path, _, options in panel.drawn)
+    assert panel.plots[2].label[1] == "Earth\nV"
+    (event,), = (marks(0.0, 1.0) for marks in panel.layers)
+    assert (event.start, event.stop) == (T, T + 2 * DAY)
     assert panel.time_range.start() < T and panel.zoom_limit_seconds > 2 * DAY
+
+
+def test_components_drawn_one_by_one_have_the_colors_of_a_vector(panels):
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + 90 * DAY))
+    plot_panels.show_data("x", [place("Earth"), place("Stereo-A")], start, stop)
+    panel, = panels
+    components = [[panel.colors[f"{s}_COHO1HR_MERGED_MAG_PLASMA/{c}"] for c in ("BR", "BT", "BN")] for s in ("OMNI", "STA")]
+    assert components == [[["#1f77b4"], ["#ff7f0e"], ["#2ca02c"]]] * 2
+    assert panel.colors["OMNI_COHO1HR_MERGED_MAG_PLASMA/V"] is None
 
 
 def test_nothing_to_plot_opens_no_panel(panels):

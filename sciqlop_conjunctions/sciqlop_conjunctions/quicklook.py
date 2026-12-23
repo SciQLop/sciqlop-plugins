@@ -31,56 +31,61 @@ class Row:
     def unit(self) -> str:
         return UNITS[self.quantity]
 
+    @property
+    def label(self) -> str:
+        """Says the frame of the field: X and Y of GSE are opposite to R and T."""
+        frame = "GSE" if "GSE" in self.products[0] else "RTN"
+        return f"{self.quantity} {frame}" if self.quantity == "B" else self.quantity
+
 
 def _from(dataset: str, *variables: str, within: float = float("inf")) -> Source:
     return Source(tuple(f"{dataset}/{variable}" for variable in variables), within)
 
 
-def _hourly(spacecraft: str, speed: str, density: str) -> Mapping[str, tuple[Source, ...]]:
+def _hourly(spacecraft: str, speed: str, density: str, **finer: Source) -> Mapping[str, tuple[Source, ...]]:
+    """The hourly merged data of a spacecraft, after its finer data by quantity."""
     dataset = f"{spacecraft}_COHO1HR_MERGED_MAG_PLASMA"
-    return {"B": (_from(dataset, "BR", "BT", "BN"),), "V": (_from(dataset, speed),), "N": (_from(dataset, density),)}
+    hourly = {"B": _from(dataset, "BR", "BT", "BN"), "V": _from(dataset, speed), "N": _from(dataset, density)}
+    return {quantity: (finer[quantity], source) if quantity in finer else (source,) for quantity, source in hourly.items()}
 
 
-def _before_hourly(spacecraft: str, speed: str, density: str, **finer: Source) -> Mapping[str, tuple[Source, ...]]:
-    return {quantity: (*([finer[quantity]] if quantity in finer else []), *sources)
-            for quantity, sources in _hourly(spacecraft, speed, density).items()}
-
-
-def _together(dataset: str, field: tuple[str, ...], speed: str, density: str) -> Mapping[str, tuple[Source, ...]]:
-    return {"B": (_from(dataset, *field),), "V": (_from(dataset, speed),), "N": (_from(dataset, density),)}
-
-
+_LONG = 30 * 86400.0  # s: of finer data, there would be up to a million points a month to download
 _SPAN_I_SEES_THE_WIND = 0.25  # au: further, the heat shield hides most of it from SPAN-i
 PRODUCTS: Mapping[str, Mapping[str, tuple[Source, ...]]] = {
-    "Earth": _before_hourly("OMNI", "V", "N", B=_from("OMNI_HRO_1MIN", "BX_GSE", "BY_GSE", "BZ_GSE"),
+    "Earth": _hourly("OMNI", "V", "N", B=_from("OMNI_HRO_1MIN", "BX_GSE", "BY_GSE", "BZ_GSE"),
                             V=_from("OMNI_HRO_1MIN", "flow_speed"), N=_from("OMNI_HRO_1MIN", "proton_density")),
-    "Parker Solar Probe": _before_hourly(
+    "Parker Solar Probe": _hourly(
         "PSP", "ProtonSpeed", "protonDensity", B=_from("PSP_FLD_L2_MAG_RTN_1MIN", "psp_fld_l2_mag_RTN_1min"),
         V=_from("PSP_SWP_SPI_SF00_L3_MOM", "VEL_RTN_SUN", within=_SPAN_I_SEES_THE_WIND),
         N=_from("PSP_SWP_SPI_SF00_L3_MOM", "DENS", within=_SPAN_I_SEES_THE_WIND)),
-    "Solar Orbiter": _before_hourly("SOLO", "ProtonSpeed", "protonDensity", B=_from("SOLO_L2_MAG-RTN-NORMAL-1-MINUTE", "B_RTN"),
+    "Solar Orbiter": _hourly("SOLO", "ProtonSpeed", "protonDensity", B=_from("SOLO_L2_MAG-RTN-NORMAL-1-MINUTE", "B_RTN"),
                                     V=_from("SOLO_L2_SWA-PAS-GRND-MOM", "V_RTN"), N=_from("SOLO_L2_SWA-PAS-GRND-MOM", "N")),
-    "Stereo-A": _together("STA_L2_MAGPLASMA_1M", ("BFIELDRTN",), "Vp", "Np"),
-    "Stereo-B": _together("STB_L2_MAGPLASMA_1M", ("BFIELDRTN",), "Vp", "Np"),
-    "Helios1": _together("HELIOS1_40SEC_MAG-PLASMA", ("B_R", "B_T", "B_N"), "Vp", "Np"),
-    "Helios2": _together("HELIOS2_40SEC_MAG-PLASMA", ("B_R", "B_T", "B_N"), "Vp", "Np"),
-    "ULYSSES": _before_hourly("UY", "plasmaFlowSpeed", "protonDensity", B=_from("UY_1MIN_VHM", "B_RTN")),
+    **{name: _hourly(short, "plasmaSpeed", "plasmaDensity", B=_from(f"{short}_L2_MAGPLASMA_1M", "BFIELDRTN"),
+                     V=_from(f"{short}_L2_MAGPLASMA_1M", "Vp"), N=_from(f"{short}_L2_MAGPLASMA_1M", "Np"))
+       for name, short in (("Stereo-A", "STA"), ("Stereo-B", "STB"))},
+    **{name: _hourly(name.upper(), "flowSpeed", "protonDensity", B=_from(f"{name.upper()}_40SEC_MAG-PLASMA", "B_R", "B_T", "B_N"),
+                     V=_from(f"{name.upper()}_40SEC_MAG-PLASMA", "Vp"), N=_from(f"{name.upper()}_40SEC_MAG-PLASMA", "Np"))
+       for name in ("Helios1", "Helios2")},
+    "ULYSSES": _hourly("UY", "plasmaFlowSpeed", "protonDensity", B=_from("UY_1MIN_VHM", "B_RTN")),
     "Voyager_1": _hourly("VOYAGER1", "V", "protonDensity"),
     "Voyager_2": _hourly("VOYAGER2", "V", "protonDensity"),
     "Pioneer10": _hourly("PIONEER10", "flowSpeed", "protonDensity"),
     "Pioneer11": _hourly("PIONEER11", "flowSpeed", "protonDensity"),
-    "ACE": {"B": (_from("AC_H0_MFI", "BGSEc"),), "V": (_from("AC_H0_SWE", "Vp"),), "N": (_from("AC_H0_SWE", "Np"),)},
+    "ACE": {"B": (_from("AC_H0_MFI", "BGSEc"), _from("AC_H2_MFI", "BGSEc")), "V": (_from("AC_H0_SWE", "Vp"), _from("AC_H2_SWE", "Vp")),
+            "N": (_from("AC_H0_SWE", "Np"), _from("AC_H2_SWE", "Np"))},
     "WIND": {"B": (_from("WI_H0_MFI", "BGSE"),), "V": (_from("WI_H1_SWE", "Proton_V_nonlin"),),
              "N": (_from("WI_H1_SWE", "Proton_Np_nonlin"),)},
 }
-"""By 3DView's name of the spacecraft. Of the sources of a quantity, the first that can be used is plotted."""
+"""By 3DView's name of the spacecraft. The sources of a quantity go from the finest to the coarsest:
+the first that can be used is plotted, or the last for a long event."""
 
 
 def quicklook(seen: list[Place], start: float, stop: float, covers: Covers) -> list[Row]:
     """The rows to plot for an event the reference, first of `seen`, sees from `start` to `stop`."""
     def row(place: Place, quantity: str) -> list[Row]:
         delay = 60.0 * round((place.when - seen[0].when) / 60)
-        usable = (s for s in PRODUCTS.get(place.body, {}).get(quantity, ())
+        sources = PRODUCTS.get(place.body, {}).get(quantity, ())
+        usable = (s for s in (sources if stop - start <= _LONG else reversed(sources))
                   if place.distance <= s.within and all(covers(p, start + delay, stop + delay) for p in s.products))
         return [Row(place.body, quantity, source.products, delay) for source in usable][:1]
     return [r for quantity in UNITS for place in seen for r in row(place, quantity)]

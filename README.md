@@ -40,7 +40,9 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue. A map seen from above
    the Sun shows where the spacecraft are, with their Parker spirals.
 4. *Plot the data* opens a panel with the magnetic field, speed and density of the solar wind at each spacecraft. A partner that sees
-   the plasma days later is shifted by that time, so the two can be compared. Rows are empty when the instrument was off.
+   the plasma days later is shifted by that time, so the two can be compared. The event is in blue. Rows are
+   empty when the instrument was off, and events over 30 days are drawn from hourly data. Near the Earth the field may be in GSE, whose
+   X and Y are opposite to R and T: the axis says so.
    *Show in a plot panel* sets the time range of one of your own plots instead.
 5. Untick the events you do not want, name the catalog and save it. *Recent searches* brings a search back, also after a restart.
 
