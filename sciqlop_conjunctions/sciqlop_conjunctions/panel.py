@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 
 def _found(api: ConjunctionsApi, search: Search, measured_wind: bool, task: Task) -> SearchResult:
     result = api.find(search, progress=task.progress, cancel=task.abandoned)
-    return api.with_measured_wind(result) if measured_wind and not task.abandoned() else result
+    return api.with_measured_wind(result, cancel=task.abandoned) if measured_wind else result
 
 
 class ConjunctionsPanel(QWidget):
@@ -139,6 +139,7 @@ class ConjunctionsPanel(QWidget):
         if had_focus:
             shown.setFocus()
         hidden.hide()
+        self.progress.setRange(0, 100)
         self.progress.setValue(0)
 
     def _find(self) -> None:
@@ -162,10 +163,14 @@ class ConjunctionsPanel(QWidget):
 
     def _end(self) -> None:
         self._task = None
+        self._say("")
         self._show_searching(False)
 
     def _on_progress(self, fraction: float) -> None:
         self.progress.setValue(round(100 * fraction))
+        if fraction >= 1 and self.form.measured_wind.isChecked():
+            self._say("Looking up the measured solar wind…")
+            self.progress.setRange(0, 0)  # busy: nothing tells how long it takes
 
     def _on_found(self, result: SearchResult) -> None:
         self._end()

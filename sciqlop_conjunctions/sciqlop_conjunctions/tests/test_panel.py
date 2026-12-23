@@ -524,7 +524,7 @@ def test_measured_wind_is_looked_up_when_asked(qtbot, panel, api):
     from dataclasses import replace
     asked = []
 
-    def measure(result):
+    def measure(result, cancel=None):
         asked.append(threading.current_thread())
         return replace(result, events=tuple(replace(e, attributes=e.attributes | {
             "reference_measured_fraction": 0.0, "partner_measured_wind_speed": 350.0, "partner_measured_fraction": 1.0})
@@ -558,7 +558,7 @@ def test_the_last_search_comes_back_after_a_restart(qtbot, api, tmp_path):
     form.merge_gap.setValue(3)
     form.min_duration.setValue(1)
     form.measured_wind.setChecked(True)
-    api.with_measured_wind = lambda result: result
+    api.with_measured_wind = lambda result, cancel=None: result
     form.conditions[0].remove.click()
     box = form.add_condition("sciqlop_conjunctions.parker_connection")
     box.minimum.setText("1.5")
@@ -694,3 +694,23 @@ def test_wide_titles_are_on_several_lines(qtbot, panel):
     table = panel.results.table
     titles = [table.horizontalHeaderItem(c).text() for c in range(table.columnCount())]
     assert max(len(line) for t in titles for line in t.split("\n")) <= 24
+
+
+def test_the_progress_does_not_look_finished_while_the_wind_is_looked_up(qtbot, panel, api):
+    looking = threading.Event()
+
+    def measure(result, cancel=None):
+        looking.set()
+        assert api.go.wait(5)
+        return result
+    api.with_measured_wind = measure
+    fill(panel)
+    panel.form.measured_wind.setChecked(True)
+    find, go = api.find, api.go
+    api.find = lambda *a, **k: (find(*a, **k), go.clear())[0]
+    qtbot.mouseClick(panel.find_button, Qt.LeftButton)
+    qtbot.waitUntil(looking.is_set)
+    qtbot.waitUntil(lambda: "wind" in panel.message.text() and panel.progress.maximum() == 0)
+    go.set()
+    qtbot.waitUntil(lambda: not panel.searching)
+    assert not panel.message.isVisible() and panel.progress.maximum() == 100

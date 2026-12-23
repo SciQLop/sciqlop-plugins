@@ -387,3 +387,16 @@ def test_failing_variants_name_the_condition():
                      evaluate=lambda r, p, t, params: Evaluation(t), variants=lambda params, count: 1 / 0)
     with pytest.raises(ConjunctionError, match="other.mine"):
         run({"id": "other.mine"}, conditions=_with(mine))
+
+
+def test_the_variant_needed_at_an_edge_is_one_that_works():
+    from pydantic import BaseModel
+
+    class P(BaseModel):
+        p: float = 0.0
+    late = T0 + 21 * 60  # between two samples: the edge is interpolated nearer to the one outside
+    mine = Condition(id="other.mine", label="", description="", quantity="", unit="", default_limit=Limit(max=5), params=P,
+                     evaluate=lambda r, p, t, params: Evaluation(np.where(t >= late, 2.0, 6.0) if params.p else np.full(len(t), 6.0)),
+                     variants=lambda params, count: [P(p=0.0), P(p=1.0)])
+    event, = run({"id": "other.mine"}, conditions=_with(mine), days=1).events
+    assert event.attributes["mine_start_p"] == 1.0

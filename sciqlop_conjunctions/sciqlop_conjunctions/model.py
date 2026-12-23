@@ -50,8 +50,13 @@ class Limit(_Data):
         return np.minimum(above, below)
 
     def best(self, values: np.ndarray) -> int:
-        """Index of the most favourable value: the smallest, unless there is only a lower bound."""
-        return int(np.nanargmax(values) if self.max is None else np.nanargmin(values))
+        """Index of the smallest value within the limit, or of the largest when there is only a lower bound.
+        When none is within the limit, of the nearest to it."""
+        margin = self.margin(values)
+        within = np.where(margin >= 0, values, np.nan)
+        if np.isnan(within).all():
+            return int(np.nanargmax(margin))
+        return int(np.nanargmax(within) if self.max is None else np.nanargmin(within))
 
 
 class ConditionUse(_Data):

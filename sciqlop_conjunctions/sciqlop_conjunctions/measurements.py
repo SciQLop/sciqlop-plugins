@@ -8,7 +8,7 @@ from typing import Any, Callable, Mapping, Optional
 import numpy as np
 
 from .engine import Orbits, attribute_keys, partner_interval, partner_prefix
-from .model import Condition, Event, Search, SearchResult
+from .model import Cancelled, Condition, Event, Search, SearchResult
 from .orbits import STEP
 
 SPEED_PRODUCTS: Mapping[str, str] = {
@@ -33,6 +33,7 @@ Samples = tuple[np.ndarray, np.ndarray]
 FetchSpeed = Callable[[str, float, float], Optional[Samples]]
 """(body, start, stop) -> epoch seconds and km/s, NaN where not measured, or None when there is nothing."""
 Interval = tuple[float, float]
+Cancel = Callable[[], bool]
 
 
 def fetch_speed(body: str, start: float, stop: float) -> Optional[Samples]:
@@ -64,12 +65,19 @@ def _measured(samples: Optional[Samples], interval: Interval) -> dict[str, Any]:
     return {"measured_wind_speed": float(np.median(known)), "measured_fraction": len(known) / hours}
 
 
-def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed) -> tuple[dict[str, Optional[Samples]], list[str]]:
+def _stop_if(cancel: Cancel) -> None:
+    if cancel():
+        raise Cancelled("the search was cancelled")
+
+
+def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed, cancel: Cancel
+              ) -> tuple[dict[str, Optional[Samples]], list[str]]:
     samples, warnings = {}, []
     for body, its in intervals.items():
         if body not in SPEED_PRODUCTS:
             warnings.append(f"{body}: no hourly solar wind measurement is known for it")
             continue
+        _stop_if(cancel)
         try:
             samples[body] = fetch(body, min(a for a, _ in its) - _HOUR, max(b for _, b in its) + _HOUR)
         except Exception as e:
@@ -103,20 +111,22 @@ def _confirmed(search: Search, event: Event, conditions: Mapping[str, Condition]
                 continue
             numbers = condition.with_wind(orbits(search.reference), orbits(partner), _event_times(event), *speeds)
             if np.isfinite(numbers).any():
-                best = numbers[np.nanargmax(limit.margin(numbers))]
-                closest = numbers[limit.best(numbers)] if limit.margin(best) >= 0 else best
-                found |= {f"{prefix}{keys[use.id]}_with_measured_wind": float(closest),
+                best = numbers[limit.best(numbers)]
+                found |= {f"{prefix}{keys[use.id]}_with_measured_wind": float(best),
                           f"{prefix}{keys[use.id]}_measured_wind_agrees": bool(limit.margin(best) >= 0)}
     return replace(event, attributes=event.attributes | found)
 
 
-def _all_confirmed(search: Search, events: list[Event], conditions: Mapping[str, Condition], orbits: Orbits
-                   ) -> tuple[list[Event], list[str]]:
+def _all_confirmed(search: Search, events: list[Event], conditions: Mapping[str, Condition], orbits: Orbits,
+                   cancel: Cancel) -> tuple[list[Event], list[str]]:
     """An event that cannot be confirmed is kept as it is, for instance when the wind is slower than the spacecraft."""
     done, problems = [], {}
     for event in events:
+        _stop_if(cancel)
         try:
             done.append(_confirmed(search, event, conditions, orbits))
+        except Cancelled:
+            raise
         except Exception as e:
             done.append(event)
             problems.setdefault(str(e), event)
@@ -126,7 +136,7 @@ def _all_confirmed(search: Search, events: list[Event], conditions: Mapping[str,
 
 def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed,
                        conditions: Optional[Mapping[str, Condition]] = None,
-                       orbits: Optional[Orbits] = None) -> SearchResult:
+                       orbits: Optional[Orbits] = None, cancel: Cancel = lambda: False) -> SearchResult:
     """The same result, whose events also have the median speed measured at each spacecraft and the fraction measured.
 
     With `conditions` and `orbits`, also what the conditions that depend on the wind give for these speeds."""
@@ -135,13 +145,13 @@ def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed,
     for spacecraft in looked_at:
         for body, interval in spacecraft.values():
             intervals.setdefault(body, []).append(interval)
-    samples, warnings = _download(intervals, fetch)
+    samples, warnings = _download(intervals, fetch, cancel)
     events = [
         replace(event, attributes=event.attributes | {
             f"{prefix}_{name}": value for prefix, (body, interval) in spacecraft.items() if body in samples
             for name, value in _measured(samples[body], interval).items()})
         for event, spacecraft in zip(result.events, looked_at)]
     if conditions is not None and orbits is not None:
-        events, problems = _all_confirmed(result.search, events, conditions, orbits)
+        events, problems = _all_confirmed(result.search, events, conditions, orbits, cancel)
         warnings += problems
     return replace(result, events=tuple(events), warnings=(*result.warnings, *warnings))

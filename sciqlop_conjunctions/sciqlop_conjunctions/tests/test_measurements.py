@@ -178,3 +178,24 @@ def test_an_event_that_cannot_be_confirmed_is_kept_with_a_warning():
     after = with_measured_wind(result, hourly(lambda t: 0 * t + 400), BY_ID, orbits)
     assert len(after.events) == len(result.events) and after.events[0].attributes["reference_measured_wind_speed"] == 400
     assert any("no more orbits" in w for w in after.warnings) and len(after.warnings) == len(set(after.warnings))
+
+
+def test_the_value_given_for_the_measured_wind_is_within_the_limit_when_it_agrees():
+    from dataclasses import replace
+    from sciqlop_conjunctions.model import Limit
+    ramp = replace(BY_ID["sciqlop_conjunctions.parker_connection"],
+                   with_wind=lambda r, p, times, a, b: np.linspace(1.0, 6.0, len(times)))
+    result = find()
+    search = result.search.model_copy(update={"conditions": (result.search.conditions[0].model_copy(
+        update={"id": ramp.id, "limit": Limit(min=2, max=5)}),)})
+    a = with_measured_wind(replace(result, search=search), hourly(lambda t: 0 * t + 400), {ramp.id: ramp},
+                           ORBITS.__getitem__).events[0].attributes
+    assert a["parker_connection_measured_wind_agrees"] is True and a["parker_connection_with_measured_wind"] == pytest.approx(2, abs=0.01)
+
+
+def test_cancelling_stops_before_the_next_download():
+    from sciqlop_conjunctions.model import Cancelled
+    fetch = hourly(lambda t: 0 * t + 400)
+    with pytest.raises(Cancelled):
+        with_measured_wind(find(), fetch, cancel=lambda: len(fetch.asked) >= 1)
+    assert len(fetch.asked) == 1

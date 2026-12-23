@@ -43,9 +43,9 @@ def test_margin():
     np.testing.assert_allclose(Limit(min=2, max=5).margin(v), [np.nan, -1, 1, -4])
 
 
-def test_best_is_the_smallest_unless_there_is_only_a_lower_bound():
+def test_best_is_the_smallest_within_the_limit_unless_there_is_only_a_lower_bound():
     v = np.array([np.nan, 1.0, 4.0, 9.0])
-    assert (Limit(max=5).best(v), Limit(min=2).best(v), Limit(min=2, max=5).best(v)) == (1, 3, 1)
+    assert (Limit(max=5).best(v), Limit(min=2).best(v), Limit(min=2, max=5).best(v), Limit(min=5, max=6).best(v)) == (1, 3, 2, 2)
 
 
 @pytest.mark.parametrize("year", ["2024", 2024, "2024.5", 1704067200.0])

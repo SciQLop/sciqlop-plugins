@@ -243,7 +243,8 @@ def _range_attributes(check: _Check, outcome: _Outcome, times: np.ndarray, span:
     if len(outcome.variants) == 1:
         return {}
     inside = (times >= span.start) & (times <= span.stop)
-    needed = {edge: outcome.variants[outcome.variant[np.abs(times - when).argmin()]].model_dump(mode="json")
+    usable = np.flatnonzero(inside) if inside.any() else np.arange(len(times))  # the sample before may need another one
+    needed = {edge: outcome.variants[outcome.variant[usable[np.abs(times[usable] - when).argmin()]]].model_dump(mode="json")
               for edge, when in (("start", span.start), ("stop", span.stop))}
     return {f"{check.key}_{edge}_{name}": best[name] for edge, best in needed.items() for name in outcome.ranges()} | {
         f"{check.key}_whole_range": bool((outcome.worst_margin[inside] >= 0).any())}
