@@ -82,6 +82,7 @@ Limits to know:
 - `c.with_measured_wind(result)`, or the box in the panel, adds the speed measured at each spacecraft (hourly data from CDAWeb),
   and the angle it gives. No event is removed: the table says when the measured wind does not agree. It is one median speed per
   event, so be careful with long events.
+  Parker Solar Probe often has no hourly speed near perihelion; the table then says where the wind was measured.
 
 Dependencies: `speasy`
 
