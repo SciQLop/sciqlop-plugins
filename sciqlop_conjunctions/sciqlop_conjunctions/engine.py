@@ -1,0 +1,216 @@
+"""From a search to its events. Orbits come from the caller, so nothing here knows where they are from."""
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from functools import reduce
+from typing import Any, Callable, Mapping, Optional
+
+import numpy as np
+from pydantic import BaseModel, ValidationError
+
+from .intervals import Span, drop_short, intersect, merge, spans_within
+from .model import (Condition, ConditionUse, ConjunctionError, Evaluation, Event, InvalidSearch, Limit, OrbitError,
+                    OrbitLike, Search, SearchResult)
+from .orbits import STEP
+
+Orbits = Callable[[str], OrbitLike]
+_DAY = 86400.0
+
+
+@dataclass(frozen=True)
+class _Check:
+    """A condition with the limit and parameters of one search."""
+    condition: Condition
+    limit: Limit
+    params: BaseModel
+    key: str  # what its event attributes start with
+
+
+class _Recorded:
+    """An orbit that remembers when it was asked for a position it doesn't have."""
+
+    def __init__(self, orbit: OrbitLike):
+        self._orbit = orbit
+        self.missing: list[Span] = []
+
+    def __call__(self, times: np.ndarray, frame: str) -> np.ndarray:
+        positions = self._orbit(times, frame)
+        unknown = np.isnan(positions).any(axis=1) & np.isfinite(times)
+        edges = np.diff(np.concatenate(([0], unknown.astype(int), [0])))
+        self.missing += [Span(float(times[first]), float(times[after - 1]))
+                         for first, after in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1))]
+        return positions
+
+
+def _params(condition: Condition, use: ConditionUse) -> BaseModel:
+    try:
+        return condition.params.model_validate(use.params)
+    except ValidationError as e:
+        raise InvalidSearch(f"wrong parameters for {condition.id}: {e}") from e
+
+
+def _checks(search: Search, conditions: Mapping[str, Condition]) -> list[_Check]:
+    unknown = [u.id for u in search.conditions if u.id not in conditions]
+    if unknown:
+        raise InvalidSearch(f"no condition named {', '.join(unknown)}; available: {', '.join(sorted(conditions))}")
+    names = Counter(conditions[u.id].short_name for u in search.conditions)
+
+    def check(use: ConditionUse) -> _Check:
+        condition = conditions[use.id]
+        key = condition.short_name if names[condition.short_name] == 1 else condition.id.replace(".", "_")
+        return _Check(condition, use.limit or condition.default_limit, _params(condition, use), key)
+
+    return [check(use) for use in search.conditions]
+
+
+def _times(search: Search) -> np.ndarray:
+    start, stop = search.start.timestamp(), search.stop.timestamp()
+    return np.append(np.arange(start, stop, STEP), stop)
+
+
+def _require_one_value_per_time(evaluation: Evaluation, times: np.ndarray) -> None:
+    for array in (evaluation.value, evaluation.partner_times):
+        if array is not None and np.shape(array) != times.shape:
+            raise ValueError(f"it gave an array of shape {np.shape(array)} for {len(times)} times")
+
+
+def _evaluate(check: _Check, reference: OrbitLike, partner: OrbitLike, times: np.ndarray) -> Evaluation:
+    try:
+        evaluation = check.condition.evaluate(reference, partner, times, check.params)
+        _require_one_value_per_time(evaluation, times)
+        return evaluation
+    except ConjunctionError:
+        raise
+    except Exception as e:
+        raise ConjunctionError(f"condition {check.condition.id} failed: {e}") from e
+
+
+def _evaluate_all(checks: list[_Check], reference: OrbitLike, partner: OrbitLike, times: np.ndarray) -> list[Evaluation]:
+    return [_evaluate(check, reference, partner, times) for check in checks]
+
+
+def _evaluate_partners(search: Search, checks: list[_Check], orbits: Mapping[str, OrbitLike], times: np.ndarray
+                       ) -> tuple[dict[str, list[Evaluation]], list[OrbitError]]:
+    """The evaluations of each partner, and the errors of those without an orbit. Raises when nothing can be found."""
+    evaluations, errors = {}, []
+    for partner in search.partners:
+        try:
+            evaluations[partner] = _evaluate_all(checks, orbits[search.reference], orbits[partner], times)
+        except OrbitError as e:
+            if e.body != partner or search.match == "all":
+                raise
+            errors.append(e)
+    if not evaluations:
+        raise errors[0]
+    return evaluations, errors
+
+
+def _matches(checks: list[_Check], evaluations: list[Evaluation], times: np.ndarray) -> list[Span]:
+    return reduce(intersect, (spans_within(times, c.limit.margin(e.value)) for c, e in zip(checks, evaluations)))
+
+
+def _iso(epoch: float) -> str:
+    return _datetime(epoch).isoformat().replace("+00:00", "Z")
+
+
+def _datetime(epoch: float) -> datetime:
+    return datetime.fromtimestamp(round(epoch, 3), tz=timezone.utc)
+
+
+def _at(when: list[float], times: np.ndarray, numbers: np.ndarray) -> np.ndarray:
+    known = np.isfinite(numbers)
+    return np.interp(when, times[known], numbers[known])
+
+
+def _closest(check: _Check, evaluation: Evaluation, times: np.ndarray, span: Span) -> tuple[float, float]:
+    """The most favourable value in the span and its time. The edges count too: a span can be shorter than a step."""
+    inside = (times >= span.start) & (times <= span.stop)
+    when = np.concatenate((times[inside], [span.start, span.stop]))
+    numbers = np.concatenate((evaluation.value[inside], _at([span.start, span.stop], times, evaluation.value)))
+    best = check.limit.best(numbers)
+    return float(numbers[best]), float(when[best])
+
+
+def _partner_attributes(checks: list[_Check], evaluations: list[Evaluation], times: np.ndarray, span: Span
+                        ) -> dict[str, Any]:
+    attributes: dict[str, Any] = {}
+    several_delays = sum(e.partner_times is not None for e in evaluations) > 1
+    for check, evaluation in zip(checks, evaluations):
+        value, when = _closest(check, evaluation, times, span)
+        attributes |= {f"{check.key}_closest": value, f"{check.key}_closest_time": _iso(when)}
+        if evaluation.partner_times is not None:
+            start, stop = _at([span.start, span.stop], times, evaluation.partner_times)
+            prefix = f"{check.key}_" if several_delays else ""
+            attributes |= {f"{prefix}partner_start": _iso(start), f"{prefix}partner_stop": _iso(stop)}
+    return attributes
+
+
+def _end_of_day(now: datetime) -> datetime:
+    return now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+
+
+def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[Evaluation]], times: np.ndarray,
+           span: Span, known_until: datetime) -> Event:
+    partners = tuple(evaluations)
+    attributes: dict[str, Any] = {
+        "search": search.name, "reference": search.reference, "partners": ", ".join(partners),
+        "truncated": span.cut_start or span.cut_stop, "predicted": _datetime(span.stop) > known_until}
+    for check in checks:
+        attributes |= {f"{check.key}_{name}": value for name, value in check.params.model_dump(mode="json").items()}
+    for partner, its_evaluations in evaluations.items():
+        prefix = f"{partner.replace(' ', '_')}_" if search.match == "all" else ""
+        found = _partner_attributes(checks, its_evaluations, times, span)
+        attributes |= {prefix + name: value for name, value in found.items()}
+    return Event(_datetime(span.start), _datetime(span.stop), partners, attributes)
+
+
+def _events(search: Search, checks: list[_Check], evaluations: Mapping[str, list[Evaluation]], times: np.ndarray,
+            known_until: datetime) -> list[Event]:
+    """The events when every partner of `evaluations` matches at once."""
+    together = reduce(intersect, (_matches(checks, e, times) for e in evaluations.values()))
+    spans = drop_short(merge(together, search.merge_gap), search.min_duration)
+    return [_event(search, checks, evaluations, times, span, known_until) for span in spans]
+
+
+def _missing_orbit_warnings(orbits: Mapping[str, _Recorded]) -> list[str]:
+    return [f"{body}: no orbit from {_datetime(s.start):%Y-%m-%d} to {_datetime(s.stop):%Y-%m-%d}"
+            for body, orbit in orbits.items() for s in _joined(orbit.missing)]
+
+
+def _joined(spans: list[Span]) -> list[Span]:
+    joined: list[Span] = []
+    for span in sorted(spans, key=lambda s: s.start):
+        if joined and span.start - joined[-1].stop < _DAY:
+            span = Span(joined[-1].start, max(joined.pop().stop, span.stop))
+        joined.append(span)
+    return joined
+
+
+def find(search: Search, conditions: Mapping[str, Condition], orbits: Orbits,
+         now: Optional[datetime] = None) -> SearchResult:
+    """The intervals when the search's conditions hold. `conditions` are keyed by id; `orbits` gives a body's orbit."""
+    checks = _checks(search, conditions)
+    recorded = {body: _Recorded(orbits(body)) for body in (search.reference, *search.partners)}
+    times = _times(search)
+    evaluations, errors = _evaluate_partners(search, checks, recorded, times)
+    groups = [evaluations] if search.match == "all" else [{p: e} for p, e in evaluations.items()]
+    known_until = _end_of_day(now or datetime.now(timezone.utc))
+    events = [event for group in groups for event in _events(search, checks, group, times, known_until)]
+    return SearchResult(search=search, events=tuple(sorted(events, key=lambda e: e.start)),
+                        warnings=(*map(str, errors), *_missing_orbit_warnings(recorded)),
+                        failed=tuple(e.body for e in errors))
+
+
+def values(search: Search, conditions: Mapping[str, Condition], orbits: Orbits
+           ) -> dict[str, dict[str, tuple[np.ndarray, np.ndarray]]]:
+    """Each condition's number against time, by partner then condition id."""
+    checks, times = _checks(search, conditions), _times(search)
+    by_body = {body: orbits(body) for body in (search.reference, *search.partners)}
+
+    def of_partner(partner: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        evaluations = _evaluate_all(checks, by_body[search.reference], by_body[partner], times)
+        return {check.condition.id: (times, e.value) for check, e in zip(checks, evaluations)}
+
+    return {partner: of_partner(partner) for partner in search.partners}

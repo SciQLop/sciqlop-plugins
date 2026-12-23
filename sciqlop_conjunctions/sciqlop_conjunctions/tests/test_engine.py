@@ -1,0 +1,239 @@
+import time
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+
+from sciqlop_conjunctions.conditions import BUILTIN
+from sciqlop_conjunctions.engine import find, values
+from sciqlop_conjunctions.intervals import Span, intersect
+from sciqlop_conjunctions.model import (Condition, ConjunctionError, Evaluation, InvalidSearch, Limit, OrbitError,
+                                        Search)
+from sciqlop_conjunctions.orbits import AU_KM, CircularOrbit
+
+START = datetime(2024, 1, 1, tzinfo=timezone.utc)
+T0, DAY = START.timestamp(), 86400.0
+ORBITS = {"R": CircularOrbit(1, 0, T0), "A": CircularOrbit(0.5, 1, T0), "B": CircularOrbit(0.72, 5.4, T0)}
+CONDITIONS = {c.id: c for c in BUILTIN}
+RADIAL, PLASMA, PARKER = (f"sciqlop_conjunctions.{n}" for n in ("radial_alignment", "same_plasma", "parker_connection"))
+
+
+def use(id=RADIAL, max=5.0, **params):
+    return {"id": id, "limit": {"max": max}, "params": params}
+
+
+def search(*conditions, partners=("A",), first_day=0, days=300, **kwargs):
+    start = START + timedelta(days=first_day)
+    return Search(**{**dict(name="s", reference="R", partners=partners, start=start, stop=START + timedelta(days=days),
+                            conditions=conditions or (use(),)), **kwargs})
+
+
+def run(*args, orbits=ORBITS, conditions=CONDITIONS, now=START, **kwargs):
+    return find(search(*args, **kwargs), conditions, orbits.__getitem__, now=now)
+
+
+def spans(result):
+    return [Span(e.start.timestamp(), e.stop.timestamp()) for e in result.events]
+
+
+def assert_same_spans(got, expected):
+    assert len(got) == len(expected) > 0
+    np.testing.assert_allclose([(s.start, s.stop) for s in got], [(s.start, s.stop) for s in expected], atol=1)
+
+
+def day_of(moment):
+    if isinstance(moment, str):
+        moment = datetime.fromisoformat(moment.replace("Z", "+00:00"))
+    return (moment - START).total_seconds() / DAY
+
+
+def holed(orbit, first_day, last_day):
+    def with_a_hole(times, frame):
+        positions = orbit(times, frame)
+        positions[(times >= T0 + first_day * DAY) & (times < T0 + last_day * DAY)] = np.nan
+        return positions
+    return with_a_hole
+
+
+def broken(body):
+    def orbit(times, frame):
+        raise OrbitError(body, "server is down")
+    return orbit
+
+
+def test_radial_events_and_attributes():
+    event, = run().events
+    assert (day_of(event.start), day_of(event.stop)) == pytest.approx((165.194, 170.743), abs=0.01)
+    assert event.partners == ("A",)
+    closest, when = event.attributes.pop("radial_alignment_closest"), event.attributes.pop("radial_alignment_closest_time")
+    assert closest < 0.01 and when.endswith("Z") and day_of(when) == pytest.approx(167.969, abs=0.01)
+    assert event.attributes == {"search": "s", "reference": "R", "partners": "A", "truncated": False, "predicted": True}
+
+
+def test_plasma_events_carry_the_partner_interval():
+    event, = run(use(PLASMA, wind_speed=400.0)).events
+    delay = -0.5 * AU_KM / 400 / DAY
+    assert day_of(event.attributes["partner_start"]) == pytest.approx(day_of(event.start) + delay, abs=2 / DAY)
+    assert day_of(event.attributes["partner_stop"]) == pytest.approx(day_of(event.stop) + delay, abs=2 / DAY)
+    assert event.attributes["same_plasma_wind_speed"] == 400.0
+
+
+def test_default_limit_and_params_are_used_and_recorded():
+    event, = run({"id": PLASMA}).events
+    assert day_of(event.start) == pytest.approx(168.542, abs=0.01)
+    assert event.attributes["same_plasma_wind_speed"] == 400.0
+
+
+def test_any_gives_each_partner_its_own_events():
+    both = run(partners=("A", "B"))
+    alone = sorted([*run(partners=("A",)).events, *run(partners=("B",)).events], key=lambda e: e.start)
+    assert {e.partners for e in alone} == {("A",), ("B",)}
+    assert list(both.events) == alone
+
+
+def test_all_gives_only_the_overlap():
+    wide = use(max=60)
+    together = run(wide, partners=("A", "B"), match="all")
+    assert_same_spans(spans(together), intersect(spans(run(wide, partners=("A",))), spans(run(wide, partners=("B",)))))
+    event = together.events[0]
+    assert event.partners == ("A", "B") and event.attributes["partners"] == "A, B"
+    assert {"A_radial_alignment_closest", "B_radial_alignment_closest", "A_radial_alignment_closest_time"} <= set(event.attributes)
+
+
+def test_partner_names_in_keys_have_no_space():
+    orbits = {"R": ORBITS["R"], "Solar Orbiter": ORBITS["A"]}
+    event = run(partners=("Solar Orbiter",), match="all", orbits=orbits).events[0]
+    assert "Solar_Orbiter_radial_alignment_closest" in event.attributes
+
+
+def test_conditions_are_combined_with_and():
+    radial, parker = use(max=20), use(PARKER, max=20)
+    assert_same_spans(spans(run(radial, parker)), intersect(spans(run(radial)), spans(run(parker))))
+
+
+def test_merge_gap_then_min_duration():
+    orbits = {**ORBITS, "A": holed(ORBITS["A"], 167, 167.5)}
+    assert len(run(orbits=orbits).events) == 2
+    merged, = run(orbits=orbits, merge_gap=DAY).events
+    assert (day_of(merged.start), day_of(merged.stop)) == pytest.approx((165.194, 170.743), abs=0.01)
+    longest, = run(orbits=orbits, min_duration=2 * DAY).events
+    assert day_of(longest.start) == pytest.approx(167.5, abs=0.01)
+    assert len(run(orbits=orbits, merge_gap=DAY, min_duration=5 * DAY).events) == 1
+
+
+def test_window_edge_marks_truncated():
+    event, = run(first_day=168).events
+    assert event.start == START + timedelta(days=168) and event.attributes["truncated"] is True
+
+
+def test_delayed_event_cut_by_missing_data_still_has_a_partner_interval():
+    event = run(use(PLASMA), orbits={**ORBITS, "A": holed(ORBITS["A"], 168, 190)}).events[0]
+    assert event.attributes["truncated"] is True
+    assert day_of(event.attributes["partner_stop"]) == pytest.approx(168, abs=0.02)
+
+
+@pytest.mark.parametrize("today, predicted", [(169, True), (170, False), (400, False)])
+def test_event_ending_after_the_day_of_the_search_is_predicted(today, predicted):
+    event, = run(now=START + timedelta(days=today, hours=6)).events  # stops on day 170, at 17:50
+    assert event.attributes["predicted"] is predicted
+
+
+def test_failed_partner_is_reported_and_others_are_searched():
+    result = run(partners=("B", "A"), orbits={**ORBITS, "B": broken("B")})
+    assert result.events == run().events
+    assert result.failed == ("B",)
+    assert any("B" in w and "server is down" in w for w in result.warnings)
+
+
+def test_failed_reference_or_every_partner_raises():
+    with pytest.raises(OrbitError, match="R"):
+        run(partners=("A", "B"), orbits={**ORBITS, "R": broken("R")})
+    with pytest.raises(OrbitError, match="A"):
+        run(orbits={**ORBITS, "A": broken("A")})
+
+
+def test_all_needs_every_partner():
+    with pytest.raises(OrbitError, match="B"):
+        run(partners=("A", "B"), match="all", orbits={**ORBITS, "B": broken("B")})
+
+
+def test_no_orbit_at_all_warns():
+    result = run(orbits={**ORBITS, "R": holed(ORBITS["R"], -1, 1000)})
+    assert result.events == ()
+    assert result.warnings == ("R: no orbit from 2024-01-01 to 2024-10-27",)
+
+
+def test_missing_stretch_is_reported_once():
+    result = run(use(), use(PLASMA), orbits={**ORBITS, "A": holed(ORBITS["A"], 50, 60)})
+    assert result.warnings == ("A: no orbit from 2024-02-20 to 2024-02-29",)
+
+
+def test_complete_orbits_give_no_warning():
+    assert run(use(), use(PLASMA), use(PARKER)).warnings == ()
+
+
+@pytest.mark.parametrize("bad, named", [
+    ({"id": "sciqlop_conjunctions.nope"}, "nope"), (use(PLASMA, wnid_speed=3), "wnid_speed"),
+    (use(PLASMA, wind_speed=-1), "wind_speed")])
+def test_bad_search_is_refused_before_any_orbit(bad, named):
+    def untouched(body):
+        raise AssertionError("asked for an orbit")
+
+    with pytest.raises(InvalidSearch, match=named):
+        find(search(bad), CONDITIONS, untouched)
+
+
+def _my_condition(id, evaluate, limit=Limit(max=5)):
+    return Condition(id=id, label="", description="", quantity="Angle", unit="deg", default_limit=limit, evaluate=evaluate)
+
+
+def _with(*extra):
+    return {**CONDITIONS, **{c.id: c for c in extra}}
+
+
+def test_condition_of_another_plugin():
+    mine = _my_condition("other.my_angle", CONDITIONS[RADIAL].evaluate)
+    event, = run({"id": "other.my_angle"}, conditions=_with(mine)).events
+    assert "my_angle_closest" in event.attributes
+    assert day_of(event.start) == pytest.approx(165.194, abs=0.01)
+
+
+def _raises(reference, partner, times, params):
+    raise ZeroDivisionError("oops")
+
+
+@pytest.mark.parametrize("evaluate, said", [
+    (_raises, "oops"), (lambda r, p, t, _: Evaluation(np.ones((len(t), 2))), "shape"),
+    (lambda r, p, t, _: Evaluation(np.ones(len(t)), np.ones(3)), "shape"), (lambda r, p, t, _: None, "NoneType")])
+def test_broken_condition_is_named(evaluate, said):
+    mine = _my_condition("other.broken", evaluate)
+    with pytest.raises(ConjunctionError, match=f"other.broken.*{said}"):
+        run({"id": "other.broken"}, conditions=_with(mine))
+
+
+def test_two_conditions_with_the_same_short_name_keep_both_values():
+    mine = _my_condition("other.radial_alignment", CONDITIONS[RADIAL].evaluate)
+    event, = run(use(), {"id": "other.radial_alignment"}, conditions=_with(mine)).events
+    assert {"sciqlop_conjunctions_radial_alignment_closest", "other_radial_alignment_closest"} <= set(event.attributes)
+
+
+def test_two_delayed_conditions_keep_both_partner_intervals():
+    mine = _my_condition("other.late", lambda r, p, t, _: Evaluation(np.zeros(len(t)), t + 60))
+    event, = run(use(PLASMA), {"id": "other.late"}, conditions=_with(mine)).events
+    assert {"same_plasma_partner_start", "late_partner_start"} <= set(event.attributes)
+
+
+def test_ten_years_of_one_pair_stay_fast():
+    before = time.perf_counter()
+    assert len(run(days=3650).events) == 18
+    assert time.perf_counter() - before < 5
+
+
+def test_values_gives_each_number_against_time():
+    s = search(use(), use(PLASMA), partners=("A", "B"), days=10)
+    numbers = values(s, CONDITIONS, ORBITS.__getitem__)
+    assert {p: set(n) for p, n in numbers.items()} == {"A": {RADIAL, PLASMA}, "B": {RADIAL, PLASMA}}
+    times, angle = numbers["A"][RADIAL]
+    assert len(times) == 10 * 144 + 1 and times[0] == T0 and times[-1] == T0 + 10 * DAY
+    c = CONDITIONS[RADIAL]
+    np.testing.assert_array_equal(angle, c.evaluate(ORBITS["R"], ORBITS["A"], times, c.params()).value)

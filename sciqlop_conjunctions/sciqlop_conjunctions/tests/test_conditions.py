@@ -77,3 +77,15 @@ def test_builtin_ids_limits_and_units():
     assert [(c.id, c.default_limit.max, c.unit) for c in BUILTIN] == [
         ("sciqlop_conjunctions.radial_alignment", 5, "deg"), ("sciqlop_conjunctions.same_plasma", 5, "deg"),
         ("sciqlop_conjunctions.parker_connection", 5, "deg"), ("sciqlop_conjunctions.distance", 0.1, "AU")]
+
+
+def test_a_gap_only_hides_the_plasma_that_arrives_during_it():
+    def with_a_gap(times, frame):
+        positions = B(times, frame)
+        positions[(times >= 20 * DAY) & (times < 30 * DAY)] = np.nan
+        return positions
+
+    e = SAME_PLASMA.evaluate(A, with_a_gap, T, WindParams(wind_speed=400))
+    unknown = T[np.isnan(e.value)] / DAY
+    delay = 0.5 * AU_KM / 400 / DAY
+    assert (unknown.min(), unknown.max()) == pytest.approx((20 + delay, 30 + delay), abs=0.02)

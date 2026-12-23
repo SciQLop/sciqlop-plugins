@@ -33,14 +33,23 @@ def _rotate_z(positions: np.ndarray, angle: np.ndarray) -> np.ndarray:
     return np.stack([cos * x - sin * y, sin * x + cos * y, z], axis=-1)
 
 
+def _filled(times: np.ndarray, distance: np.ndarray) -> np.ndarray:
+    """Unknown distances guessed from their neighbours."""
+    known = np.isfinite(distance)
+    return np.interp(times, times[known], distance[known]) if known.any() else distance
+
+
 def _arrival_times(distance: np.ndarray, partner: OrbitLike, times: np.ndarray, speed: float) -> np.ndarray:
     """When the wind at `distance` at `times` is at the partner's distance; before `times` if it is closer to the Sun.
 
-    Fixed-point iteration: it converges because a spacecraft moves away from the Sun slower than the wind."""
+    Fixed-point iteration: it converges because a spacecraft moves away from the Sun slower than the wind.
+    A gap in the partner's orbit is guessed across, because an early iteration can fall in it when the arrival
+    doesn't. An arrival inside the gap has no position, so it still ends up unknown."""
     delay = np.zeros_like(times)
     change = np.full_like(times, np.inf)
     for _ in range(_MAX_ITERATIONS):
-        updated = (_norm(partner(times + delay, FRAME)) - distance) / speed
+        asked = times + delay
+        updated = (_filled(asked, _norm(partner(asked, FRAME))) - distance) / speed
         change, delay = np.abs(updated - delay), updated
         if not np.any(change > _DELAY_TOLERANCE):
             break
