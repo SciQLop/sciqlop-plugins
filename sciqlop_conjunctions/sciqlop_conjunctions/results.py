@@ -17,17 +17,18 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QLabel
 from . import catalog, plot_panels
 from .background import Task
 from .examples import Example
+from .footpoints import feet
 from .map import MapView
 from .model import Condition, Event, Search, SearchResult
 from .places import places, wind
-from .presentation import (Cell, about, as_text, as_tooltip, closest_approaches, columns, default_name, explain, moments, picks, rows,
-                           search_text, separations, summary)
+from .presentation import (Cell, about, as_text, as_tooltip, closest_approaches, columns, default_name, explain, field_lines, limit_title,
+                           moments, picks, rows, search_text, separations, summary)
 from .timeline import Timeline
 
 log = logging.getLogger(__name__)
 
 _SORT_KEY = Qt.UserRole + 1
-_CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ea580c", "#9333ea", "#0891b2", "#ca8a04", "#db2777")]
+_CURVES = [QColor(c) for c in ("#3b82f6", "#16a34a", "#ca8a04", "#9333ea", "#0891b2", "#c026d3", "#65a30d")]
 _LIMIT, _EVENT, _SELECTED = QColor("#dc2626"), QColor(59, 130, 246, 22), QColor(59, 130, 246, 70)
 _WARNING = QColor("#ef4444")
 _UNTICKED = "QTableView::indicator:unchecked { width: 12px; height: 12px; border: 1px solid palette(text); border-radius: 3px; }"
@@ -35,6 +36,7 @@ _MOST_MARKED = 200  # simplify: beyond, no event is marked; one drawn item each 
 _TITLE_WIDTH = 13
 _AROUND_TITLE = 40  # px, for the margins and the arrow of the sorted column
 _HOUR = 3600.0
+_MOST_SIDE_BY_SIDE = 4
 _PLOT_HEIGHT = 170  # below that, the axis labels leave no room for the curve
 
 
@@ -133,11 +135,12 @@ class _Plot(QWidget):
         self.plot.y_axis().set_label(f"{condition.quantity} ({condition.unit})" if condition.unit else condition.quantity)
         for i, (partner, numbers) in enumerate(self._numbers.items()):
             self.plot.line(self._times, numbers, [partner], [_CURVES[i % len(_CURVES)]])
+        self.plot.legend().set_columns(min(len(self._numbers), _MOST_SIDE_BY_SIDE))
         self._limits = [self.plot.horizontal_line(b, color=_LIMIT) for b in self._bounds]
         self.spans = [self._span(event) for event in events] if len(events) <= _MOST_MARKED else []
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel(condition.label))
+        layout.addWidget(QLabel(limit_title(condition, limit)))
         layout.addWidget(self.plot, 1)
 
     def _span(self, event: Event):
@@ -343,7 +346,7 @@ class ResultsView(QWidget):
         self.plot_data = QPushButton("Plot the data")
         self.plot_data.setToolTip("Magnetic field, speed and density of the solar wind at each spacecraft, in a new plot panel. "
                                   "A partner that sees the event later or earlier is shifted to the time of the reference. "
-                                  "Vectors are blue (R or X), orange (T or Y) and green (N or Z)")
+                                  "Vectors are blue (R or X), orange (T or Y) and green (N or Z), and their length is grey")
         self.plot_data.clicked.connect(self._plot_data)
         self.show_in_plot = QPushButton("Show in a plot panel")
         self.show_in_plot.setToolTip("Sets the time range of a plot panel to the selected event")
@@ -457,7 +460,8 @@ class ResultsView(QWidget):
             self.map.show_places(seen, wind(self.result.search, event), curve_colors(self.result))
 
     def _told(self, event: Event) -> str:
-        return f"{about(event)} {separations(places(self.result.search, event))}".strip()
+        search = self.result.search
+        return " ".join(filter(None, (about(event), separations(places(search, event)), field_lines(list(feet(search, event).values())))))
 
     def _plot_data(self) -> None:
         event = self.selected()

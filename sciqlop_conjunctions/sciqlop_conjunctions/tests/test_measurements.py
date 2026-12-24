@@ -6,7 +6,7 @@ import pytest
 
 from sciqlop_conjunctions import engine
 from sciqlop_conjunctions.conditions import BUILTIN
-from sciqlop_conjunctions.measurements import fetch_speed, with_measured_wind
+from sciqlop_conjunctions.measurements import fetch_field, fetch_speed, with_measured_wind
 from sciqlop_conjunctions.model import Search
 from sciqlop_conjunctions.orbits import AU_KM, CircularOrbit
 
@@ -14,6 +14,13 @@ T0 = datetime(2024, 1, 1, tzinfo=timezone.utc).timestamp()
 DAY = 86400.0
 ORBITS = {"Earth": CircularOrbit(1, 0, T0), "Solar Orbiter": CircularOrbit(0.5, 1, T0),
           "Parker Solar Probe": CircularOrbit(0.72, 5.4, T0), "JUICE": CircularOrbit(0.6, 2, T0)}
+
+
+def downloaded(times, values):
+    """What Speasy gives, without fill values."""
+    data = SimpleNamespace(time=times, values=values)
+    data.replace_fillval_by_nan = lambda inplace, convert_to_float: data
+    return data
 
 
 def find(condition="radial_alignment", partners=("Solar Orbiter",), stop="2024-12-01", **kwargs):
@@ -105,7 +112,7 @@ def test_speasy_answers_are_cleaned(monkeypatch):
     import speasy
     times = np.array(["2024-01-01T00", "2024-01-01T01", "2024-01-01T02"], dtype="datetime64[ns]")
     values = np.array([[400.0], [-1e31], [np.nan]])
-    monkeypatch.setattr(speasy, "get_data", lambda *a, **k: SimpleNamespace(time=times, values=values, unit="km/s"))
+    monkeypatch.setattr(speasy, "get_data", lambda *a, **k: downloaded(times, values))
     got_times, speeds = fetch_speed("Earth", T0, T0 + 7200)
     assert got_times.tolist() == [T0, T0 + 3600, T0 + 7200]
     np.testing.assert_array_equal(speeds, [400, np.nan, np.nan])
@@ -272,7 +279,7 @@ def test_instrument_data_becomes_hourly_speeds(monkeypatch):
     times = np.array(["2024-01-01T00:10", "2024-01-01T00:20", "2024-01-01T00:30", "2024-01-01T02:10"], dtype="datetime64[ns]")
     values = np.array([[300.0, 40, 0], [-1e31] * 3, [-300.0, 40, 0], [400.0, 0, 0]])
     asked = []
-    monkeypatch.setattr(speasy, "get_data", lambda product, *a, **k: asked.append(product) or SimpleNamespace(time=times, values=values))
+    monkeypatch.setattr(speasy, "get_data", lambda product, *a, **k: asked.append(product) or downloaded(times, values))
     got_times, speeds = fetch_backup("Parker Solar Probe", T0, T0 + 3 * 3600)
     assert asked == ["cda/PSP_SWP_SPI_SF00_L3_MOM/VEL_RTN_SUN"]
     assert got_times.tolist() == [T0 + 1800, T0 + 2.5 * 3600]
@@ -320,3 +327,11 @@ def test_hourly_medians_of_a_long_event_are_quick():
     hours, speeds = _hourly(times, np.where(times < T0 + 3600, 300.0, 400.0))
     assert time.perf_counter() - before < 0.5
     assert len(hours) == 120 * 24 and speeds[0] == 300 and (speeds[1:] == 400).all()
+
+
+def test_undeclared_fill_values_of_a_field_are_not_measurements(monkeypatch):
+    import speasy
+    times = np.array(["2020-09-27", "2020-09-28"], dtype="datetime64[ns]")
+    monkeypatch.setattr(speasy, "get_data", lambda *a, **k: downloaded(times, np.array([[1.0, 2.0, 2.0], [-1e30, 1.0, 1.0]])))
+    _, field = fetch_field("STA_L2_MAGPLASMA_1M/BFIELDRTN", 0.0, 1.0)
+    assert list(field[0]) == [1, 2, 2] and np.isnan(field[1, 0]) and field[1, 1] == 1

@@ -2,14 +2,18 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Optional
 
+import numpy as np
+
+from .measurements import Samples, fetch_field
 from .places import Place
 
 Covers = Callable[[str, float, float], bool]
 """(product, start, stop) -> whether it may have data then."""
 
 UNITS = {"B": "nT", "V": "km/s", "N": "cm⁻³"}
+_VELOCITIES = {"PSP_SWP_SPI_SF00_L3_MOM/VEL_RTN_SUN", "SOLO_L2_SWA-PAS-GRND-MOM/V_RTN"}  # the others only have the speed
 _NAMES = {"B": "magnetic field", "V": "speed", "N": "density"}
 
 
@@ -33,10 +37,23 @@ class Row:
         return UNITS[self.quantity]
 
     @property
+    def frame(self) -> str:
+        return "GSE" if "GSE" in self.products[0] else "RTN"
+
+    @property
+    def vector(self) -> bool:
+        return self.quantity == "B" or self.products[0] in _VELOCITIES
+
+    @property
     def label(self) -> str:
         """Says the frame of the field: X and Y of GSE are opposite to R and T."""
-        frame = "GSE" if "GSE" in self.products[0] else "RTN"
-        return f"{self.quantity} {frame}" if self.quantity == "B" else self.quantity
+        return f"{self.quantity} {self.frame}" if self.quantity == "B" else self.quantity
+
+    @property
+    def labels(self) -> list[str]:
+        """Of what is drawn: a vector has its length, then its components."""
+        axes = "XYZ" if self.frame == "GSE" else "RTN"
+        return [f"|{self.quantity}|", *(f"{self.quantity}_{axis}" for axis in axes)] if self.vector else [self.quantity]
 
 
 def _from(dataset: str, *variables: str, within: float = float("inf")) -> Source:
@@ -99,3 +116,13 @@ def unknown(seen: list[Place], rows: list[Row]) -> list[str]:
     lacking = {place.body: missing(place.body) for place in seen}
     return [f"{'solar wind data' if len(names) == len(_NAMES) else ' and '.join(names)} for {body}"
             for body, names in lacking.items() if names]
+
+
+def data(row: Row, start: float, stop: float, fetch: Callable[[str, float, float], Optional[Samples]] = fetch_field) -> Optional[Samples]:
+    """What the spacecraft measured when it saw the event, at the times of the reference; a column per label of the row."""
+    found = [fetch(product, start + row.delay, stop + row.delay) for product in row.products]
+    if any(samples is None for samples in found):
+        return None
+    components = np.hstack([values for _, values in found])
+    length = [np.linalg.norm(components, axis=1, keepdims=True)] if row.vector else []
+    return found[0][0] - row.delay, np.hstack([*length, components])

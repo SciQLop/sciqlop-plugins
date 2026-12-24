@@ -145,7 +145,7 @@ def partner_sun_distance(reference: OrbitLike, partner: OrbitLike, times: np.nda
 RADIAL_ALIGNMENT = Condition(
     id="sciqlop_conjunctions.radial_alignment", label="Radially aligned",
     description="Same direction seen from the Sun, latitude included. Published lists often compare longitudes only: "
-                "that is Similar longitude. For opposite sides, ask for at least 170 degrees.",
+                "that is Similar longitude. For opposite sides, ask for at least 170 degrees; for quadrature, from 85 to 95.",
     quantity="Angle", unit="deg", default_limit=Limit(max=10), evaluate=radial_alignment)
 
 SAME_PLASMA = Condition(

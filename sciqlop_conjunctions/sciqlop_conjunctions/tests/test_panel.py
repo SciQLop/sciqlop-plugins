@@ -506,7 +506,19 @@ def test_each_curve_says_which_condition_it_is(qtbot, panel):
     panel.form.add_condition("sciqlop_conjunctions.parker_connection")
     search(qtbot, panel)
     shown = {label.text() for label in panel.results.curves.findChildren(QLabel)}
-    assert {box.condition.label for box in panel.form.conditions} <= shown
+    assert {"Radially aligned: angle at most 10 deg (red line)", "Magnetically connected: angle at most 5 deg (red line)"} <= shown
+
+
+def test_no_curve_looks_like_the_limit():
+    from sciqlop_conjunctions.results import _CURVES, _LIMIT
+    hues = [abs((color.hue() - _LIMIT.hue() + 180) % 360 - 180) for color in _CURVES]
+    assert min(hues) >= 30
+
+
+def test_the_names_of_the_curves_are_side_by_side_to_hide_less(qtbot, panel):
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"))
+    search(qtbot, panel)
+    assert panel.results.curves.plots[0].legend().columns() == 2
 
 
 def test_the_keyboard_stays_on_the_button_after_a_search(qtbot, panel, api):

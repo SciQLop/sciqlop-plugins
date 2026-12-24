@@ -1,13 +1,15 @@
 """What is plotted of an event, and how it gets into a plot panel."""
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from sciqlop_conjunctions import plot_panels
 from sciqlop_conjunctions.model import ConjunctionError
 from sciqlop_conjunctions.places import Place
-from sciqlop_conjunctions.quicklook import PRODUCTS, quicklook, unknown
+from sciqlop_conjunctions.quicklook import PRODUCTS, UNITS, Row, data, quicklook, unknown
 
 T = datetime(2022, 3, 8, tzinfo=timezone.utc).timestamp()
 DAY = 86400.0
@@ -95,23 +97,19 @@ class FakePanel:
     zoom_limit_seconds = 86400.0
 
     def __init__(self, name):
-        self.unfolded = []
-        self.name, self.plots, self.drawn, self.colors, self.layers = name, [], [], {}, []
+        self.name, self.plots, self.graphs, self.unfolded, self.layers = name, [], [], [], []
 
     def add_layer(self, marks, scope):
         assert self.plots and scope == "panel"
         self.layers.append(marks)
 
-    def plot_product(self, product, plot_index=-1, colors=None, **options):
-        """A graph has no color to set until its data is there: what is returned can't take one."""
-        if plot_index == -1:
-            self.plots.append(FakePlot())
-        self.drawn.append((product, plot_index, options))
-        self.colors[product[-1]] = colors and [c.name() for c in colors]
-        return self.plots[plot_index], self.graph(product[-1])
+    def plot_function(self, f, name, labels, colors):
+        self.plots.append(FakePlot())
+        self.graphs.append(SimpleNamespace(data=f, name=name, labels=labels, colors=[c.name() for c in colors]))
+        return self.plots[-1], self.graph(name)
 
-    def graph(self, product):
-        return SimpleNamespace(_impl=SimpleNamespace(set_legend_expanded=lambda on: self.unfolded.append((product, on))))
+    def graph(self, name):
+        return SimpleNamespace(_impl=SimpleNamespace(set_legend_expanded=lambda on: self.unfolded.append((name, on))))
 
 
 @pytest.fixture
@@ -121,9 +119,7 @@ def panels(qapp, monkeypatch):
     monkeypatch.setattr(plot_panels, "_opened", {})
     monkeypatch.setattr(plot_panels, "names", lambda: [p.name for p in made])
     monkeypatch.setattr(plot, "create_plot_panel", lambda name=None: made.append(FakePanel(name)) or made[-1])
-    monkeypatch.setattr(plot_panels, "_paths", lambda products: {p: ["speasy", "cda", p] for p in products})
     monkeypatch.setattr(plot_panels, "_covers", everything)
-    monkeypatch.setattr(plot_panels, "_loaded", lambda paths: True)
     return made
 
 
@@ -133,35 +129,58 @@ def test_the_rows_become_plots_with_the_names_on_the_axes(panels):
     panel, = panels
     assert panel.name == "Earth - Solar Orbiter" and missing == ["solar wind data for JUICE"]
     assert [p.label for p in panel.plots[:2]] == [("y", "Earth\nB GSE", "nT"), ("y", "Solar Orbiter\nB RTN", "nT")]
-    earth = [d for d in panel.drawn if "BX_GSE" in d[0][2] or "BY_GSE" in d[0][2]]
-    assert [index for _, index, _ in earth] == [-1, 0]
-    assert all(options == ({"time_offset": DAY} if "SOLO" in path[2] else {}) for path, _, options in panel.drawn)
+    assert [g.name for g in panel.graphs[:2]] == ["B GSE", "B RTN, 24.0 h later"]
     assert panel.plots[2].label[1] == "Earth\nV"
     (event,), = (marks(0.0, 1.0) for marks in panel.layers)
     assert (event.start, event.stop) == (T, T + 2 * DAY)
     assert panel.time_range.start() < T and panel.zoom_limit_seconds > 2 * DAY
 
 
-def test_components_drawn_one_by_one_have_the_colors_of_a_vector(panels):
-    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + 90 * DAY))
-    plot_panels.show_data("x", [place("Earth"), place("Stereo-A")], start, stop)
-    panel, = panels
-    components = [[panel.colors[f"{s}_COHO1HR_MERGED_MAG_PLASMA/{c}"] for c in ("BR", "BT", "BN")] for s in ("OMNI", "STA")]
-    assert components == [[["#1f77b4"], ["#ff7f0e"], ["#2ca02c"]]] * 2
-    assert panel.colors["OMNI_COHO1HR_MERGED_MAG_PLASMA/V"] is None
+def test_a_vector_is_drawn_with_its_length(panels):
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
+    plot_panels.show_data("x", [place("Earth"), place("Solar Orbiter", 0.5)], start, stop)
+    earth, solo, flow, velocity, density, _ = panels[0].graphs
+    assert earth.labels == ["|B|", "B_X", "B_Y", "B_Z"] and solo.labels == ["|B|", "B_R", "B_T", "B_N"]
+    assert velocity.labels == ["|V|", "V_R", "V_T", "V_N"] and flow.labels == ["V"] and density.labels == ["N"]
+    assert solo.colors == ["#7f7f7f", "#1f77b4", "#ff7f0e", "#2ca02c"] and density.colors == ["#1f77b4"]
 
 
 def test_the_legend_of_a_vector_tells_which_color_is_which_component(panels):
     start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
     plot_panels.show_data("x", [place("Solar Orbiter", 0.5)], start, stop)
-    assert ("SOLO_L2_MAG-RTN-NORMAL-1-MINUTE/B_RTN", True) in panels[0].unfolded
+    assert ("B RTN", True) in panels[0].unfolded
 
 
 def test_a_sciqlopplots_that_cannot_unfold_a_legend_still_plots(panels, monkeypatch):
-    monkeypatch.setattr(FakePanel, "graph", lambda self, product: SimpleNamespace(_impl=object()))
+    monkeypatch.setattr(FakePanel, "graph", lambda self, name: SimpleNamespace(_impl=object()))
     start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
     plot_panels.show_data("x", [place("Solar Orbiter", 0.5)], start, stop)
     assert panels[0].plots
+
+
+def test_the_data_is_the_one_when_the_partner_sees_the_event():
+    field = quicklook([place("Earth"), place("Solar Orbiter", 0.5, DAY)], T, T + DAY, everything)[1]
+    asked = []
+
+    def fetch(product, start, stop):
+        asked.append((product, start, stop))
+        return np.array([start, stop]), np.array([[3.0, 4.0, 0.0], [np.nan, 1.0, 1.0]])
+    times, values = data(field, T, T + 100, fetch)
+    assert asked == [("SOLO_L2_MAG-RTN-NORMAL-1-MINUTE/B_RTN", T + DAY, T + DAY + 100)] and list(times) == [T, T + 100]
+    assert list(values[0]) == [5, 3, 4, 0] and np.isnan(values[1, 0]) and values[1, 2] == 1
+
+
+def test_components_in_several_products_make_one_vector():
+    field = quicklook([place("Earth")], T, T + DAY, everything)[0]
+    found = {"BX_GSE": 1.0, "BY_GSE": 2.0, "BZ_GSE": -2.0}
+    times, values = data(field, T, T + 100, lambda product, *_: (np.array([T]), np.array([[found[product.split("/")[1]]]])))
+    assert values.tolist() == [[3, 1, 2, -2]]
+    assert data(field, T, T + 100, lambda product, *_: None if "BY" in product else (np.array([T]), np.array([[1.0]]))) is None
+
+
+def test_a_scalar_is_drawn_as_it_is():
+    density = quicklook([place("Earth")], T, T + DAY, everything)[2]
+    assert data(density, T, T + 100, lambda *_: (np.array([T]), np.array([[7.0]])))[1].tolist() == [[7]]
 
 
 def test_quantities_that_end_before_the_others_are_named():
@@ -184,28 +203,6 @@ def test_nothing_to_plot_opens_no_panel(panels):
     assert plot_panels.show_data("x", [place("JUICE")], start, stop) == ["solar wind data for JUICE"] and panels == []
 
 
-def test_no_empty_panel_is_left_while_sciqlop_loads_its_products(panels, monkeypatch):
-    monkeypatch.setattr(plot_panels, "_loaded", lambda paths: False)
-    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
-    with pytest.raises(ConjunctionError, match="still loading"):
-        plot_panels.show_data("x", [place("Earth")], start, stop)
-    assert panels == []
-
-
-def test_products_are_loaded_once_all_are_in_the_tree(qapp):
-    assert not plot_panels._loaded([["speasy", "cda", "nothing"]]) and plot_panels._loaded([])
-
-
-def test_paths_are_those_of_the_products_tree(monkeypatch):
-    import speasy
-    from speasy.core.inventory.indexes import ParameterIndex, SpeasyIndex
-    parameter = ParameterIndex(name="B", provider="cda", uid="SET/B", meta={"name": "B"})
-    dataset = SpeasyIndex(name="SET", provider="cda", uid="SET", meta={"b": parameter})
-    tree = SimpleNamespace(cda=SpeasyIndex(name="cda", provider="cda", uid="cda", meta={"Mission": SimpleNamespace(SET=dataset)}))
-    monkeypatch.setattr(speasy.inventories, "tree", tree)
-    assert plot_panels._paths({"SET/B"}) == {"SET/B": ["speasy", "cda", "Mission", "SET", "B"]}
-
-
 def test_a_product_covers_the_times_of_its_archive(monkeypatch):
     import speasy
     index = SimpleNamespace(start_date="2022-01-01T00:00:00Z", stop_date="2022-06-01T00:00:00.500Z")
@@ -221,4 +218,19 @@ def test_every_product_exists():
     known = speasy.inventories.flat_inventories.cda.parameters
     wanted = {p for sources in PRODUCTS.values() for its in sources.values() for s in its for p in s.products}
     assert [p for p in wanted if p not in known] == []
-    assert set(plot_panels._paths(wanted)) == wanted
+
+
+_MEASURED_ON = {"Stereo-B": "2010-09-27", "Helios1": "1976-03-01", "Helios2": "1976-03-01", "ULYSSES": "2000-09-27", "Voyager_1": "1979-01-01",
+                "Voyager_2": "1979-01-01", "Pioneer10": "1975-01-01", "Pioneer11": "1975-01-01", "Solar Orbiter": "2022-03-08"}
+
+
+@pytest.mark.live
+def test_real_products_have_the_components_expected_and_no_fill_value():
+    """Stereo-A has fill values that its files do not declare."""
+    def check(row):
+        start = datetime.fromisoformat(_MEASURED_ON.get(row.body, "2020-09-27")).replace(tzinfo=timezone.utc).timestamp()
+        found = data(row, start, start + DAY)
+        return row, found is not None and (found[1].shape[1] == len(row.labels) and not np.nanmax(np.abs(found[1]), initial=0) > 1e4)
+    every = [Row(body, quantity, s.products, 0.0) for body, its in PRODUCTS.items() for quantity in UNITS for s in its[quantity]]
+    with ThreadPoolExecutor(6) as pool:
+        assert [row for row, good in pool.map(check, every) if not good] == []

@@ -39,13 +39,20 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 2. Choose the period and the conditions. An event is found when all the conditions hold.
    *Only during* keeps the conjunctions that overlap an event of one of your catalogs, for example a list of CMEs.
 3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue. A map seen from above
-   the Sun shows where the spacecraft are, with their Parker spirals.
-4. *Plot the data* opens a panel with the magnetic field, speed and density of the solar wind at each spacecraft. A partner that sees
+   the Sun shows where the spacecraft are, with their Parker spirals. The sentence above the curve says how far apart they are, and
+   the Carrington longitude and rotation where each field line leaves the Sun, to look for its source on a synoptic map.
+   With several events, a timeline shows them over the whole period.
+4. *Plot the data* opens a panel with the magnetic field, speed and density of the solar wind at each spacecraft. The length of a
+   vector, such as |B|, is in grey. A partner that sees
    the plasma days later is shifted by that time, so the two can be compared. The event is in blue. Rows are
    empty when the instrument was off, and events over 30 days are drawn from hourly data. Near the Earth the field may be in GSE, whose
    X and Y are opposite to R and T: the axis says so.
    *Show in a plot panel* sets the time range of one of your own plots instead.
-5. Untick the events you do not want, name the catalog and save it. *Recent searches* brings a search back, also after a restart.
+5. Untick the events you do not want, name the catalog and save it. *Tick only* keeps those of one partner, or those that hold with
+   the measured wind.
+
+*Recent searches* brings a search back, also after a restart. *Open a catalog* brings back a catalog that was saved here, by you or
+by a colleague: its events as they are now, the search, the curves and the map.
 
 **From a notebook**:
 
@@ -59,6 +66,7 @@ result = c.find(search)
 result.save()          # a catalog named after the search
 c.values(search)       # the angles against time, to see why an event was found
 c.bodies()             # what can be searched, and when
+c.load("Catalogs (cocat-rs)//JUICE alignments")   # a saved catalog, with its search and its curves
 ```
 
 `c.conditions()` lists the conditions with their parameters. To add yours, give a function that returns one number
@@ -92,6 +100,9 @@ Limits to know:
   and the angle it gives. No event is removed: the table says when the measured wind does not agree. It is one median speed per
   event, so be careful with long events.
   Parker Solar Probe often has no hourly speed near perihelion: its SPAN-i instrument is used for these events, and the table says so.
+- The foot of a field line assumes that the wind kept the same speed since the Sun, so expect an error of about 10 degrees. The
+  speed is the measured one if you asked for it, or else the one of the search, or 400 km/s. For the same plasma, it is the speed
+  that goes from one spacecraft to the other. Catalogs have it all: `reference_footpoint_carrington_longitude_deg` and so on.
 
 Dependencies: `speasy`
 

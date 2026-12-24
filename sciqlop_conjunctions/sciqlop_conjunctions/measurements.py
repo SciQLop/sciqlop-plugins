@@ -47,6 +47,8 @@ _PIECE = 10 * 86400.0
 """Of a download with a point every few seconds, between two looks at the cancel button."""
 _FASTEST = 1e5
 """km/s: anything above is a fill value."""
+_STRONGEST = 1e20
+"""Anything above is a fill value: Stereo-A has -1e30 where its files say it would be -1e31."""
 
 Samples = tuple[np.ndarray, np.ndarray]
 FetchSpeed = Callable[[str, float, float], Optional[Samples]]
@@ -61,8 +63,18 @@ def _from_cdaweb(product: str, start: float, stop: float) -> Optional[Samples]:
     data = speasy.get_data(f"cda/{product}", *(datetime.fromtimestamp(t, tz=timezone.utc) for t in (start, stop)))
     if data is None or len(data.time) == 0:
         return None
-    values = np.asarray(data.values, dtype=np.float64).reshape(len(data.time), -1)
+    known = data.replace_fillval_by_nan(inplace=False, convert_to_float=True)
+    values = np.asarray(known.values, dtype=np.float64).reshape(len(data.time), -1)
     return data.time.astype("datetime64[ns]").astype("int64") / 1e9, values
+
+
+def fetch_field(product: str, start: float, stop: float) -> Optional[Samples]:
+    """Epoch seconds and components, NaN where not measured."""
+    field = _from_cdaweb(product, start, stop)
+    if field is None:
+        return None
+    times, values = field
+    return times, np.where(np.abs(values) < _STRONGEST, values, np.nan)
 
 
 def fetch_speed(body: str, start: float, stop: float) -> Optional[Samples]:

@@ -130,3 +130,10 @@ to images and looked at.
   period is at most 200 years long.
 - **Legends** of the plotted data are unfolded, so each component has its name and color. This needs a SciQLopPlots with
   `set_legend_expanded`; with an older one the legend stays folded, and a click unfolds it.
+- **Foot of the field lines.** The sentence about an event gives the Carrington longitude, latitude and rotation where each field
+  line leaves the Sun, and the wind speed this assumes. It is saved with the event (`footpoints.py`). For the same plasma, the speed
+  is the one that takes it from the reference to the partner: with another one, a single parcel would have two origins.
+- **Plot the data draws values, no longer products of SciQLop.** The one-minute files of Stereo-A and B have fill values that they do not
+  declare (-1e30), and the axis went down to it. The rows also show the length of vectors, |B| and |V|. In exchange, such a panel cannot be
+  kept as a SciQLop template.
+- **Curves.** The title gives the limit and says it is the red line, no curve is close to red, and names are side by side.

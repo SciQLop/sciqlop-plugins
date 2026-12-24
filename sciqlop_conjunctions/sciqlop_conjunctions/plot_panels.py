@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Iterable, Optional
+from functools import partial
+from typing import Optional
 
 from .model import ConjunctionError
 from .orbits import epoch
 from .places import Place
-from .quicklook import Row, quicklook, unknown
+from .presentation import duration
+from .quicklook import Row, data, quicklook, unknown
 
 _MARGIN = 0.15  # of the event, on each side
-_COMPONENTS = ("#1f77b4", "#ff7f0e", "#2ca02c")  # as SciQLop draws a vector
+_VECTOR = ("#7f7f7f", "#1f77b4", "#ff7f0e", "#2ca02c")  # its length, then its components as SciQLop draws them
 _EVENT = "#223b82f6"  # a light blue, as in the results
 _opened: dict[tuple, tuple[str, list[str]]] = {}
 """The panel of each event plotted so far, and what is not known of it."""
@@ -47,36 +49,6 @@ def _covers(product: str, start: float, stop: float) -> bool:
     return index is not None and epoch(index.start_date) <= stop and epoch(index.stop_date) >= start
 
 
-def _paths(products: Iterable[str]) -> dict[str, list[str]]:
-    """Where products of CDAWeb are in SciQLop's products tree, which has the names of Speasy's."""
-    import speasy
-    from speasy.core.inventory.indexes import ParameterIndex
-    wanted, found = set(products), {}
-
-    def explore(node, path: list[str]) -> None:
-        for key, child in vars(node).items():
-            where = [*path, getattr(child, "name", key)]
-            if isinstance(child, ParameterIndex):
-                if child.spz_uid() in wanted:
-                    found[child.spz_uid()] = where
-            elif hasattr(child, "__dict__"):
-                explore(child, where)
-    explore(speasy.inventories.tree.cda, ["speasy", "cda"])
-    return found
-
-
-def _loaded(paths: Iterable[list[str]]) -> bool:
-    """SciQLop fills its products tree in the background after it starts."""
-    from SciQLopPlots import ProductsModel
-    return all(ProductsModel.node(path) is not None for path in paths)
-
-
-def _colors(row: Row) -> list[dict]:
-    """Of components drawn one by one: SciQLop would give theirs in the order the data arrives."""
-    from PySide6.QtGui import QColor
-    return [{"colors": [QColor(color)]} for color in _COMPONENTS] if len(row.products) > 1 else [{}]
-
-
 def _unfold_legend(graph) -> None:
     """To show the name and color of each component. SciQLop does not wrap it, and SciQLopPlots up to 0.53 lacks it."""
     unfold = getattr(graph._impl, "set_legend_expanded", None)
@@ -84,13 +56,15 @@ def _unfold_legend(graph) -> None:
         unfold(True)
 
 
-def _add(panel, row: Row, paths: dict[str, list[str]]) -> None:
-    shift = {"time_offset": row.delay} if row.delay else {}
-    (first, look), *others = zip((paths[p] for p in row.products), _colors(row))
-    plot, graph = panel.plot_product(first, **shift, **look)
-    index = len(panel.plots) - 1
-    for path, look in others:
-        panel.plot_product(path, plot_index=index, **shift, **look)
+def _name(row: Row) -> str:
+    return f"{row.label}, {duration(abs(row.delay))} {'later' if row.delay > 0 else 'earlier'}" if row.delay else row.label
+
+
+def _add(panel, row: Row) -> None:
+    """Drawn from values rather than as a product of SciQLop, which would keep the fill values that some files do not declare."""
+    from PySide6.QtGui import QColor
+    plot, graph = panel.plot_function(partial(data, row), name=_name(row), labels=row.labels,
+                                      colors=[QColor(c) for c in (_VECTOR if row.vector else _VECTOR[1:2])])
     _unfold_legend(graph)
     plot.set_axis_label("y", f"{_SHORT.get(row.body, row.body)}\n{row.label}", row.unit)
 
@@ -133,12 +107,9 @@ def _plot(name: str, seen: list[Place], start: datetime, stop: datetime) -> tupl
     rows = quicklook(seen, start.timestamp(), stop.timestamp(), _covers)
     if not rows:
         return None, unknown(seen, rows)
-    paths = _paths(p for row in rows for p in row.products)
-    if not _loaded(paths.values()):
-        raise ConjunctionError("SciQLop is still loading its products, try again in a moment")
     panel = plot.create_plot_panel(name)
     _show_time(panel, start, stop)
     for row in rows:
-        _add(panel, row, paths)
+        _add(panel, row)
     _mark(panel, start, stop)
     return panel.name, unknown(seen, rows)

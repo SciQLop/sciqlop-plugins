@@ -17,6 +17,7 @@ from .orbits import AU_KM
 _DAY = 86400.0
 _J2000 = 946728000.0
 _USUAL_SPEED = 400.0
+MOST_WOUND = 20.0  # au: beyond, the field lines turn too many times to be followed
 _SUN_NODE, _SUN_TILT = 75.76, np.radians(7.25)  # of the Sun's equator on the ecliptic of J2000
 _PRECESSION = 3.82e-5  # degrees a day
 
@@ -84,13 +85,18 @@ def with_places(result: SearchResult, orbits: Orbits) -> SearchResult:
     return replace(result, events=tuple(replace(e, attributes=e.attributes | f) for e, f in zip(result.events, found)))
 
 
-def places(search: Search, event: Event) -> list[Place]:
-    """The reference, then the partners that are known. Nothing without the reference: the others are compared to it."""
+def placed(search: Search, event: Event) -> dict[str, Place]:
+    """By what the attributes about each spacecraft start with. Nothing without the reference: the others are compared to it."""
     a = event.attributes
     if "reference_distance_au" not in a:
-        return []
-    return [Place(body, when, a[f"{start}_longitude_deg"], a[f"{start}_latitude_deg"], a[f"{start}_distance_au"])
-            for start, (body, when) in _looked_at(search, event).items() if f"{start}_distance_au" in a]
+        return {}
+    return {start: Place(body, when, a[f"{start}_longitude_deg"], a[f"{start}_latitude_deg"], a[f"{start}_distance_au"])
+            for start, (body, when) in _looked_at(search, event).items() if f"{start}_distance_au" in a}
+
+
+def places(search: Search, event: Event) -> list[Place]:
+    """The reference, then the partners that are known."""
+    return list(placed(search, event).values())
 
 
 def earth(when: float) -> Place:

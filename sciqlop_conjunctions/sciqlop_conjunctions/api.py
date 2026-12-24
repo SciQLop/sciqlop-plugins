@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Callable, Mapping, Optional
 import numpy as np
 
 from . import catalog, engine, measurements
+from .footpoints import with_feet
 from .model import Cancelled, Condition, ConditionUse, ConjunctionError, Evaluation, InvalidSearch, Limit, OrbitLike, Search, SearchResult
 from .orbits import CHUNK, CircularOrbit, ThreeDViewOrbits, bodies_3dview
 from .places import with_places
@@ -158,7 +159,7 @@ class ConjunctionsApi:
         result = engine.find(search, self._by_id(), _cancellable(source, cancel))
         if wanted is not None:
             result = dataclasses.replace(result, events=catalog.overlapping(result.events, wanted))
-        result = with_places(dataclasses.replace(result, warnings=_logged(result.warnings, source)), _cancellable(source, cancel))
+        result = with_feet(with_places(dataclasses.replace(result, warnings=_logged(result.warnings, source)), _cancellable(source, cancel)))
         if progress is not None:
             progress(1.0)
         return result
@@ -187,7 +188,7 @@ class ConjunctionsApi:
                                                    orbits=_cancellable(source, cancel), cancel=cancel)
         for warning in measured.warnings[len(result.warnings):]:
             log.warning(warning)
-        return measured
+        return with_feet(measured)
 
     def values(self, search: Search, orbits: Optional[MockOrbits] = None) -> dict[str, dict[str, SpeasyVariable]]:
         """Each condition's number against time, by partner then condition id: shows why an event was found or not."""

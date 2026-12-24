@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from .places import Place, Wind, earth, spiral
+from .places import MOST_WOUND, Place, Wind, earth, spiral
 from .presentation import duration, number
 
 _SUN, _EARTH = QColor("#eab308"), QColor("#64748b")
@@ -16,7 +16,6 @@ _MARGIN, _DOT, _GAP = 16.0, 5.0, 4.0
 _LEAST_REACH = 1.05  # au: the Earth is always there, to know where one looks from
 _EARTH_VISIBLE = 10.0  # au: beyond, it would be on the Sun
 _SAME_TIME = 60.0
-_MOST_WOUND = 20.0  # au: beyond, the field lines turn too many times to be read
 _HIGH_LATITUDE = 10.0
 
 
@@ -75,11 +74,11 @@ class MapView(QWidget):
         return QRectF(0, self.height() - height, self.width(), height)
 
     def shows_field_lines(self) -> bool:
-        return self._reach <= _MOST_WOUND
+        return self._reach <= MOST_WOUND
 
     def caption(self) -> str:
         if not self.shows_field_lines():
-            return f"Field lines are not drawn beyond {_MOST_WOUND:g} AU"
+            return f"Field lines are not drawn beyond {MOST_WOUND:g} AU"
         speeds = sorted({number(self._wind.speeds[body]) for body in self.bodies()}, key=float)
         between = " and " if len(speeds) == 2 else " to "
         return f"Field lines at {between.join(dict.fromkeys((speeds[0], speeds[-1])))} km/s ({self._wind.source})"

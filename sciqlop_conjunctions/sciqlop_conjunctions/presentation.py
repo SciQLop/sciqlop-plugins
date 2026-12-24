@@ -12,6 +12,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
 from .engine import attribute_keys, partner_interval, partner_prefix
+from .footpoints import Foot
 from .model import Condition, Event, Limit, Search, SearchResult
 from .places import Place, best_time
 
@@ -65,6 +66,12 @@ def limit_text(limit: Limit, unit: str) -> str:
     if limit.max is None:
         return f"at least {limit.min:g} {unit}"
     return f"from {limit.min:g} to {limit.max:g} {unit}"
+
+
+def limit_title(condition: Condition, limit: Limit) -> str:
+    both = None not in (limit.min, limit.max)
+    text = limit_text(limit, condition.unit).rstrip()
+    return f"{condition.label}: {condition.quantity.lower()} {text} (red line{'s' if both else ''})"
 
 
 def _partners_text(search: Search) -> str:
@@ -223,6 +230,22 @@ def separations(seen: list[Place]) -> str:
         return ""
     apart = [_separation(seen[0], partner) for partner in seen[1:] if partner.distance]
     return f"Seen from the Sun, {'; '.join(apart)}." if apart else ""
+
+
+def _foot(foot: Foot) -> str:
+    latitude = round(foot.latitude)
+    side = "" if latitude == 0 else " north" if latitude > 0 else " south"
+    return f"{round(foot.longitude) % 360}°, latitude {abs(latitude)}°{side} ({foot.body})"
+
+
+def field_lines(feet: list[Foot]) -> str:
+    """Where they leave the Sun, to look for their source on a synoptic map."""
+    if not feet:
+        return ""
+    rotations = sorted({foot.rotation for foot in feet})
+    speeds = dict.fromkeys(number(foot.speed) for foot in feet)
+    return (f"With a wind of {' and '.join(speeds)} km/s, field lines leave the Sun at Carrington longitude {' and '.join(map(_foot, feet))}, "
+            f"in rotation{'s' if len(rotations) > 1 else ''} {' and '.join(map(str, rotations))}.")
 
 
 def _row(result: SearchResult, event: Event, shown: list[Column]) -> list[Cell]:
