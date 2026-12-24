@@ -170,6 +170,8 @@ Next, not started:
 
 - [ ] **P1** (M) Check a whole folder: ISTP problems and time problems of every file of a pipeline run, in one table,
   exported as CSV. `lint.py` already runs in its own process per file.
+  The user is not sure it is wanted (2026-12-25). If built: only on an explicit request, never open the files of a
+  folder on our own.
 - [ ] **P2** (M) New file from a model: structure and attributes of an open file or of a YAML structure, without its
   records. The YAML export exists, the way back does not.
 - [ ] **P3** (S) Plot the same variable of two files, or old and new values, on one panel from the comparison.
