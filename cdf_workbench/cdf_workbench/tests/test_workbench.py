@@ -420,12 +420,12 @@ def _enabled(panel):
 
 
 def test_toolbar_follows_the_current_tab(panel, cdf_file, qtbot):
-    assert set(panel._actions) == {"open", "save", "save_as", "undo", "redo", "compare", "export", "compression", "new_variable"}
+    assert set(panel._actions) == {"open", "save", "save_as", "reload", "undo", "redo", "compare", "export", "compression", "new_variable"}
     assert [name for name, enabled in _enabled(panel).items() if enabled] == ["open"]
 
     panel.open_file(cdf_file)
     state = _enabled(panel)
-    assert state["save_as"] and state["compare"] and state["new_variable"]
+    assert state["save_as"] and state["reload"] and state["compare"] and state["new_variable"]
     assert not state["save"] and not state["undo"] and not state["redo"]
 
     _modify(panel._tabs.widget(0))
@@ -519,3 +519,84 @@ def test_istp_problems_are_exported(panel, cdf_file, tmp_path, monkeypatch):
 
     assert path.read_text().splitlines() == ["severity,variable,problem,rule",
                                              'ERROR,Bt,"no ""units"", at all",ISTP/4.2']
+
+
+def _rewrite(path, units="pT", records=4):
+    cdf = pycdfpp.CDF()
+    cdf.add_variable("Bt", values=np.full(records, 7.0, dtype=np.float32))
+    cdf["Bt"].add_attribute("VAR_TYPE", "data")
+    cdf["Bt"].add_attribute("UNITS", units)
+    Path(path).write_bytes(bytes(pycdfpp.save(cdf)))
+
+
+def _seen_twice(view):
+    view.check_disk()
+    view.check_disk()
+
+
+def test_a_file_changed_on_disk_is_announced_once_it_is_written(panel, cdf_file):
+    panel.open_file(cdf_file)
+    view = panel._tabs.widget(0)
+    view.check_disk()
+    assert not view.disk_bar.isVisible()
+    _rewrite(cdf_file)
+    view.check_disk()
+    assert not view.disk_bar.isVisible()  # maybe still being written
+    view.check_disk()
+    assert view.disk_bar.isVisible() and "changed on disk" in view.disk_bar.text
+
+
+def test_reload_shows_the_new_file_and_keeps_the_selection(panel, cdf_file):
+    panel.open_file(cdf_file, "Bt")
+    view = panel._tabs.widget(0)
+    _rewrite(cdf_file)
+    _seen_twice(view)
+    view.disk_bar.reload_button.click()
+    assert view._inspector.current_variable == "Bt"
+    assert view.session.document["Bt"].attributes["UNITS"].value == "pT"
+    assert not view.disk_bar.isVisible()
+
+
+def test_reload_asks_before_dropping_edits(panel, cdf_file, monkeypatch):
+    from cdf_workbench.edits import delete_variable
+    panel.open_file(cdf_file)
+    view = panel._tabs.widget(0)
+    view.session.apply(lambda d: delete_variable(d, "Bt"))
+    monkeypatch.setattr(panel, "_confirm", lambda *a: False)
+    panel.reload_tab(0)
+    assert view.session.is_modified
+    monkeypatch.setattr(panel, "_confirm", lambda *a: True)
+    panel.reload_tab(0)
+    assert not view.session.is_modified and "Bt" in view.session.document
+
+
+def test_save_asks_before_replacing_a_newer_file(panel, cdf_file, monkeypatch):
+    from cdf_workbench.edits import delete_variable
+    panel.open_file(cdf_file)
+    panel._tabs.widget(0).session.apply(lambda d: delete_variable(d, "Bt"))
+    _rewrite(cdf_file)
+    monkeypatch.setattr(panel, "_confirm", lambda *a: False)
+    assert not panel.save_tab(0)
+    assert "Bt" in dict(pycdfpp.load(cdf_file).items())
+    monkeypatch.setattr(panel, "_confirm", lambda *a: True)
+    assert panel.save_tab(0)
+    assert "Bt" not in dict(pycdfpp.load(cdf_file).items())
+
+
+def test_compare_with_the_file_on_disk(panel, cdf_file):
+    from cdf_workbench.compare_view import CompareView
+    panel.open_file(cdf_file)
+    view = panel._tabs.widget(0)
+    _rewrite(cdf_file)
+    _seen_twice(view)
+    view.disk_bar.compare_button.click()
+    assert isinstance(panel._tabs.currentWidget(), CompareView)
+
+
+def test_a_deleted_file_is_announced_and_cannot_be_reloaded(panel, cdf_file):
+    import os
+    panel.open_file(cdf_file)
+    view = panel._tabs.widget(0)
+    os.remove(cdf_file)
+    _seen_twice(view)
+    assert "deleted" in view.disk_bar.text and not view.disk_bar.reload_button.isEnabled()

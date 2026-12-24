@@ -12,6 +12,8 @@ import numpy as np
 import pycdfpp
 from PySide6.QtCore import QObject, Signal
 
+from .disk_file import Signature, save_cdf, signature as signature_of
+
 
 @dataclass(frozen=True)
 class Attribute:
@@ -94,10 +96,11 @@ def global_attribute_lists(doc: Document) -> dict[str, list]:
     return {name: [e.value for e in attr.entries] for name, attr in doc.attributes.items()}
 
 
-def from_cdf(cdf: pycdfpp.CDF) -> Document:
+def from_cdf(cdf: pycdfpp.CDF, before_read: Callable[[], None] = lambda: None) -> Document:
+    """`before_read` is called before reading values from the file; it raises if they can't be."""
     return Document(
         attributes={name: _global_entries(attr) for name, attr in cdf.attributes.items()},
-        variables={name: _variable_from(cdf, name, var) for name, var in cdf.items()},
+        variables={name: _variable_from(cdf, name, var, before_read) for name, var in cdf.items()},
         properties=FileProperties.of(cdf),
     )
 
@@ -114,14 +117,20 @@ def pad_value_of(var) -> Any:
         return None
 
 
-def _variable_from(cdf: pycdfpp.CDF, name: str, var) -> Variable:
+def _variable_from(cdf: pycdfpp.CDF, name: str, var, before_read: Callable[[], None]) -> Variable:
+    def load_values():
+        stored = cdf[name]
+        if not stored.values_loaded:
+            before_read()
+        return stored.values
+
     return Variable(
         type=var.type,
         shape=tuple(var.shape),
         is_nrv=var.is_nrv,
         compression=var.compression,
         attributes={n: Attribute(a.value, a.type()) for n, a in var.attributes.items()},
-        load_values=lambda: cdf[name].values,
+        load_values=load_values,
         compression_level=var.compression_level,
         sparse_records=var.sparse_records,
         pad_value=pad_value_of(var),
@@ -174,7 +183,8 @@ class DocumentSession(QObject):
     """The current document of one tab, where it is saved, and whether it differs from that."""
     changed = Signal()
 
-    def __init__(self, document: Document, source: str = "", parent=None):
+    def __init__(self, document: Document, source: str = "", parent=None, signature: Optional[Signature] = None):
+        """`signature`: of the file when `document` was read from it."""
         super().__init__(parent)
         # simplify: unbounded history. Documents share unchanged data, so it only grows with
         # edited values (E8); cap its length if value edits on big variables make it heavy.
@@ -182,6 +192,7 @@ class DocumentSession(QObject):
         self._index = 0
         self._saved = document
         self._source = source
+        self._signature = signature or signature_of(source)
 
     @property
     def source(self) -> str:
@@ -190,6 +201,20 @@ class DocumentSession(QObject):
     @property
     def can_save_in_place(self) -> bool:
         return bool(self._source) and not self._source.startswith(("http://", "https://"))
+
+    @property
+    def disk_state(self) -> str:
+        """"same", or what another program did to the file since it was opened: "changed" or "deleted"."""
+        if not self.can_save_in_place or self._signature is None:
+            return "same"
+        now = signature_of(self._source)
+        return "deleted" if now is None else "same" if now == self._signature else "changed"
+
+    def reload(self, document: Document, signature: Optional[Signature]) -> None:
+        """Start again from what the file holds now: edits and undo are gone."""
+        self._history, self._index, self._saved = [document], 0, document
+        self._signature = signature
+        self.changed.emit()
 
     @property
     def document(self) -> Document:
@@ -232,6 +257,6 @@ class DocumentSession(QObject):
     def save(self, path: Optional[str] = None) -> None:
         """Saving over the source file is safe: `to_cdf` reads every value before writing."""
         path = path or self._source
-        pycdfpp.save(to_cdf(self.document), path)
-        self._source = path
+        save_cdf(to_cdf(self.document), path)
+        self._source, self._signature = path, signature_of(path)
         self.mark_saved()

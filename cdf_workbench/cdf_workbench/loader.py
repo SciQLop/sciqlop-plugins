@@ -2,6 +2,10 @@ from pathlib import Path
 from typing import Callable, Optional
 import pycdfpp
 
+from .disk_file import Signature, require_unchanged, signature
+from .document import Document, from_cdf
+from .memory import READ_AT_ONCE_BYTES
+
 DOWNLOAD_CHUNK = 1024 * 1024
 
 
@@ -25,6 +29,26 @@ def load_cdf(source: str | bytes, cancelled: Optional[Callable[[], bool]] = None
         return _load_url(source, cancelled or (lambda: False))
 
     return _load_file(source)
+
+
+def open_document(path: str) -> tuple[Document, Optional[Signature]]:
+    """A local file, and what tells whether it changes afterwards.
+
+    A small file is copied to memory. A big one is read on demand, only while it is unchanged:
+    reading past the end of a mapped file that was cut short kills the process.
+    """
+    opened = signature(path)
+    if opened is not None and opened[1] <= READ_AT_ONCE_BYTES:
+        return from_cdf(_read_whole(path)), opened
+    return from_cdf(_load_file(path), before_read=lambda: require_unchanged(path, opened)), opened
+
+
+def _read_whole(path: str) -> pycdfpp.CDF:
+    try:
+        data = Path(path).read_bytes()
+    except OSError as e:
+        raise CdfLoadError(f"Can't read {path}: {e.strerror}") from e
+    return _parse(data, f"CDF file {path}")
 
 
 def _parse(source: str | bytes, what: str) -> pycdfpp.CDF:

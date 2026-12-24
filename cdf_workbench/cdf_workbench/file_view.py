@@ -35,6 +35,8 @@ from .values_table import ValuesModel, ValuesTable
 from .variable_dialog import VariableDialog
 from .axis_bar import Axis, AxisModeBar
 from .background import LatestOnly
+from .disk_bar import DiskBar
+from .disk_file import signature
 from .memory import READ_AT_ONCE_BYTES, available_memory, decoded_nbytes, format_bytes, memory_problem
 from .reduce import Mode, axis_attribute, default_modes, needs_reduction, reduce_values, reduced_info
 from .tree_model import SEARCH_ROLE, CdfTreeModel, CdfItemDelegate, VariableInfo
@@ -311,6 +313,7 @@ def _is_plottable(info: VariableInfo) -> bool:
 
 
 AFTER_EDIT_DELAY_MS = 1000
+DISK_CHECK_MS = 2000
 # Serializing an edited document for lint holds the new CDF and its bytes next to the values.
 _LINT_COPIES = 2
 
@@ -372,6 +375,9 @@ def _forget_analysis(entry: tuple) -> None:
 
 
 class CdfFileView(QWidget):
+    reload_requested = Signal()
+    compare_with_disk_requested = Signal()
+
     def __init__(self, session: DocumentSession, source: str = "", main_window=None, parent=None):
         super().__init__(parent)
         self._session = session
@@ -386,6 +392,10 @@ class CdfFileView(QWidget):
         self._lint_report: LintReport | None = None
         self._setup_ui()
         session.changed.connect(self._on_document_changed)
+        self._last_signature = signature(source)
+        self._disk_timer = QTimer(self)
+        self._disk_timer.timeout.connect(self._check_disk_if_visible)
+        self._disk_timer.start(DISK_CHECK_MS)
         self._start_quality_analysis()
         self._lint_process: Optional[QProcess] = None
         self._lint_generation = 0
@@ -402,6 +412,11 @@ class CdfFileView(QWidget):
     def _setup_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+
+        self.disk_bar = DiskBar()
+        self.disk_bar.reload_button.clicked.connect(self.reload_requested)
+        self.disk_bar.compare_button.clicked.connect(self.compare_with_disk_requested)
+        layout.addWidget(self.disk_bar)
 
         splitter = QSplitter(Qt.Horizontal)
 
@@ -507,8 +522,21 @@ class CdfFileView(QWidget):
         splitter.setStretchFactor(1, 1)
         self._splitter = splitter
 
-        layout.addWidget(splitter)
+        layout.addWidget(splitter, 1)
         self._show_file()
+
+    def _check_disk_if_visible(self):
+        if self.isVisible():
+            self.check_disk()
+
+    def check_disk(self):
+        """Announced when two checks in a row see the same file: it is not being written any more."""
+        if self._session is None:
+            return
+        state, now = self._session.disk_state, signature(self._session.source)
+        if state == "same" or now == self._last_signature:
+            self.disk_bar.show_state(state)
+        self._last_signature = now
 
     @property
     def session(self) -> Optional[DocumentSession]:
@@ -523,6 +551,8 @@ class CdfFileView(QWidget):
         if self._doc is None:
             return
         current = self._inspector.current_variable
+        if self._session.disk_state == "same":
+            self.disk_bar.hide()
         self._tree_model = CdfTreeModel(self._doc)
         self._proxy_model.setSourceModel(self._tree_model)
         self._delegate.set_prefix(common_prefix(list(self._doc.keys())))
@@ -1162,6 +1192,7 @@ class CdfFileView(QWidget):
         """Safe to call twice. A running analysis stops after its current variable."""
         self._stop_quality_analysis()
         self._after_edit.stop()
+        self._disk_timer.stop()
         self._reader.cancel()
         self._stop_lint()
         self._session = None

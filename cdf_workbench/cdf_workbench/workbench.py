@@ -4,17 +4,17 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlparse
 from typing import Optional
 from PySide6.QtCore import QEvent, QObject, QRunnable, QThreadPool, Qt, Signal
-import pycdfpp
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QTabWidget, QTabBar, QStyle, QFileDialog, QMenu, QMessageBox,
     QDialog, QDialogButtonBox, QListWidget, QListWidgetItem, QToolBar, QToolButton,
 )
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
-from .loader import load_cdf, CdfLoadError, DownloadCancelled
+from .loader import load_cdf, open_document, CdfLoadError, DownloadCancelled
 from .codec_dialog import CodecDialog
 from .compare_view import CompareView
 from .compare_rows import short_titles
-from .document import DocumentSession, from_cdf, to_cdf
+from .disk_file import save_cdf
+from .document import Document, DocumentSession, from_cdf, to_cdf
 from .export import skeleton_yaml, subset, write_istp_problems
 from .file_view import CdfFileView
 from .open_page import OpenPage
@@ -115,7 +115,7 @@ class CdfWorkbenchPanel(QWidget):
         self._downloading: dict[str, str] = {}  # URL -> variable to select once open
         self._download_tasks: dict[str, _LoadTask] = {}
         self._load_signals = _LoadSignals(self)
-        self._load_signals.loaded.connect(self._add_tab)
+        self._load_signals.loaded.connect(self._on_downloaded)
         self._load_signals.failed.connect(self._on_load_failed)
         self._add_open_tab()
         self._update_actions()
@@ -130,6 +130,7 @@ class CdfWorkbenchPanel(QWidget):
             "save": self._action("Save", "document-save", lambda: self.save_tab(current()), QKeySequence.Save),
             "save_as": self._action("Save As…", "document-save-as", lambda: self.save_tab_as(current()),
                                     QKeySequence.SaveAs),
+            "reload": self._action("Reload", "view-refresh", lambda: self.reload_tab(current()), QKeySequence.Refresh),
             "undo": self._action("Undo", "edit-undo", self.undo_current, QKeySequence.Undo),
             "redo": self._action("Redo", "edit-redo", self.redo_current, QKeySequence.Redo),
             "compare": self._menu_action("Compare with", self._compare_menu),
@@ -168,6 +169,7 @@ class CdfWorkbenchPanel(QWidget):
             action.setEnabled(session is not None or name == "open")
         if session is not None:
             self._actions["save"].setEnabled(session.is_modified)
+            self._actions["reload"].setEnabled(session.can_save_in_place)
             self._actions["undo"].setEnabled(session.can_undo)
             self._actions["redo"].setEnabled(session.can_redo)
 
@@ -256,11 +258,11 @@ class CdfWorkbenchPanel(QWidget):
             QThreadPool.globalInstance().start(self._download_tasks[source])
             return
         try:
-            cdf = load_cdf(source)
+            document, signature = open_document(source)
         except CdfLoadError as e:
             self._on_load_failed(source, str(e))
             return
-        self._add_tab(source, variable, cdf)
+        self._add_tab(source, variable, document, signature)
 
     def _show_downloads(self, message: str = ""):
         names = ", ".join(_tab_name(url) for url in self._downloading)
@@ -292,13 +294,18 @@ class CdfWorkbenchPanel(QWidget):
         self._download_done(source, message)
         self._tabs.setCurrentWidget(self._open_page)
 
-    def _add_tab(self, source: str, variable: str, cdf):
-        if is_url(source) and source not in self._downloading:  # cancelled meanwhile
+    def _on_downloaded(self, source: str, variable: str, cdf):
+        if source not in self._downloading:  # cancelled meanwhile
             return
-        variable = self._downloading.get(source) or variable
+        variable = self._downloading[source] or variable
         self._download_done(source)
-        file_view = CdfFileView(DocumentSession(from_cdf(cdf), source=source), source=source,
+        self._add_tab(source, variable, from_cdf(cdf))
+
+    def _add_tab(self, source: str, variable: str, document: Document, signature=None):
+        file_view = CdfFileView(DocumentSession(document, source=source, signature=signature), source=source,
                                 main_window=self._main_window)
+        file_view.reload_requested.connect(lambda: self.reload_tab(self._tabs.indexOf(file_view)))
+        file_view.compare_with_disk_requested.connect(lambda: self.compare_with_disk(self._tabs.indexOf(file_view)))
 
         insert_idx = max(0, self._tabs.count() - 1)
         self._tabs.insertTab(insert_idx, file_view, _tab_name(source))
@@ -361,6 +368,11 @@ class CdfWorkbenchPanel(QWidget):
             return False
         if not view.session.can_save_in_place:
             return self.save_tab_as(index)
+        name = _tab_name(view.session.source)
+        if view.session.disk_state == "changed" and not self._confirm(
+                "Save", f"{name} was changed by another program since it was opened.\n"
+                        "Saving replaces that version with yours.", "Replace it"):
+            return False
         return self._save(view, None)
 
     def save_tab_as(self, index: int) -> bool:
@@ -375,6 +387,30 @@ class CdfWorkbenchPanel(QWidget):
             view.show_problem(f"{_tab_name(path)} is already open in another tab: close it first.")
             return False
         return self._save(view, path)
+
+    def reload_tab(self, index: int):
+        view = self._view_at(index)
+        if view is None or not view.session.can_save_in_place:
+            return
+        name = _tab_name(view.session.source)
+        if view.session.is_modified and not self._confirm(
+                "Reload", f"Reload {name} from disk and lose your changes?", "Reload"):
+            return
+        try:
+            view.session.reload(*open_document(view.session.source))
+        except CdfLoadError as e:
+            view.show_problem(str(e))
+
+    def compare_with_disk(self, index: int):
+        view = self._view_at(index)
+        if view is not None:
+            self._compare_with_path(view, view.session.source, f"{_tab_name(view.session.source)} (on disk)")
+
+    def _confirm(self, title: str, question: str, action: str) -> bool:
+        box = QMessageBox(QMessageBox.Warning, title, question, QMessageBox.Cancel, self)
+        button = box.addButton(action, QMessageBox.DestructiveRole)
+        box.exec()
+        return box.clickedButton() is button
 
     def _save(self, view: CdfFileView, path: Optional[str]) -> bool:
         try:
@@ -394,7 +430,7 @@ class CdfWorkbenchPanel(QWidget):
             return
         path = self._ask_save_path(f"{PurePosixPath(_tab_name(view.session.source)).stem}_subset.cdf")
         if path:
-            self._write(view, lambda: pycdfpp.save(to_cdf(subset(view.session.document, names)), path))
+            self._write(view, lambda: save_cdf(to_cdf(subset(view.session.document, names)), path))
 
     def export_structure(self, index: int):
         view = self._view_at(index)
@@ -427,14 +463,16 @@ class CdfWorkbenchPanel(QWidget):
         if view is None:
             return
         path, _ = QFileDialog.getOpenFileName(self, "Compare with", "", "CDF Files (*.cdf);;All Files (*)")
-        if not path:
-            return
+        if path:
+            self._compare_with_path(view, path, _tab_name(path))
+
+    def _compare_with_path(self, view: CdfFileView, path: str, name: str):
         try:
-            other = from_cdf(load_cdf(path))
+            other, _ = open_document(path)
         except CdfLoadError as e:
             view.show_problem(str(e))
             return
-        self._open_compare(view, other, _tab_name(path))
+        self._open_compare(view, other, name)
 
     def _open_compare(self, view: CdfFileView, other, other_name: str):
         name = _tab_name(view.session.source)
