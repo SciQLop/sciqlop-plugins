@@ -44,6 +44,10 @@ def curve_colors(result: SearchResult) -> dict[str, QColor]:
     return {partner: _CURVES[i % len(_CURVES)] for i, partner in enumerate(result.curves)}
 
 
+def wind_was_looked_up(result: SearchResult) -> bool:
+    return any(name.endswith("_measured_fraction") for event in result.events for name in event.attributes)
+
+
 class _Item(QTableWidgetItem):
     """Sorts on its value, not on its text."""
 
@@ -266,10 +270,14 @@ class SaveBar(QWidget):
 
     def keep_only(self, result: SearchResult, count: int) -> None:
         """What to save instead, out of `count` events."""
-        self._result = result
+        self.complete(result)
         kept = len(result.events)
         self.save.setText("Save as catalog" if kept == count else f"Save {kept} of {count} events")
         self._say("")
+
+    def complete(self, result: SearchResult) -> None:
+        """The same events, that are better known."""
+        self._result = result
 
     def _say(self, text: str, ask: bool = False) -> None:
         self.message.setText(text)
@@ -328,6 +336,7 @@ class ResultsView(QWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.result: Optional[SearchResult] = None
+        self._conditions: Mapping[str, Condition] = {}
         self._shown: tuple[list[str], list[list[Cell]]] = [], []
         self.title = QLabel("Choose spacecraft and conditions, then find when they hold.", textFormat=Qt.PlainText)
         self.title.setWordWrap(True)
@@ -348,6 +357,8 @@ class ResultsView(QWidget):
                                   "A partner that sees the event later or earlier is shifted to the time of the reference. "
                                   "Vectors are blue (R or X), orange (T or Y) and green (N or Z), and their length is grey")
         self.plot_data.clicked.connect(self._plot_data)
+        self.look_up_wind = QPushButton("Look up the wind")
+        self.look_up_wind.setToolTip("Adds the solar wind speed measured at each spacecraft, and the events it agrees with")
         self.show_in_plot = QPushButton("Show in a plot panel")
         self.show_in_plot.setToolTip("Sets the time range of a plot panel to the selected event")
         self.show_in_plot.setMenu(QMenu(self.show_in_plot))
@@ -398,8 +409,8 @@ class ResultsView(QWidget):
         self._actions = QWidget()
         actions = QHBoxLayout(self._actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        for button in (self.tick_all, self.tick_only, self.plot_data, self.show_in_plot, self.whole, self.show_timeline,
-                       self.show_map, self.copy):
+        for button in (self.tick_all, self.tick_only, self.plot_data, self.look_up_wind, self.show_in_plot, self.whole,
+                       self.show_timeline, self.show_map, self.copy):
             actions.addWidget(button)
         actions.addStretch(1)
         for widget in (self.title, self._offered, self.notice, self._actions, self.timeline, self._split, self.save_bar):
@@ -421,16 +432,10 @@ class ResultsView(QWidget):
 
     def show_result(self, result: SearchResult, conditions: Mapping[str, Condition], opened: Optional[str] = None) -> None:
         """What a search found, or what is in the catalog `opened`."""
-        self.result = result
+        self._conditions = conditions
         self._offered.hide()
         self.title.setText(f"{summary(result)} - {search_text(result.search, conditions)}")
-        notice = "\n".join([*result.warnings, *closest_approaches(result, conditions)])
-        self.notice.setText(notice)
-        self.notice.setVisible(bool(notice))
-        self.table.blockSignals(True)
-        self._shown = [c.title for c in columns(result, conditions)], rows(result, conditions)
-        self.table.show_events(*self._shown)
-        self.table.blockSignals(False)
+        self._fill(result)
         self.table.setVisible(bool(result.events))
         self.curves.show_result(result, conditions)
         self.timeline.show_events(result.events, result.search.start, result.search.stop, curve_colors(result))
@@ -439,12 +444,44 @@ class ResultsView(QWidget):
         self._show_or_hide_timeline()
         self.save_bar.setVisible(bool(result.events))
         self._actions.setVisible(bool(result.events))
-        self.tick_only.setVisible(bool(picks(result.events)))
+        self.offer_wind()
         if result.events:
             self.save_bar.offer(result, opened.rsplit("//", 1)[-1] if opened else default_name(result.search, conditions), opened)
             self._follow_ticks()
             self.table.selectRow(0)
             self._show_selected()
+
+    def _fill(self, result: SearchResult) -> None:
+        self.result = result
+        notice = "\n".join([*result.warnings, *closest_approaches(result, self._conditions)])
+        self.notice.setText(notice)
+        self.notice.setVisible(bool(notice))
+        self.table.blockSignals(True)
+        self._shown = [c.title for c in columns(result, self._conditions)], rows(result, self._conditions)
+        self.table.show_events(*self._shown)
+        self.table.blockSignals(False)
+        self.tick_only.setVisible(bool(picks(result.events)))
+
+    def complete(self, result: SearchResult) -> None:
+        """The same events, that are better known: what the user did with them meanwhile is kept."""
+        ticked, selected, header = self.table.ticked(), self.table.event_index(), self.table.horizontalHeader()
+        sorted_by, order = self._shown[0][header.sortIndicatorSection()], header.sortIndicatorOrder()
+        self._fill(result)
+        self.table.sortByColumn(self._shown[0].index(sorted_by), order)
+        self.table.tick(ticked)
+        self.save_bar.complete(replace(result, events=tuple(result.events[i] for i in ticked)))
+        if selected is not None:
+            self.table.blockSignals(True)  # the curves stay where they were moved to
+            self.table.select_event(selected)
+            self.table.blockSignals(False)
+            self._describe(result.events[selected])
+        self.offer_wind()
+
+    def offer_wind(self) -> None:
+        """Unless it is known already, or the events are still to come."""
+        result = self.result
+        self.look_up_wind.setVisible(result is not None and not wind_was_looked_up(result)
+                                     and any(event.start < datetime.now(timezone.utc) for event in result.events))
 
     def selected(self) -> Optional[Event]:
         index = self.table.event_index()
@@ -453,11 +490,14 @@ class ResultsView(QWidget):
     def _show_selected(self) -> None:
         event = self.selected()
         if event is not None:
-            seen = places(self.result.search, event)
             self.curves.show_event(self.table.event_index(), event)
             self.timeline.select(self.table.event_index())
-            self.about.setText(self._told(event))
-            self.map.show_places(seen, wind(self.result.search, event), curve_colors(self.result))
+            self._describe(event)
+
+    def _describe(self, event: Event) -> None:
+        search = self.result.search
+        self.about.setText(self._told(event))
+        self.map.show_places(places(search, event), wind(search, event), curve_colors(self.result))
 
     def _told(self, event: Event) -> str:
         search = self.result.search

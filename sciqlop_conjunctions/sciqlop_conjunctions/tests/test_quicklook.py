@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QCoreApplication
 
 from sciqlop_conjunctions import plot_panels
 from sciqlop_conjunctions.model import ConjunctionError
@@ -89,6 +90,10 @@ def test_the_same_event_is_not_plotted_twice(panels, monkeypatch):
 
 
 class FakePlot:
+    def __init__(self):
+        self.said = []
+        self.overlay = SimpleNamespace(show=lambda text, **_: self.said.append(text), clear=lambda: self.said.append(""))
+
     def set_axis_label(self, axis, label, unit=None):
         self.label = axis, label, unit
 
@@ -234,3 +239,60 @@ def test_real_products_have_the_components_expected_and_no_fill_value():
     every = [Row(body, quantity, s.products, 0.0) for body, its in PRODUCTS.items() for quantity in UNITS for s in its[quantity]]
     with ThreadPoolExecutor(6) as pool:
         assert [row for row, good in pool.map(check, every) if not good] == []
+
+
+@pytest.fixture
+def plotted(panels, monkeypatch):
+    """The first plot of the Earth, and what its data gives."""
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
+    answer = SimpleNamespace(gives=None)
+
+    def data(row, start, stop):
+        if isinstance(answer.gives, Exception):
+            raise answer.gives
+        return answer.gives
+    monkeypatch.setattr(plot_panels, "data", data)
+    plot_panels.show_data("x", [place("Earth")], start, stop)
+
+    def ask():
+        found = panels[0].graphs[0].data(T, T + DAY)
+        QCoreApplication.processEvents()
+        return found
+    answer.ask = ask
+    answer.said, answer.note = panels[0].plots[0].said, SimpleNamespace(text="")
+    monkeypatch.setattr(plot_panels, "_note", lambda plot: answer.note)
+    return answer
+
+
+def test_an_empty_plot_says_that_nothing_was_measured(plotted):
+    assert plotted.ask() is None and plotted.note.text == "No data at this time"
+    plotted.gives = np.array([T]), np.array([[np.nan] * 4])
+    plotted.ask()
+    assert plotted.note.text == "No data at this time" and not any(plotted.said)  # that is no problem to warn about
+
+
+def test_an_empty_plot_says_when_cdaweb_does_not_answer(plotted):
+    from speasy.core.exceptions import HostDown
+    plotted.gives = HostDown("cdaweb.gsfc.nasa.gov did not answer a recent request")
+    assert plotted.ask() is None
+    assert plotted.said == ["CDAWeb does not answer. Move the plot to try again."] and not plotted.note.text
+
+
+def test_a_plot_with_data_says_nothing_even_after_a_gap(plotted):
+    data = np.array([T]), np.array([[1.0, 1.0, 0.0, 0.0]])
+    plotted.gives = data
+    assert plotted.ask() is data and not any(plotted.said) and not plotted.note.text
+    plotted.gives = None
+    plotted.ask()
+    plotted.gives = OSError("disk full")
+    plotted.ask()
+    assert "disk full" in plotted.said[-1] and not plotted.note.text
+    plotted.gives = data
+    assert plotted.ask() is data and plotted.said[-1] == "" and not plotted.note.text
+
+
+def test_cdaweb_down_since_the_start_is_said_in_words(monkeypatch):
+    import speasy
+    monkeypatch.setattr(speasy.inventories, "flat_inventories", SimpleNamespace())  # Speasy adds a provider when it starts
+    with pytest.raises(ConjunctionError, match="CDAWeb.*Look up the wind"):
+        COVERS("X/Y", T, T + DAY)

@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Mapping, Optional
 
 import numpy as np
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, QSizeF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -118,12 +118,14 @@ class MapView(QWidget):
         """Where each name is written: next to its dot, inside the widget, over no dot and no other text."""
         metrics, placed = self.fontMetrics(), {}
         area = QRectF(0, 0, self.width(), self.caption_rect().top())
-        taken = [*self.ring_labels().values(), *(self._dot(p.body) for p in self._drawn())]
+        sun = QRectF(self.point(0, 0) - QPointF(_DOT + 1, _DOT + 1), QSizeF(2 * _DOT + 2, 2 * _DOT + 2))
+        taken = [sun, *self.ring_labels().values(), *(self._dot(p.body) for p in self._drawn())]
         for place in self._drawn():
             at, width = self.position(place.body), metrics.horizontalAdvance(self.text_of(place.body)) + 2
             right = at.x() + _DOT + _GAP
-            left = right if right + width <= self.width() else max(0.0, at.x() - _DOT - _GAP - width)
-            wanted = QRectF(left, at.y() - metrics.height() / 2, width, metrics.height())
+            beside = QRectF(right, at.y() - metrics.height() / 2, width, metrics.height())
+            fits = right + width <= self.width() and not beside.intersects(sun)
+            wanted = beside if fits else beside.translated(max(0.0, at.x() - _DOT - _GAP - width) - right, 0)
             placed[place.body] = _apart_from([*taken, *placed.values()], wanted, area)
         return placed
 

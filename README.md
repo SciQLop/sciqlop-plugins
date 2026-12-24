@@ -48,6 +48,8 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
    empty when the instrument was off, and events over 30 days are drawn from hourly data. Near the Earth the field may be in GSE, whose
    X and Y are opposite to R and T: the axis says so.
    *Show in a plot panel* sets the time range of one of your own plots instead.
+   The measured wind comes after the events, which can already be used: *Skip* it, or *Look up the wind* later.
+   An empty plot says whether nothing was measured or CDAWeb does not answer.
 5. Untick the events you do not want, name the catalog and save it. *Tick only* keeps those of one partner, or those that hold with
    the measured wind.
 

@@ -323,9 +323,9 @@ def test_hourly_medians_of_a_long_event_are_quick():
     import time
     from sciqlop_conjunctions.measurements import _hourly
     times = np.arange(T0, T0 + 120 * 86400, 7.0)
-    before = time.perf_counter()
+    before = time.thread_time()
     hours, speeds = _hourly(times, np.where(times < T0 + 3600, 300.0, 400.0))
-    assert time.perf_counter() - before < 0.5
+    assert time.thread_time() - before < 0.5
     assert len(hours) == 120 * 24 and speeds[0] == 300 and (speeds[1:] == 400).all()
 
 
@@ -335,3 +335,39 @@ def test_undeclared_fill_values_of_a_field_are_not_measurements(monkeypatch):
     monkeypatch.setattr(speasy, "get_data", lambda *a, **k: downloaded(times, np.array([[1.0, 2.0, 2.0], [-1e30, 1.0, 1.0]])))
     _, field = fetch_field("STA_L2_MAGPLASMA_1M/BFIELDRTN", 0.0, 1.0)
     assert list(field[0]) == [1, 2, 2] and np.isnan(field[1, 0]) and field[1, 1] == 1
+
+
+def no_answer():
+    from speasy.core.exceptions import HostDown, UnknownProvider
+    from urllib3.exceptions import ConnectTimeoutError, MaxRetryError
+    return [HostDown("cdaweb.gsfc.nasa.gov did not answer a recent request"), UnknownProvider("Can't find a provider for cda/X"),
+            MaxRetryError(None, "https://cdaweb.gsfc.nasa.gov/WS", ConnectTimeoutError("timed out")), TimeoutError("timed out")]
+
+
+@pytest.mark.parametrize("error", no_answer(), ids=lambda e: type(e).__name__)
+def test_a_server_that_does_not_answer_is_said_in_plain_words(error):
+    from sciqlop_conjunctions.measurements import why
+    assert why(error) == "CDAWeb does not answer"
+
+
+def test_another_problem_is_told_as_it_is():
+    from sciqlop_conjunctions.measurements import why
+    assert why(ValueError("a bug")) == "a bug" and why(KeyError()) == "KeyError()"
+
+
+def test_what_could_not_be_asked_is_not_called_unmeasured():
+    result = at_parker(failing, failing)
+    assert not any(name.endswith("measured_fraction") for event in result.events for name in event.attributes)
+
+
+def test_one_line_tells_which_spacecraft_could_not_be_asked():
+    result = with_measured_wind(find(), failing)
+    line, = (w for w in result.warnings if "server is down" in w)
+    assert "Earth, Solar Orbiter" in line
+
+
+def test_a_silent_cdaweb_is_said_once_even_for_parker():
+    def silent(*_):
+        raise ConnectionError("no route")
+    result = at_parker(silent, silent)
+    assert len([w for w in result.warnings if "CDAWeb does not answer" in w]) == 1

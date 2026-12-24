@@ -47,6 +47,7 @@ _PIECE = 10 * 86400.0
 """Of a download with a point every few seconds, between two looks at the cancel button."""
 _FASTEST = 1e5
 """km/s: anything above is a fill value."""
+_SILENT = "CDAWeb does not answer"
 _STRONGEST = 1e20
 """Anything above is a fill value: Stereo-A has -1e30 where its files say it would be -1e31."""
 
@@ -55,6 +56,15 @@ FetchSpeed = Callable[[str, float, float], Optional[Samples]]
 """(body, start, stop) -> epoch seconds and km/s, NaN where not measured, or None when there is nothing."""
 Interval = tuple[float, float]
 Cancel = Callable[[], bool]
+
+
+def why(error: Exception) -> str:
+    """In words for someone who only wants the data."""
+    from speasy.core.exceptions import UnknownProvider  # what Speasy says of CDAWeb when it was down as Speasy started
+    from urllib3.exceptions import HTTPError
+    if isinstance(error, (ConnectionError, TimeoutError, HTTPError, UnknownProvider)):
+        return _SILENT
+    return str(error) or repr(error)
 
 
 def _from_cdaweb(product: str, start: float, stop: float) -> Optional[Samples]:
@@ -130,7 +140,7 @@ def _stop_if(cancel: Cancel) -> None:
 
 def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed, cancel: Cancel
               ) -> tuple[dict[str, Optional[Samples]], list[str]]:
-    samples, warnings = {}, []
+    samples, warnings, problems = {}, [], {}
     for body, its in intervals.items():
         if body not in SPEED_PRODUCTS:
             warnings.append(f"{body}: no hourly solar wind measurement is known for it")
@@ -139,10 +149,9 @@ def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed, cancel
         try:
             samples[body] = fetch(body, min(a for a, _ in its) - _HOUR, max(b for _, b in its) + _HOUR)
         except Exception as e:
-            warnings.append(f"{body}: could not get the measured solar wind speed: {e}")
-            if body in BACKUPS:
-                samples[body] = None
-    return samples, warnings
+            problems.setdefault(why(e), []).append(body)
+    return samples, warnings + [f"Could not get the solar wind speed measured at {', '.join(bodies)}: {problem}"
+                                for problem, bodies in problems.items()]
 
 
 def _in_pieces(fetch: FetchSpeed, body: str, start: float, stop: float, cancel: Cancel) -> Optional[Samples]:
@@ -159,7 +168,7 @@ def _in_pieces(fetch: FetchSpeed, body: str, start: float, stop: float, cancel: 
 def _with_backup(body: str, measured: dict[str, Any], interval: Interval, fetch: FetchSpeed, cancel: Cancel,
                  warnings: list[str]) -> dict[str, Any]:
     """What was measured, or else what the backup instrument measured. Only around the event: it has a point every few seconds."""
-    if measured["measured_fraction"] or body not in BACKUPS:
+    if measured.get("measured_fraction") or body not in BACKUPS:
         return measured
     instrument, (start, stop) = BACKUPS[body].name, interval
     try:
@@ -167,7 +176,8 @@ def _with_backup(body: str, measured: dict[str, Any], interval: Interval, fetch:
     except Cancelled:
         raise
     except Exception as e:
-        warnings.append(f"{body}: could not get the wind measured by {instrument}: {e}")
+        if measured or why(e) != _SILENT:  # or else it is said already, for the hourly data
+            warnings.append(f"{body}: could not get the wind measured by {instrument}: {why(e)}")
         return measured
     return found | {"measured_wind_instrument": instrument} if found["measured_fraction"] else measured
 
@@ -243,9 +253,9 @@ def with_measured_wind(result: SearchResult, fetch: FetchSpeed = fetch_speed,
     samples, warnings = _download(intervals, fetch, cancel)
     events = [
         replace(event, attributes=event.attributes | {
-            f"{prefix}_{name}": value for prefix, (body, interval) in spacecraft.items() if body in samples
-            for name, value in _with_backup(body, _measured(samples[body], interval), interval, fetch_backup, cancel,
-                                            warnings).items()})
+            f"{prefix}_{name}": value for prefix, (body, interval) in spacecraft.items()
+            for name, value in _with_backup(body, _measured(samples[body], interval) if body in samples else {}, interval,
+                                            fetch_backup, cancel, warnings).items()})
         for event, spacecraft in zip(result.events, looked_at)]
     if conditions is not None and orbits is not None:
         events, problems = _all_confirmed(result.search, events, conditions, orbits, cancel)

@@ -137,3 +137,7 @@ to images and looked at.
   declare (-1e30), and the axis went down to it. The rows also show the length of vectors, |B| and |V|. In exchange, such a panel cannot be
   kept as a SciQLop template.
 - **Curves.** The title gives the limit and says it is the red line, no curve is close to red, and names are side by side.
+- **The events first, the measured wind after.** Events come from orbits in seconds; CDAWeb can take minutes when it is silent. The
+  table is completed when the wind is known, and keeps the ticks, the selection, the order and the name. *Skip* keeps the events,
+  *Look up the wind* starts it again. When both sources of a spacecraft fail, nothing is written about it, rather than "0 % measured".
+- **Empty plots** say "No data at this time", or in a banner that CDAWeb does not answer.

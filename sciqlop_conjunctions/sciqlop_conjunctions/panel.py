@@ -19,15 +19,14 @@ from .form import SearchForm
 from .history import History, Remembered, SavedCatalogs
 from .model import ConjunctionError, InvalidSearch, Search, SearchResult
 from .presentation import search_text, summary
-from .results import ResultsView
+from .results import ResultsView, wind_was_looked_up
 
 log = logging.getLogger(__name__)
 
 
-def _found(api: ConjunctionsApi, search: Search, measured_wind: bool, progress: Callable[[float], None],
-           cancel: Callable[[], bool]) -> SearchResult:
-    result = api.find(search, progress=progress, cancel=cancel)
-    return api.with_measured_wind(result, cancel=cancel) if measured_wind else result
+def _with_wind(api: ConjunctionsApi, result: SearchResult, progress: Callable[[float], None],
+               cancel: Callable[[], bool]) -> SearchResult:
+    return api.with_measured_wind(result, cancel=cancel)  # nothing tells how long it takes
 
 
 class ConjunctionsPanel(QWidget):
@@ -65,6 +64,7 @@ class ConjunctionsPanel(QWidget):
         self.cancel_button.clicked.connect(self._cancel)
         self.results = ResultsView()
         self.results.tried.connect(self._try)
+        self.results.look_up_wind.clicked.connect(self._look_up_wind)
         self.results.save_bar.saved.connect(self._saved.remember)
         self._lay_out()
         self._say("")
@@ -157,8 +157,7 @@ class ConjunctionsPanel(QWidget):
 
     def _on_opened(self, path: str, result: SearchResult) -> None:
         self._end()
-        measured = any(name.endswith("_measured_fraction") for event in result.events for name in event.attributes)
-        self._show_again(Remembered(search=result.search, measured_wind=measured))
+        self._show_again(Remembered(search=result.search, measured_wind=wind_was_looked_up(result)))
         self._show_result(result, path)
 
     def _show_again(self, asked: Remembered) -> None:
@@ -208,15 +207,26 @@ class ConjunctionsPanel(QWidget):
             return
         self._say("")
         self._remember(search)
-        self._run(self._on_found, _found, self._api, search, self.form.measured_wind.isChecked())
+        self._run(self._on_found, self._api.find, search)
 
-    def _run(self, then: Callable[[SearchResult], None], function: Callable[..., SearchResult], *args) -> None:
+    def _look_up_wind(self) -> None:
+        """For the events that are shown: they can be used in the meantime, and stay if it fails or is skipped."""
+        if self.searching:
+            return
+        self._run(self._on_measured, _with_wind, self._api, self.results.result, failed=self._on_not_measured)
+        self.results.look_up_wind.hide()
+        self.cancel_button.setText("Skip")
+        self.progress.setRange(0, 0)  # busy
+        self._say("Looking up the measured solar wind. The events can already be used.")
+
+    def _run(self, then: Callable[[SearchResult], None], function: Callable[..., SearchResult], *args,
+             failed: Optional[Callable[[Exception], None]] = None) -> None:
         """In a thread, that can be cancelled and tells its progress."""
         self._show_searching(True)
         self._task = task = Task(self)
         task.progressed.connect(self._on_progress)
         task.succeeded.connect(then)
-        task.failed.connect(self._on_failed)
+        task.failed.connect(failed or self._on_failed)
         task.start(function, *args, progress=task.progress, cancel=task.abandoned)
 
     def _cancel(self) -> None:
@@ -227,23 +237,34 @@ class ConjunctionsPanel(QWidget):
         self._task = None
         self._say("")
         self._show_searching(False)
+        self.cancel_button.setText("Cancel")
+        self.results.offer_wind()
 
     def _on_progress(self, fraction: float) -> None:
         self.progress.setValue(round(100 * fraction))
-        if fraction >= 1 and self.form.measured_wind.isChecked():
-            self._say("Looking up the measured solar wind…")
-            self.progress.setRange(0, 0)  # busy: nothing tells how long it takes
 
     def _on_found(self, result: SearchResult) -> None:
         self._end()
-        self._show_result(result)
+        if self._show_result(result) and result.events and self.form.measured_wind.isChecked():
+            self._look_up_wind()
 
-    def _show_result(self, result: SearchResult, opened: Optional[str] = None) -> None:
+    def _on_measured(self, result: SearchResult) -> None:
+        self._end()
+        self.results.complete(result)
+
+    def _on_not_measured(self, error: Exception) -> None:
+        self._end()
+        self._say(f"The events are all there, but the measured wind could not be looked up: {error}")
+
+    def _show_result(self, result: SearchResult, opened: Optional[str] = None) -> bool:
+        """Whether it could be shown."""
         try:
             self.results.show_result(result, {c.id: c for c in self._api.conditions()}, opened)
+            return True
         except Exception as e:  # a contributed condition can give anything
             log.exception("could not show the result")
             self._say(f"{summary(result)} found, but they could not be shown: {e!r}")
+            return False
 
     def _on_failed(self, error: Exception) -> None:
         self._end()

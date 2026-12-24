@@ -1162,3 +1162,80 @@ def test_the_text_of_a_catalog_from_someone_else_is_never_read_as_html(qtbot, pa
     for label in (results.title, results.notice, results.about, results.save_bar.message, panel.message):
         assert label.textFormat() == Qt.PlainText
     assert "<b>" not in results.table.item(0, 3).toolTip() and "&lt;b&gt;" in results.table.item(0, 3).toolTip()
+
+
+@pytest.fixture
+def slow_wind(qtbot, panel, api):
+    """The events are found, and the measured wind is still being looked up."""
+    from dataclasses import replace
+
+    def measure(result, cancel=None):
+        api.cancel = cancel
+        assert api.go.wait(5)
+        return replace(result, warnings=api.warnings, events=tuple(replace(e, attributes=e.attributes | api.measured) for e in result.events))
+    api.with_measured_wind, api.warnings = measure, ()
+    api.measured = {"reference_measured_fraction": 0.0, "partner_measured_wind_speed": 350.0, "partner_measured_fraction": 1.0}
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"), stop="2026-01-01")
+    panel.form.measured_wind.setChecked(True)
+    find = api.find
+    api.find = lambda *a, **k: (find(*a, **k), api.go.clear())[0]
+    qtbot.mouseClick(panel.find_button, Qt.LeftButton)
+    qtbot.waitUntil(lambda: panel.results.result is not None)
+    yield panel.results
+    api.go.set()
+
+
+def test_the_events_are_shown_before_the_wind_is_known(panel, slow_wind):
+    assert panel.searching and slow_wind.table.rowCount() > 2
+    assert "wind" in panel.message.text() and panel.cancel_button.text() == "Skip"
+
+
+def test_what_was_done_while_the_wind_was_looked_up_is_kept(qtbot, panel, api, slow_wind):
+    table = slow_wind.table
+    table.sortByColumn(2, Qt.DescendingOrder)
+    table.select_event(1)
+    slow_wind._tick([1, 2])
+    slow_wind.save_bar.name.setText("Mine")
+    columns = table.columnCount()
+    api.go.set()
+    qtbot.waitUntil(lambda: not panel.searching)
+    assert table.columnCount() == columns + 1
+    assert table.event_index() == 1 and table.ticked() == [1, 2] and slow_wind.save_bar.name.text() == "Mine"
+    assert table.horizontalHeader().sortIndicatorSection() == 2
+    assert table.horizontalHeader().sortIndicatorOrder() == Qt.DescendingOrder
+    assert len(slow_wind.save_bar._result.events) == 2
+    assert all("partner_measured_wind_speed" in e.attributes for e in slow_wind.save_bar._result.events)
+
+
+def test_skipping_the_wind_keeps_the_events(qtbot, panel, api, slow_wind):
+    qtbot.mouseClick(panel.cancel_button, Qt.LeftButton)
+    assert api.cancel() and not panel.searching and slow_wind.table.rowCount() > 2
+    assert panel.find_button.isVisible() and slow_wind.look_up_wind.isVisible()
+
+
+def test_the_wind_can_be_looked_up_afterwards(qtbot, panel, api, slow_wind):
+    qtbot.mouseClick(panel.cancel_button, Qt.LeftButton)
+    api.go.set()
+    searches = len(api.searches)
+    qtbot.mouseClick(slow_wind.look_up_wind, Qt.LeftButton)
+    qtbot.waitUntil(lambda: not panel.searching)
+    assert len(api.searches) == searches and "partner_measured_wind_speed" in slow_wind.result.events[0].attributes
+    assert not slow_wind.look_up_wind.isVisible()
+
+
+def test_when_the_wind_cannot_be_had_the_events_stay_and_it_is_said(qtbot, panel, api, slow_wind):
+    api.measured, api.warnings = {}, ("CDAWeb does not answer",)
+    api.go.set()
+    qtbot.waitUntil(lambda: not panel.searching)
+    assert "CDAWeb does not answer" in slow_wind.notice.text() and slow_wind.table.rowCount() > 2
+    assert slow_wind.look_up_wind.isVisible()
+
+
+def test_a_bug_in_the_wind_does_not_take_the_events_away(qtbot, panel, api):
+    def broken(result, cancel=None):
+        raise RuntimeError("a bug")
+    api.with_measured_wind = broken
+    fill(panel)
+    panel.form.measured_wind.setChecked(True)
+    search(qtbot, panel)
+    assert "a bug" in panel.message.text() and "events" in panel.message.text() and panel.results.table.rowCount() > 0

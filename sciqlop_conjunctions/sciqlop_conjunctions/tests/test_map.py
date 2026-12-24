@@ -115,3 +115,11 @@ def test_a_spacecraft_far_from_the_equator_says_its_latitude(view):
     show(view, high, low, near_earth("R", 1.0))
     assert view.text_of("ULYSSES") == "ULYSSES, 80° north" and view.text_of("A") == "A, 12° south" and view.text_of("R") == "R"
     assert "80° north" in view.accessibleDescription()
+
+
+@pytest.mark.parametrize("away", range(0, 360, 15))
+@pytest.mark.parametrize("distance", [0.05, 0.08, 0.2])
+def test_names_do_not_cover_the_sun(view, away, distance):
+    show(view, near_earth("Parker Solar Probe", distance, away), near_earth("Solar Orbiter", 0.9, away))
+    sun = view.point(0, 0)
+    assert not any(name.contains(sun) for name in view.labels().values())
