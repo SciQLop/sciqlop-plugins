@@ -112,3 +112,12 @@ A dock in the centre, opened from the toolbar, the View menu or the Tools menu.
 
 Pure functions directly; widgets with a real search on made-up orbits, in an offscreen Qt; the dock in a real SciQLop window, rendered
 to images and looked at.
+
+## Added on 2026-12-24
+
+- **Timeline.** Above the table, a row per partner that has an event, along the whole period. A click selects the event.
+  Hidden for a single event, and can be turned off.
+- **Separation.** The sentence about an event gives how far ahead or behind in longitude, and north or south in latitude,
+  each partner is from the reference, in the inertial solar frame and at the time each one sees the event.
+- **Plot the data** goes back to the panel of an event already plotted, unless it was closed.
+- **Form.** The list of partners grows with its content, and "any or all partners" is only asked with several of them.

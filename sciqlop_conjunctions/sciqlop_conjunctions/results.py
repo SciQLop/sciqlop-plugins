@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import catalog, plot_panels
 from .background import Task
@@ -20,7 +20,9 @@ from .examples import Example
 from .map import MapView
 from .model import Condition, Event, Search, SearchResult
 from .places import places, wind
-from .presentation import Cell, about, as_text, closest_approaches, columns, default_name, explain, moments, rows, search_text, summary
+from .presentation import (Cell, about, as_text, closest_approaches, columns, default_name, explain, moments, rows, search_text,
+                           separations, summary)
+from .timeline import Timeline
 
 log = logging.getLogger(__name__)
 
@@ -54,10 +56,21 @@ class _Item(QTableWidgetItem):
         return self.data(_SORT_KEY) < other.data(_SORT_KEY)
 
 
+class _KeepsWarnings(QStyledItemDelegate):
+    """A selected cell would otherwise lose its color."""
+
+    def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
+        super().initStyleOption(option, index)
+        color = index.data(Qt.ForegroundRole)
+        if color is not None:
+            option.palette.setBrush(QPalette.HighlightedText, color)
+
+
 class EventTable(QTableWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setAccessibleName("Events found")
+        self.setItemDelegate(_KeepsWarnings(self))
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -97,6 +110,8 @@ class EventTable(QTableWidget):
         chosen = self.selectedItems()
         return self.item(chosen[0].row(), 0).data(Qt.UserRole) if chosen else None
 
+    def select_event(self, index: int) -> None:
+        self.selectRow(next(r for r in range(self.rowCount()) if self.item(r, 0).data(Qt.UserRole) == index))
 
     def ticked(self) -> list[int]:
         """Which events are ticked, whatever the order shown."""
@@ -343,6 +358,11 @@ class ResultsView(QWidget):
         self.about.setWordWrap(True)
         self.about.setAccessibleName("About the selected event")
         self.about.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.timeline = Timeline()
+        self.timeline.chosen.connect(self.table.select_event)
+        self.show_timeline = QCheckBox("Timeline", checked=True)
+        self.show_timeline.setToolTip("Shows every event over the whole period, a row per partner; click one to select it")
+        self.show_timeline.toggled.connect(self._show_or_hide_timeline)
         self.curves = CurvesView()
         self.map = MapView()
         self.show_map = QCheckBox("Map", checked=True)
@@ -369,13 +389,13 @@ class ResultsView(QWidget):
         self._actions = QWidget()
         actions = QHBoxLayout(self._actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        for button in (self.tick_all, self.plot_data, self.show_in_plot, self.whole, self.show_map, self.copy):
+        for button in (self.tick_all, self.plot_data, self.show_in_plot, self.whole, self.show_timeline, self.show_map, self.copy):
             actions.addWidget(button)
         actions.addStretch(1)
-        for widget in (self.title, self._offered, self.notice, self._actions, self._split, self.save_bar):
+        for widget in (self.title, self._offered, self.notice, self._actions, self.timeline, self._split, self.save_bar):
             layout.addWidget(widget, 1 if widget is self._split else 0)
         layout.addStretch(0)  # keeps the title and the examples together at the top
-        for widget in (self.notice, self._actions, self._split, self.save_bar):
+        for widget in (self.notice, self._actions, self.timeline, self._split, self.save_bar):
             widget.hide()
 
     def offer(self, examples: list[Example]) -> None:
@@ -402,8 +422,10 @@ class ResultsView(QWidget):
         self.table.blockSignals(False)
         self.table.setVisible(bool(result.events))
         self.curves.show_result(result, conditions)
+        self.timeline.show_events(result.events, result.search.start, result.search.stop, curve_colors(result))
         self._split.show()
         self._show_or_hide_map()
+        self._show_or_hide_timeline()
         self.save_bar.setVisible(bool(result.events))
         self._actions.setVisible(bool(result.events))
         if result.events:
@@ -419,15 +441,20 @@ class ResultsView(QWidget):
     def _show_selected(self) -> None:
         event = self.selected()
         if event is not None:
+            seen = places(self.result.search, event)
             self.curves.show_event(self.table.event_index(), event)
-            self.about.setText(about(event))
-            self.map.show_places(places(self.result.search, event), wind(self.result.search, event), curve_colors(self.result))
+            self.timeline.select(self.table.event_index())
+            self.about.setText(self._told(event))
+            self.map.show_places(seen, wind(self.result.search, event), curve_colors(self.result))
+
+    def _told(self, event: Event) -> str:
+        return f"{about(event)} {separations(places(self.result.search, event))}".strip()
 
     def _plot_data(self) -> None:
         event = self.selected()
         if event is None:
             return
-        self.about.setText(f"{about(event)} {self._plotted(event)}".strip())
+        self.about.setText(f"{self._told(event)} {self._plotted(event)}".strip())
 
     def _plotted(self, event: Event) -> str:
         """Plots the data of an event, and tells what could not be."""
@@ -453,6 +480,11 @@ class ResultsView(QWidget):
 
     def _show_or_hide_map(self) -> None:
         self.map.setVisible(self.show_map.isChecked() and self.result is not None and bool(self.result.events))
+
+    def _show_or_hide_timeline(self) -> None:
+        several = self.result is not None and len(self.result.events) > 1
+        self.show_timeline.setVisible(several)
+        self.timeline.setVisible(several and self.show_timeline.isChecked())
 
     def _copy(self) -> None:
         titles, cells = self._shown

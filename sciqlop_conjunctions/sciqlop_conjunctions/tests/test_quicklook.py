@@ -72,6 +72,20 @@ def test_a_spacecraft_without_known_products_has_no_row():
     assert {r.body for r in rows} == {"Earth"} and unknown(seen, rows) == ["solar wind data for JUICE"]
 
 
+def test_the_same_event_is_not_plotted_twice(panels, monkeypatch):
+    raised = []
+    monkeypatch.setattr(plot_panels, "_bring_forward", raised.append)
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
+    seen = [place("Earth"), place("JUICE")]
+    first = plot_panels.show_data("x", seen, start, stop)
+    assert plot_panels.show_data("x", seen, start, stop) == first and len(panels) == 1 and raised == ["x"]
+    plot_panels.show_data("x", [place("Earth"), place("ACE")], start, stop)
+    assert len(panels) == 2, "another event"
+    panels.clear()
+    plot_panels.show_data("x", seen, start, stop)
+    assert len(panels) == 1, "it was closed"
+
+
 class FakePlot:
     def set_axis_label(self, axis, label, unit=None):
         self.label = axis, label, unit
@@ -100,6 +114,8 @@ class FakePanel:
 def panels(qapp, monkeypatch):
     from SciQLop.user_api import plot
     made = []
+    monkeypatch.setattr(plot_panels, "_opened", {})
+    monkeypatch.setattr(plot_panels, "names", lambda: [p.name for p in made])
     monkeypatch.setattr(plot, "create_plot_panel", lambda name=None: made.append(FakePanel(name)) or made[-1])
     monkeypatch.setattr(plot_panels, "_paths", lambda products: {p: ["speasy", "cda", p] for p in products})
     monkeypatch.setattr(plot_panels, "_covers", everything)

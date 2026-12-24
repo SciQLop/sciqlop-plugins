@@ -11,7 +11,7 @@ from pydantic.fields import FieldInfo
 
 from .engine import attribute_keys, partner_interval, partner_prefix
 from .model import Condition, Event, Limit, Search, SearchResult
-from .places import best_time
+from .places import Place, best_time
 
 Conditions = Mapping[str, Condition]
 
@@ -186,6 +186,20 @@ def about(event: Event) -> str:
     """When it holds best, then its notes."""
     best, notes = datetime.fromtimestamp(best_time(event), tz=timezone.utc), "; ".join(_notes(event))
     return f"Best match on {best:%Y-%m-%d} at {best:%H:%M} UTC." + (f" {notes[0].upper()}{notes[1:]}." if notes else "")
+
+
+def _separation(here: Place, there: Place) -> str:
+    ahead, north = (there.longitude - here.longitude + 180) % 360 - 180, there.latitude - here.latitude
+    return (f"{there.body} is {abs(ahead):.1f}° {'ahead' if ahead >= 0 else 'behind'} and "
+            f"{abs(north):.1f}° {'north' if north >= 0 else 'south'} of {here.body}")
+
+
+def separations(seen: list[Place]) -> str:
+    """Of each partner from the reference, which comes first. The Sun has no direction seen from itself."""
+    if not seen or not seen[0].distance:
+        return ""
+    apart = [_separation(seen[0], partner) for partner in seen[1:] if partner.distance]
+    return f"Seen from the Sun, {'; '.join(apart)}." if apart else ""
 
 
 def _row(result: SearchResult, event: Event, shown: list[Column]) -> list[Cell]:

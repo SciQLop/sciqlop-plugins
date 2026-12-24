@@ -965,3 +965,60 @@ def test_a_recent_search_brings_back_its_catalog(panel):
     assert panel.form.search().during == "Provider//Mine//CMEs"
     panel.form.show_search(asked.model_copy(update={"during": None}))
     assert panel.form.search().during is None
+
+
+def test_several_events_are_shown_at_a_glance_and_chosen_there(qtbot, panel):
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"), stop="2026-01-01")
+    search(qtbot, panel)
+    results = panel.results
+    assert len(results.result.events) > 1 and results.timeline.isVisible()
+    index, _, bar = results.timeline.bars()[-1]
+    qtbot.mouseClick(results.timeline, Qt.LeftButton, pos=bar.center().toPoint())
+    assert results.selected() is results.result.events[index] and results.timeline.selected == index
+    results.table.selectRow(0)
+    assert results.timeline.selected == results.table.event_index()
+
+
+def test_a_single_event_needs_no_timeline(qtbot, panel):
+    fill(panel, start="2024-05-01", stop="2024-08-01")
+    search(qtbot, panel)
+    assert len(panel.results.result.events) == 1 and not panel.results.timeline.isVisible()
+
+
+def test_the_list_of_partners_takes_no_room_when_empty(qtbot, panel):
+    partners = panel.form.partners
+    assert not partners._list.isVisible() and not partners._remove.isVisible()
+    partners.add("Solar Orbiter")
+    assert partners._list.isVisible() and partners._remove.isVisible()
+    one = partners._list.height()
+    partners.add("Parker Solar Probe")
+    qtbot.waitUntil(lambda: partners._list.height() > one)
+    partners.clear()
+    assert not partners._list.isVisible()
+
+
+def test_any_or_all_is_only_asked_with_several_partners(panel):
+    form = panel.form
+    form.partners.add("Solar Orbiter")
+    assert not form.match.isVisible()
+    form.partners.add("Parker Solar Probe")
+    assert form.match.isVisible()
+    form.match.setCurrentIndex(1)
+    form.partners.clear()
+    assert not form.match.isVisible()
+
+
+def test_a_warning_stays_red_in_the_selected_row(qtbot):
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QStyleOptionViewItem
+    from sciqlop_conjunctions.presentation import Cell
+    from sciqlop_conjunctions.results import _WARNING, EventTable
+    table = EventTable()
+    qtbot.addWidget(table)
+    table.show_events(["a", "b"], [[Cell("1", 1), Cell("17.7", 17.7, "Outside the limit")]])
+
+    def selected_text(column):
+        index, option = table.model().index(0, column), QStyleOptionViewItem()
+        table.itemDelegateForIndex(index).initStyleOption(option, index)
+        return option.palette.color(QPalette.HighlightedText)
+    assert selected_text(1) == _WARNING != selected_text(0)

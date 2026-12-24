@@ -231,6 +231,20 @@ def test_the_notes_of_an_event_make_a_sentence():
     event = find(RADIAL).events[0]
     best = datetime.fromisoformat(event.attributes["radial_alignment_closest_time"])
     assert about(event) == f"Best match on {best:%Y-%m-%d} at {best:%H:%M} UTC."
+
+
+def test_the_separation_is_told_in_longitude_and_latitude():
+    from sciqlop_conjunctions.places import Place
+    from sciqlop_conjunctions.presentation import separations
+    here = Place("Earth", 0, 359.0, -1.0, 1.0)
+    assert separations([here, Place("Solar Orbiter", 0, 2.5, 3.0, 0.5)]) == "Seen from the Sun, Solar Orbiter is 3.5° ahead and 4.0° north of Earth."
+    assert separations([here, Place("ACE", 0, 358.96, -1.0, 1.0), Place("Stereo-A", 0, 300.0, -3.0, 1.0)]) == (
+        "Seen from the Sun, ACE is 0.0° behind and 0.0° north of Earth; Stereo-A is 59.0° behind and 2.0° south of Earth.")
+    assert separations([]) == separations([here]) == separations([Place("Sun", 0, 0, 0, 0), here]) == ""
+
+
+def test_what_does_not_hold_ends_the_sentence_about_an_event():
+    from sciqlop_conjunctions.presentation import about
     assert about(with_wind(False).events[0]).endswith(" UTC. Does not hold with the measured wind; prediction.")
 
 

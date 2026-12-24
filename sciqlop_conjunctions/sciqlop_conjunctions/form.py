@@ -24,6 +24,7 @@ from .presentation import explain, unit_of
 
 Coverage = Mapping[str, tuple[datetime, datetime]]
 _HOUR = 3600.0
+_LINES_SHOWN = 6
 _FAR = ("Voyager_1", "Voyager_2", "Pioneer10", "Pioneer11")
 _USUAL_PARTNERS = [body for body in SPEED_PRODUCTS if body not in _FAR]
 _LAST_WIND = {"Helios1": datetime(1981, 12, 31, tzinfo=timezone.utc),
@@ -302,7 +303,6 @@ class PartnerList(QWidget):
         self._list = QListWidget()
         self._list.setAccessibleName("Partners")
         self._list.setSelectionMode(QListWidget.ExtendedSelection)
-        self._list.setMaximumHeight(72)
         self._remove = QToolButton(text="Remove selected")
         self._remove.clicked.connect(self._remove_selected)
         self._list.itemSelectionChanged.connect(self._show_remove)
@@ -312,6 +312,16 @@ class PartnerList(QWidget):
         for widget in (self.entry, self._list, self._remove):
             layout.addWidget(widget)
         self._show_remove()
+        self.changed.connect(self._fit_list)
+        self._fit_list()
+
+    def _fit_list(self) -> None:
+        """No room for nobody, then a line each up to a limit."""
+        count = self._list.count()
+        self._list.setVisible(count > 0)
+        self._remove.setVisible(count > 0)
+        if count:
+            self._list.setFixedHeight(min(count, _LINES_SHOWN) * self._list.sizeHintForRow(0) + 2 * self._list.frameWidth() + 4)
 
     def set_bodies(self, bodies: Coverage) -> None:
         self._bodies = bodies
@@ -398,6 +408,7 @@ class SearchForm(QWidget):
         self.partners = PartnerList()
         self.partners.refused.connect(self.message)
         self.partners.changed.connect(lambda: self.message.emit(""))
+        self.partners.changed.connect(self._show_match)
         self.match = _steady(QComboBox())
         self.match.addItem("with any of the partners", "any")
         self.match.addItem("with all the partners at once", "all")
@@ -426,7 +437,7 @@ class SearchForm(QWidget):
         self.add_condition(RADIAL_ALIGNMENT.id)
 
     def _lay_out(self) -> None:
-        who = QFormLayout()
+        who = self._who = QFormLayout()
         who.addRow("Reference", self.reference)
         who.addRow("", self._coverage)
         who.addRow("Partners", self.partners)
@@ -436,6 +447,7 @@ class SearchForm(QWidget):
         who.addRow("To (UTC)", self.stop)
         who.addRow("", self.all_dates)
         who.addRow("Only during", self.during)
+        self._show_match()
         events = QFormLayout()
         events.addRow("Join events closer than", self.merge_gap)
         events.addRow("Ignore events shorter than", self.min_duration)
@@ -451,6 +463,10 @@ class SearchForm(QWidget):
         self._bodies = bodies
         _offer(self.reference, bodies)
         self.partners.set_bodies(bodies)
+
+    def _show_match(self) -> None:
+        """Any or all is the same with a single partner."""
+        self._who.setRowVisible(self.match, len(self.partners.names()) > 1)
 
     def set_period(self, start: datetime, stop: datetime) -> None:
         for edit, moment in ((self.start, start), (self.stop, stop)):
