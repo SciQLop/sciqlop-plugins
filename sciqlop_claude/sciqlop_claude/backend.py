@@ -46,6 +46,7 @@ try:
         AssistantMessage,
         PermissionResultAllow,
         PermissionResultDeny,
+        HookMatcher,
         ToolResultBlock,
         UserMessage,
     )
@@ -80,6 +81,17 @@ def remember_session(backend, result) -> None:
 
 
 _MCP_SERVER_NAME = "sciqlop"
+
+# Claude Code's own tools that change nothing: never asked about, whatever the mode. Any other tool, a future one
+# included, follows the mode. A sub-agent's calls are checked one by one, so starting one is harmless.
+_CHANGES_NOTHING = frozenset({
+    "Read", "Glob", "Grep", "LS", "NotebookRead", "WebSearch", "WebFetch", "Skill", "ToolSearch",
+    "TodoWrite", "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "TaskOutput", "Task", "Agent",
+    "EnterPlanMode", "ExitPlanMode", "AskUserQuestion",
+})
+_READ_ONLY_REFUSAL = (
+    "write actions are currently disabled — ask the user to enable write mode in the SciQLop chat dock"
+)
 
 # claude_agent_sdk's stdio transport caps each newline-delimited JSON message at
 # _DEFAULT_MAX_BUFFER_SIZE (1 MB). The CLI echoes tool results back over that
@@ -317,6 +329,9 @@ class ClaudeBackend:
             mcp_servers={_MCP_SERVER_NAME: server},
             allowed_tools=allowed,
             can_use_tool=self._permission_check if permission_gate_active else None,
+            # A default mode in the user's Claude settings (auto, bypass) would skip can_use_tool.
+            permission_mode="default",
+            hooks={"PreToolUse": [HookMatcher(hooks=[self._hold_read_only])]},
             model=self._model,
             effort=self._effort,
             resume=self._resume,
@@ -659,23 +674,38 @@ class ClaudeBackend:
             return PermissionResultDeny(message=f"question callback failed: {e}")
         return PermissionResultAllow(updated_input={**tool_input, "answers": answers})
 
+    def _sciqlop_tool(self, tool_name: str) -> Optional[str]:
+        name = tool_name.removeprefix(f"mcp__{_MCP_SERVER_NAME}__")
+        return name if name != tool_name and any(t["name"] == name for t in self._tools) else None
+
+    def _changes_nothing(self, tool_name: str) -> bool:
+        ours = self._sciqlop_tool(tool_name)
+        return ours not in self._gated_names if ours is not None else tool_name in _CHANGES_NOTHING
+
+    def _tool_label(self, tool_name: str, context) -> str:
+        return self._sciqlop_tool(tool_name) or getattr(context, "display_name", None) or tool_name
+
+    async def _hold_read_only(self, hook_input, _tool_use_id, _context) -> dict:
+        """An allow rule in the user's Claude settings answers before `can_use_tool` runs; a hook always runs."""
+        if self._write_mode != AgentWriteMode.NONE or self._changes_nothing(hook_input["tool_name"]):
+            return {}
+        return {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": _READ_ONLY_REFUSAL,
+        }}
+
     async def _permission_check(self, tool_name: str, tool_input: dict, context):
-        short = tool_name.split("__")[-1]
-        if short == "AskUserQuestion" and self._ask_question_cb is not None:
+        if tool_name == "AskUserQuestion" and self._ask_question_cb is not None:
             return await self._answer_question(tool_input)
-        if short not in self._gated_names:
+        if self._changes_nothing(tool_name):
             return PermissionResultAllow(updated_input=tool_input)
         if self._write_mode == AgentWriteMode.NONE:
-            return PermissionResultDeny(
-                message=(
-                    "write actions are currently disabled — ask the user to "
-                    "enable write mode in the SciQLop chat dock"
-                )
-            )
+            return PermissionResultDeny(message=_READ_ONLY_REFUSAL)
         if self._write_mode == AgentWriteMode.YOLO:
             return PermissionResultAllow(updated_input=tool_input)
         try:
-            allowed = await self._confirm_cb(short, tool_input)
+            allowed = await self._confirm_cb(self._tool_label(tool_name, context), tool_input)
         except Exception as e:
             return PermissionResultDeny(message=f"approval callback failed: {e}")
         if allowed:
