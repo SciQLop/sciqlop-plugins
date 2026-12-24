@@ -95,6 +95,7 @@ class FakePanel:
     zoom_limit_seconds = 86400.0
 
     def __init__(self, name):
+        self.unfolded = []
         self.name, self.plots, self.drawn, self.colors, self.layers = name, [], [], {}, []
 
     def add_layer(self, marks, scope):
@@ -107,7 +108,10 @@ class FakePanel:
             self.plots.append(FakePlot())
         self.drawn.append((product, plot_index, options))
         self.colors[product[-1]] = colors and [c.name() for c in colors]
-        return self.plots[plot_index], object()
+        return self.plots[plot_index], self.graph(product[-1])
+
+    def graph(self, product):
+        return SimpleNamespace(_impl=SimpleNamespace(set_legend_expanded=lambda on: self.unfolded.append((product, on))))
 
 
 @pytest.fixture
@@ -145,6 +149,19 @@ def test_components_drawn_one_by_one_have_the_colors_of_a_vector(panels):
     components = [[panel.colors[f"{s}_COHO1HR_MERGED_MAG_PLASMA/{c}"] for c in ("BR", "BT", "BN")] for s in ("OMNI", "STA")]
     assert components == [[["#1f77b4"], ["#ff7f0e"], ["#2ca02c"]]] * 2
     assert panel.colors["OMNI_COHO1HR_MERGED_MAG_PLASMA/V"] is None
+
+
+def test_the_legend_of_a_vector_tells_which_color_is_which_component(panels):
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
+    plot_panels.show_data("x", [place("Solar Orbiter", 0.5)], start, stop)
+    assert ("SOLO_L2_MAG-RTN-NORMAL-1-MINUTE/B_RTN", True) in panels[0].unfolded
+
+
+def test_a_sciqlopplots_that_cannot_unfold_a_legend_still_plots(panels, monkeypatch):
+    monkeypatch.setattr(FakePanel, "graph", lambda self, product: SimpleNamespace(_impl=object()))
+    start, stop = (datetime.fromtimestamp(t, tz=timezone.utc) for t in (T, T + DAY))
+    plot_panels.show_data("x", [place("Solar Orbiter", 0.5)], start, stop)
+    assert panels[0].plots
 
 
 def test_quantities_that_end_before_the_others_are_named():

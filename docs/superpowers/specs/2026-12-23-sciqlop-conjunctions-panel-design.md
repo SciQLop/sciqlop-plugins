@@ -125,3 +125,8 @@ to images and looked at.
   colleague: events as they are now, form, curves and map. Events from elsewhere are not shown, and the panel says that
   replacing the catalog would remove them. It is saved back in place, unless it is renamed. `api.load(path)` in a notebook.
 - **Warnings** in the table carry a sign: the theme overrides the color of a selected row.
+- **Tick only** the events of one partner, or those that hold with the measured wind.
+- **Catalogs of others** are not trusted: their text is never shown as HTML nor copied as a spreadsheet formula, and a
+  period is at most 200 years long.
+- **Legends** of the plotted data are unfolded, so each component has its name and color. This needs a SciQLopPlots with
+  `set_legend_expanded`; with an older one the legend stays folded, and a click unfolds it.

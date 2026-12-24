@@ -77,13 +77,21 @@ def _colors(row: Row) -> list[dict]:
     return [{"colors": [QColor(color)]} for color in _COMPONENTS] if len(row.products) > 1 else [{}]
 
 
+def _unfold_legend(graph) -> None:
+    """To show the name and color of each component. SciQLop does not wrap it, and SciQLopPlots up to 0.53 lacks it."""
+    unfold = getattr(graph._impl, "set_legend_expanded", None)
+    if unfold is not None:
+        unfold(True)
+
+
 def _add(panel, row: Row, paths: dict[str, list[str]]) -> None:
     shift = {"time_offset": row.delay} if row.delay else {}
     (first, look), *others = zip((paths[p] for p in row.products), _colors(row))
-    plot, _ = panel.plot_product(first, **shift, **look)
+    plot, graph = panel.plot_product(first, **shift, **look)
     index = len(panel.plots) - 1
     for path, look in others:
         panel.plot_product(path, plot_index=index, **shift, **look)
+    _unfold_legend(graph)
     plot.set_axis_label("y", f"{_SHORT.get(row.body, row.body)}\n{row.label}", row.unit)
 
 
