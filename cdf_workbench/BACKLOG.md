@@ -150,3 +150,5 @@ Every variable of 34 files of the compression corpus was previewed and listed wi
   Reported to the CDFpp session on 2026-12-24. There, on the unmerged branch `fix/text-not-utf8`: text values that are
   not UTF-8 are readable, a text padding can be set. Reading such a padding waits for a choice of API; then drop the
   workaround `pad_value_of` in `document.py`.
+- [ ] **U5** (S) `lint.py` runs the rules one by one when AstraLint crashes. Fixed in AstraLint by its commit bedcc9f, not
+  released on 2026-12-24. Once a release has it, require that version and drop `_issues_of_rule`.
