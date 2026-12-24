@@ -41,7 +41,7 @@ def quality_summary(report: QualityReport) -> tuple[str, str]:
     level = ("error" if valid <= _ERROR_BELOW
              else "ok" if _is_complete(valid) and report.epoch_gaps == 0 else "warning")
     text = (f"{_pct(valid)} valid · {_pct(report.fill_percentage)} fill · "
-            f"{_pct(report.out_of_range_percentage)} out of range · {report.epoch_gaps} gaps")
+            f"{_pct(report.out_of_range_percentage)} out of range · {count_of(report.epoch_gaps, 'gap')}")
     return ("✓ " + text if level == "ok" else text), level
 
 
@@ -51,3 +51,27 @@ def common_prefix(names: list[str]) -> str:
         return ""
     prefix = commonprefix(names)
     return prefix[:prefix.rfind("_") + 1]
+
+
+def fitted_name(name: str, prefix: str, width: int, measure) -> tuple[str, str]:
+    """(dimmed start, rest) of a name. In a narrow list, what all names share gives way first."""
+    if not prefix or not name.startswith(prefix):
+        return "", name
+    return (prefix if measure(name) <= width else "…"), name[len(prefix):]
+
+
+def compression_name(compression: str) -> str:
+    """"CompressionType.gzip_compression" is gzip."""
+    name = compression.rpartition(".")[2].removesuffix("_compression")
+    return "none" if name == "no" else name
+
+
+def records_summary(info: VariableInfo) -> str:
+    """e.g. "78 records × 140 × 140 · nT"."""
+    dims = info.shape[:-1] if info.cdf_type in _TEXT else info.shape
+    size = " × ".join([count_of(dims[0] if dims else 0, "record"), *(str(d) for d in dims[1:])])
+    return " · ".join(part for part in (size, info.units.strip()) if part)
+
+
+def count_of(number: int, noun: str) -> str:
+    return f"{number} {noun}{'' if number == 1 else 's'}"

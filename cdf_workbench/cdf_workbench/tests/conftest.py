@@ -45,6 +45,12 @@ def _prevent_exit_segfault():
     # atexit handler will run after pytest returns
 
 
+@pytest.fixture(autouse=True)
+def _recent_files_of_the_test(tmp_path, monkeypatch):
+    from cdf_workbench import recent
+    monkeypatch.setattr(recent, "store", lambda: tmp_path / "recent" / "files.json")
+
+
 @pytest.fixture
 def sample_cdf_bytes():
     """Create a minimal valid CDF file in memory."""

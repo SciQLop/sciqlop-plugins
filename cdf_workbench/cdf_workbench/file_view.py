@@ -10,11 +10,11 @@ import numpy as np
 if TYPE_CHECKING:
     from SciQLop.core.plot_hints import PlotHints
 from PySide6.QtCore import (
-    Qt, QProcess, QRunnable, QThread, QThreadPool, QTimer, Signal, QObject, QSortFilterProxyModel,
+    Qt, QProcess, QRunnable, QSignalBlocker, QThread, QThreadPool, QTimer, Signal, QObject, QSortFilterProxyModel,
 )
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTreeView, QLineEdit, QMenu, QCheckBox, QLabel,
-    QInputDialog, QMessageBox, QFileDialog,
+    QInputDialog, QMessageBox, QFileDialog, QTabWidget,
 )
 import pycdfpp
 
@@ -24,16 +24,20 @@ from .document import (
     Attribute, Document, DocumentSession, GlobalAttribute, attribute_lists, global_attribute_lists, to_cdf,
 )
 from .edits import (
-    add_variable, decode_text, delete_variable, format_value, new_variable, references_to, remove_global_attribute,
+    TIME_TYPES, add_variable, datetimes, decode_text, delete_variable, format_value, links_of, new_variable,
+    references_to, remove_global_attribute,
     remove_variable_attribute, rename_variable, set_global_attribute, set_variable_attribute,
     set_variable_values, values_editable,
 )
+from .file_facts import file_facts
 from .values_dialog import ValuesDialog
+from .values_table import ValuesModel, ValuesTable
 from .variable_dialog import VariableDialog
 from .axis_bar import Axis, AxisModeBar
-from .memory import available_memory, decoded_nbytes, memory_problem
+from .background import LatestOnly
+from .memory import available_memory, decoded_nbytes, format_bytes, memory_problem
 from .reduce import Mode, axis_attribute, default_modes, needs_reduction, reduce_values, reduced_info
-from .tree_model import CdfTreeModel, CdfItemDelegate, VariableInfo
+from .tree_model import SEARCH_ROLE, CdfTreeModel, CdfItemDelegate, VariableInfo
 from .inspector import CdfInspectorWidget
 from .preview import CdfPreviewWidget
 from .presentation import common_prefix
@@ -50,6 +54,9 @@ SPARKLINE_SIZE_LIMIT = 100 * 1024 * 1024
 # Above this threshold the plot becomes unusable and freezes the UI (e.g. CDFs
 # where axis-1 is samples-per-record, not components).
 MAX_LINE_COMPONENTS = 32
+
+# Bigger variables take seconds to decompress: read them in the background.
+READ_AT_ONCE_BYTES = 30 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -149,7 +156,9 @@ def _apply_data_time_range(panel, x: np.ndarray) -> None:
 
 
 def _send_line(panel, bundle: PlotBundle):
-    plot, _ = panel.plot_data(bundle.x, bundle.values)
+    labels = list(bundle.hints.component_labels or [])
+    n_lines = bundle.values.shape[1] if bundle.values.ndim == 2 else 1
+    plot, _ = panel.plot_data(bundle.x, bundle.values, **({"labels": labels} if len(labels) == n_lines else {}))
     return plot
 
 
@@ -160,10 +169,18 @@ def _send_spectrogram(panel, bundle: PlotBundle):
     return plot
 
 
+def _one_per_record(values: np.ndarray) -> np.ndarray:
+    """Old files store times as (records, 1)."""
+    return values.reshape(len(values)) if values.size == len(values) else values
+
+
 def _record_axis(depend_0) -> np.ndarray:
-    if depend_0.type in _TIME_TYPES:
-        return pycdfpp.to_datetime64(depend_0.values)
-    return depend_0.values
+    values = depend_0.values
+    return _one_per_record(datetimes(values) if depend_0.type in TIME_TYPES else values)
+
+
+def _seconds(times: np.ndarray) -> np.ndarray:
+    return times.astype("datetime64[ns]").astype(np.int64) / 1e9
 
 
 class AnalysisWorker(QObject):
@@ -235,7 +252,6 @@ class AnalysisWorker(QObject):
 
 _NON_PLOTTABLE_TYPES = {pycdfpp.DataType.CDF_CHAR, pycdfpp.DataType.CDF_UCHAR, pycdfpp.DataType.CDF_NONE}
 _TEXT_TYPES = {pycdfpp.DataType.CDF_CHAR, pycdfpp.DataType.CDF_UCHAR}
-_TIME_TYPES = {pycdfpp.DataType.CDF_EPOCH, pycdfpp.DataType.CDF_EPOCH16, pycdfpp.DataType.CDF_TIME_TT2000}
 
 
 def _parse_lint_output(stdout: bytes) -> Optional[LintReport]:
@@ -270,21 +286,29 @@ def _text_labels(raw: np.ndarray) -> list[str]:
     return [decode_text(s).strip() if isinstance(s, bytes) else str(s).strip() for s in raw.tolist()]
 
 
-def _is_plottable(info: VariableInfo) -> bool:
+def _python_name(name: str) -> str:
+    return re.sub(r"\W|^(?=\d)", "_", name)
+
+
+def _why_not_plotted(info: VariableInfo) -> str:
+    """Empty when it can be plotted."""
+    ndim, display_type = len(info.shape), info.display_type.lower()
     if info.cdf_type in _NON_PLOTTABLE_TYPES:
-        return False
-    if info.display_type.lower() == "no_plot":
-        return False
-    ndim = len(info.shape)
+        return "it is text" if info.cdf_type in _TEXT_TYPES else "it has no type"
+    if display_type == "no_plot":
+        return "its DISPLAY_TYPE is no_plot"
     if ndim == 0 or any(s == 0 for s in info.shape):
-        return False
-    if needs_reduction(info):
-        return True
-    if ndim > 2:
-        return False
-    if ndim == 2 and info.display_type.lower() != "spectrogram" and info.shape[1] > MAX_LINE_COMPONENTS:
-        return False
-    return True
+        return "it is empty"
+    if info.shape[0] == 1:
+        return "it has a single record"
+    if ndim == 2 and display_type != "spectrogram" and info.shape[1] > MAX_LINE_COMPONENTS:
+        return (f"{info.shape[1]} lines are too many to draw. "
+                "Set DISPLAY_TYPE to spectrogram if its columns are energies, frequencies or angles")
+    return "" if ndim <= 2 or needs_reduction(info) else "it has too many dimensions"
+
+
+def _is_plottable(info: VariableInfo) -> bool:
+    return not _why_not_plotted(info)
 
 
 AFTER_EDIT_DELAY_MS = 1000
@@ -355,6 +379,8 @@ class CdfFileView(QWidget):
         self._modes: dict[str, tuple[Mode, ...]] = {}
         self._y_scales: dict[str, str] = {}
         self._previewed: Optional[VariableInfo] = None
+        self._last_bundle: tuple = (None, None, None)  # document, what was chosen, bundle
+        self._reader = LatestOnly(self)
         self._source = source
         self._main_window = main_window
         self._quality_reports: dict[str, QualityReport] = {}
@@ -386,7 +412,8 @@ class CdfFileView(QWidget):
         left_layout.setContentsMargins(0, 0, 0, 0)
 
         self._search = QLineEdit()
-        self._search.setPlaceholderText("Filter variables...")
+        self._search.setPlaceholderText("Filter by name, description or unit…")
+        self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(self._on_filter_changed)
         left_layout.addWidget(self._search)
 
@@ -395,6 +422,7 @@ class CdfFileView(QWidget):
         self._proxy_model.setSourceModel(self._tree_model)
         self._proxy_model.setRecursiveFilteringEnabled(True)
         self._proxy_model.setFilterCaseSensitivity(Qt.CaseInsensitive)
+        self._proxy_model.setFilterRole(SEARCH_ROLE)
 
         self._tree_view = QTreeView()
         self._tree_view.setModel(self._proxy_model)
@@ -410,6 +438,9 @@ class CdfFileView(QWidget):
         self._tree_view.setContextMenuPolicy(Qt.CustomContextMenu)
         self._tree_view.customContextMenuRequested.connect(self._show_context_menu)
 
+        self._no_match = QLabel("No variable matches this filter")
+        self._no_match.hide()
+        left_layout.addWidget(self._no_match)
         left_layout.addWidget(self._tree_view)
         splitter.addWidget(left)
 
@@ -447,20 +478,37 @@ class CdfFileView(QWidget):
         preview_layout.addLayout(controls)
         self._preview = CdfPreviewWidget()
         preview_layout.addWidget(self._preview)
+        self._values = ValuesTable()
+        self._pages = QTabWidget()
+        self._pages.setDocumentMode(True)
+        self._pages.addTab(preview_pane, "Preview")
+        self._pages.addTab(self._values, "Values")
+        self._reads_values = False
+        self._pages.tabBarClicked.connect(self._remember_page)
+        self._pages.currentChanged.connect(self._show_page)
+        right_splitter.addWidget(self._pages)
+
         self._preview_message = QLabel()
         self._preview_message.setWordWrap(True)
+        self._preview_message.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._preview_message.hide()
-        preview_layout.addWidget(self._preview_message)
-        right_splitter.addWidget(preview_pane)
+        right = QWidget()
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(0, 0, 0, 0)
+        right_layout.addWidget(right_splitter, 1)
+        right_layout.addWidget(self._preview_message)
 
+        right_splitter.setSizes([1000, 1000])
         self._right_splitter = right_splitter
 
-        splitter.addWidget(right_splitter)
-        splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 2)
+        splitter.addWidget(right)
+        splitter.setSizes([440, 960])
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        self._splitter = splitter
 
         layout.addWidget(splitter)
-        self._show_global_attributes()
+        self._show_file()
 
     @property
     def session(self) -> Optional[DocumentSession]:
@@ -483,8 +531,7 @@ class CdfFileView(QWidget):
         if current is not None and current in self._doc:
             self.select_variable(current)
         else:
-            self._show_global_attributes()
-            self._clear_preview()
+            self._show_file()
 
     def _ask_attribute(self, title: str, name: str, data_type, entries: list[str], multi_entry: bool,
                        entry_types=()):
@@ -599,30 +646,101 @@ class CdfFileView(QWidget):
         except ValueError as e:
             self.show_problem(str(e))
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        h = self._right_splitter.height()
-        if h > 0:
-            self._right_splitter.setSizes([h * 3 // 4, h // 4])
-
-    def _show_global_attributes(self):
-        self._inspector.show_global_attributes(global_attribute_lists(self._doc))
+    def _show_file(self):
+        self._inspector.show_global_attributes(global_attribute_lists(self._doc),
+                                               file_facts(self._doc, self._session.source))
+        self._clear_preview()
+        self._pages.hide()
 
     def _on_filter_changed(self, text: str):
         self._proxy_model.setFilterFixedString(text)
+        self._tree_view.expandAll()  # groups that come back are collapsed
+        self._no_match.setVisible(self._proxy_model.rowCount() == 0)
+
+    def _remember_page(self, index: int):
+        self._reads_values = index == self._pages.indexOf(self._values)
+
+    def _show_page(self, *_):
+        """Only the page someone looks at is computed."""
+        name = self._inspector.current_variable
+        if name is None or self._doc is None:
+            return
+        info = self._tree_model.variable_info(name)
+        if self._pages.currentWidget() is self._values:
+            self._fill_values(info)
+        else:
+            self._update_preview(info)
+
+    def _show_when_read(self, info: VariableInfo, compute, show, action: str):
+        """At once for a small variable; a big one leaves the window usable meanwhile."""
+        def deliver(result, error):
+            if error is None:
+                self._preview_message.hide()
+                show(result)
+            else:
+                logger.debug("Can't %s %s", action, info.name, exc_info=error)
+                self.show_problem(_problem_text(error, action, info.name))
+
+        self._reader.cancel()
+        size = decoded_nbytes(self._doc[info.name])
+        if size > READ_AT_ONCE_BYTES:
+            self.show_problem(f"Reading {info.name} ({format_bytes(size)})…")
+            self._reader.run(compute, deliver)
+            return
+        try:
+            result = compute()
+        except Exception as e:
+            deliver(None, e)
+        else:
+            deliver(result, None)
+
+    def _fill_values(self, info: VariableInfo):
+        reason = _why_not_plotted(info)
+
+        def show(model: ValuesModel):
+            self._values.show_model(model)
+            if reason:
+                self.show_problem(f"Not plotted: {reason}")
+
+        self._values.clear()
+        self._show_when_read(info, lambda: self._values_model(info), show, "show the values of")
+
+    def _values_model(self, info: VariableInfo) -> ValuesModel:
+        values = self._read_raw_values(info.name)
+        if info.cdf_type in TIME_TYPES:
+            values = datetimes(values)
+        model = ValuesModel(values, self._times_of(info), self._column_labels(info),
+                            info.fill_value, info.valid_min, info.valid_max)
+        model.moveToThread(self.thread())  # it may be made in the background
+        return model
+
+    def _times_of(self, info: VariableInfo) -> Optional[np.ndarray]:
+        times = self._doc[info.depend_0] if info.depend_0 in self._doc else None
+        return _record_axis(times) if times is not None and times.shape[0] == info.shape[0] else None
+
+    def _column_labels(self, info: VariableInfo) -> list[str]:
+        if info.cdf_type in _TEXT_TYPES:
+            return []
+        labels = self._resolve_labels(info)
+        if len(info.shape) != 2 or len(labels) == info.shape[1]:
+            return labels
+        return list(self._slice_labels(info, 0))
 
     def _on_variable_selected(self, current, previous):
         source_index = self._proxy_model.mapToSource(current)
         node = source_index.internalPointer()
         if node is None or node.variable_info is None:
-            self._show_global_attributes()
-            self._clear_preview()
+            self._show_file()
             return
 
         info = node.variable_info
         quality = self._quality_reports.get(info.name)
-        self._inspector.update_variable(info, quality)
-        self._update_preview(info)
+        self._inspector.update_variable(info, quality, links_of(self._doc, info.name),
+                                        list(dict.fromkeys(name for name, _ in references_to(self._doc, info.name))))
+        self._pages.show()
+        with QSignalBlocker(self._pages):
+            self._pages.setCurrentIndex(1 if self._reads_values or not _is_plottable(info) else 0)
+        self._show_page()
 
     def _text_variable(self, name: str):
         var = self._doc[name] if name and name in self._doc else None
@@ -650,9 +768,10 @@ class CdfFileView(QWidget):
         if info.depend_0 and info.depend_0 in self._doc:
             dep0_var = self._doc[info.depend_0]
             if dep0_var.shape[0] == n_records:
-                if dep0_var.type in _TIME_TYPES:
-                    return pycdfpp.to_datetime64(dep0_var.values).astype(np.int64).astype(np.float64) / 1e9, True
-                return dep0_var.values.astype(np.float64), False
+                axis = _record_axis(dep0_var)
+                if dep0_var.type in TIME_TYPES:
+                    return _seconds(axis), True
+                return axis.astype(np.float64), False
 
         # Fallback: DEPEND_TIME attribute (THEMIS-style non-ISTP files)
         depend_time_name = info.all_attributes.get("DEPEND_TIME", [""])[0] if "DEPEND_TIME" in info.all_attributes else ""
@@ -725,11 +844,31 @@ class CdfFileView(QWidget):
         self._render_preview(self._previewed)
 
     def _read_bundle(self, info: VariableInfo) -> PlotBundle:
-        return self._with_chosen_y_scale(info.name, self._read_unscaled_bundle(info))
+        """The last one is kept: plotting or exporting what the preview shows reads nothing again."""
+        doc, name = self._doc, info.name
+        made_from = (name, self._modes_for(info), self._y_scales.get(name))
+        known_doc, known, bundle = self._last_bundle
+        if known_doc is not doc or known != made_from:
+            bundle = self._with_chosen_y_scale(name, self._read_unscaled_bundle(info))
+            self._last_bundle = (doc, made_from, bundle)
+        return bundle
+
+    def _time_step_bundle(self, info: VariableInfo) -> PlotBundle:
+        """A time against itself says nothing: show the seconds since the previous record."""
+        times = _one_per_record(datetimes(self._read_raw_values(info.name)))
+        steps = np.diff(times) / np.timedelta64(1, "s")
+        attributes = {"UNITS": ["s"], "LABLAXIS": ["Time step"], "DISPLAY_TYPE": ["time_series"]}
+        return PlotBundle(x=_seconds(times),
+                          values=np.concatenate([[np.nan], steps]), depend_1=None, is_time_axis=True,
+                          hints=_hints_from(replace(info, all_attributes=attributes), None, ["time step"]))
 
     def _read_unscaled_bundle(self, info: VariableInfo) -> PlotBundle:
+        if info.cdf_type in TIME_TYPES:
+            return self._time_step_bundle(info)
         info, raw_values = self._read_values(info)
         raw_depend_1, depend_1_meta = self._read_depend_1(info)
+        if raw_depend_1 is not None and (raw_values.ndim < 2 or raw_depend_1.shape[-1] != raw_values.shape[1]):
+            raw_depend_1 = depend_1_meta = None
         depend_1, values = _make_ascending(raw_depend_1, raw_values)
         values = _replace_fill(values, info.fill_value)
         epochs, is_time_axis = self._resolve_epochs(info, values)
@@ -743,8 +882,9 @@ class CdfFileView(QWidget):
                           hints=hints, is_time_axis=is_time_axis)
 
     def _update_preview(self, info: VariableInfo):
-        if not _is_plottable(info):
+        if reason := _why_not_plotted(info):
             self._clear_preview()
+            self.show_problem(f"Not plotted: {reason}")
             return
         self._previewed = info
         modes = self._modes_for(info)
@@ -756,15 +896,19 @@ class CdfFileView(QWidget):
 
     def _clear_preview(self):
         self._previewed = None
+        self._reader.cancel()
         self._axis_bar.clear()
         self._log_y.hide()
         self._preview_message.hide()
         self._preview.clear()
 
     def _render_preview(self, info: VariableInfo):
+        self._preview.clear()
+        self._show_when_read(info, lambda: self._read_bundle(info), lambda b: self._draw(info, b), "preview")
+
+    def _draw(self, info: VariableInfo, bundle: PlotBundle):
+        self._show_log_y(bundle)
         try:
-            bundle = self._read_bundle(info)
-            self._show_log_y(bundle)
             self._preview.plot_variable(
                 values=bundle.values,
                 epochs=bundle.x if bundle.is_time_axis else None,
@@ -772,7 +916,6 @@ class CdfFileView(QWidget):
                 hints=bundle.hints,
                 is_time_axis=bundle.is_time_axis,
             )
-            self._preview_message.hide()
         except Exception as e:
             logger.debug("Preview failed for %s", info.name, exc_info=True)
             self._preview.clear()
@@ -794,8 +937,9 @@ class CdfFileView(QWidget):
                 var_idx = self._tree_model.index(var_row, 0, group_idx)
                 node = var_idx.internalPointer()
                 if node and node.name == var_name:
-                    proxy_idx = self._proxy_model.mapFromSource(var_idx)
-                    self._tree_view.setCurrentIndex(proxy_idx)
+                    if not self._proxy_model.mapFromSource(var_idx).isValid():
+                        self._search.clear()
+                    self._tree_view.setCurrentIndex(self._proxy_model.mapFromSource(var_idx))
                     return
 
     def _render(self, panel, info: VariableInfo, frame_to_data: bool):
@@ -845,7 +989,8 @@ class CdfFileView(QWidget):
         if self._main_window is None:
             return None
         info = self._tree_model.variable_info(var_name)
-        if info is None or not _is_plottable(info):
+        if info is not None and (reason := _why_not_plotted(info)):
+            self.show_problem(f"Not plotted: {reason}")
             return None
         return info
 
@@ -857,8 +1002,8 @@ class CdfFileView(QWidget):
             source_index = self._proxy_model.mapToSource(index)
             node = source_index.internalPointer()
             if node is not None and node.variable_info is not None:
-                menu.addAction("Plot in New Panel", lambda: self._plot_new_panel(node.name))
-                menu.addAction("Send to Console", lambda: self._send_to_console(node.name))
+                menu.addAction("Plot in a new panel", lambda: self._plot_new_panel(node.name))
+                menu.addAction("Send to console", lambda: self._send_to_console(node.name))
                 menu.addAction("Export data…", lambda: self._export_data(node.name))
                 menu.addSeparator()
                 if values_editable(self._doc[node.name]):
@@ -878,7 +1023,7 @@ class CdfFileView(QWidget):
         """What the plot shows (masked, reduced, flipped): CSV, or .npz with the axes."""
         info = self._tree_model.variable_info(var_name)
         if info is None or not _is_plottable(info):
-            self.show_problem(f"Can't export {var_name}: it isn't plottable")
+            self.show_problem(f"Can't export {var_name}: {_why_not_plotted(info) if info else 'it does not exist'}")
             return
         path = self._ask_export_path(f"{var_name}.csv", "CSV (*.csv);;NumPy (*.npz)")
         if not path:
@@ -899,8 +1044,11 @@ class CdfFileView(QWidget):
         if self._main_window is None or self._doc is None:
             return
         try:
-            data = self._read_raw_values(var_name)
-            self._main_window.push_variables_to_console({var_name: data})
+            data, python_name = self._read_raw_values(var_name), _python_name(var_name)
+            if self._doc[var_name].type in TIME_TYPES:
+                data = datetimes(data)
+            self._main_window.push_variables_to_console({python_name: data})
+            self.show_problem(f"Sent to the console as {python_name}")
         except Exception as e:
             logger.warning("Failed to send %s to console", var_name, exc_info=True)
             self.show_problem(_problem_text(e, "send", var_name))
@@ -935,6 +1083,8 @@ class CdfFileView(QWidget):
 
     def _on_quality_result(self, var_name: str, report: QualityReport):
         self._quality_reports[var_name] = report
+        if var_name == self._inspector.current_variable:
+            self._inspector.update_quality(report)
         if hasattr(self, "_delegate"):
             self._delegate.set_quality(var_name, report.valid_percentage)
             self._tree_view.viewport().update()
@@ -997,15 +1147,18 @@ class CdfFileView(QWidget):
         if exit_code != 0:
             stderr = bytes(process.readAllStandardError()).decode("utf-8", "replace")
             logger.debug("Lint failed: %s", stderr[-2000:])
-            return
-        report = _parse_lint_output(bytes(process.readAllStandardOutput()))
-        if report is not None:
-            self._lint_report = report
-            self._inspector.set_lint_report(report)
+        output = bytes(process.readAllStandardOutput())
+        self._lint_report = _parse_lint_output(output) if exit_code == 0 else None
+        self._inspector.set_lint_report(self._lint_report)
+
+    @property
+    def lint_report(self) -> Optional[LintReport]:
+        return self._lint_report
 
     def release(self):
         """Safe to call twice. A running analysis stops after its current variable."""
         self._stop_quality_analysis()
         self._after_edit.stop()
+        self._reader.cancel()
         self._stop_lint()
         self._session = None

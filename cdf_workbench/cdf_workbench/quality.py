@@ -1,4 +1,6 @@
+from __future__ import annotations
 from dataclasses import dataclass
+from typing import Optional, Union
 import numpy as np
 
 
@@ -33,35 +35,49 @@ def fill_mask(values: np.ndarray, fill_value) -> np.ndarray:
     return values == typed if holds else np.zeros(values.shape, dtype=bool)
 
 
+Limit = Optional[Union[float, tuple]]  # one value, or one per component
+
+
+def _broadcast_limit(limit: Limit, shape: tuple, loosest):
+    """Along DEPEND_1. Limits that fit no dimension are reduced to the loosest one."""
+    if np.ndim(limit) == 0:
+        return limit
+    if len(shape) > 1 and shape[1] == len(limit):
+        return np.reshape(limit, (-1,) + (1,) * (len(shape) - 2))
+    return loosest(limit)
+
+
+def invalid_masks(values: np.ndarray, fill_value, valid_min: Limit, valid_max: Limit) -> tuple[np.ndarray, np.ndarray]:
+    """Where values are missing (FILLVAL or NaN), and where they are present but out of range."""
+    missing = fill_mask(values, fill_value)
+    if values.dtype.kind == "f":
+        missing = missing | np.isnan(values)
+    out_of_range = np.zeros(values.shape, dtype=bool)
+    if valid_min is not None:
+        out_of_range |= values < _broadcast_limit(valid_min, values.shape, min)
+    if valid_max is not None:
+        out_of_range |= values > _broadcast_limit(valid_max, values.shape, max)
+    return missing, out_of_range & ~missing
+
+
 def analyze_quality(
     values: np.ndarray,
     epochs: np.ndarray | None = None,
     fill_value: float | None = None,
-    valid_min: float | None = None,
-    valid_max: float | None = None,
+    valid_min: Limit = None,
+    valid_max: Limit = None,
 ) -> QualityReport:
     total = values.size
     if total == 0:
         return QualityReport(0.0, 0.0, 0, 0)
 
-    flat = values.ravel()
-
-    is_fill = fill_mask(flat, fill_value)
-    fill_count = int(np.sum(is_fill))
-
-    oor_count = 0
-    if valid_min is not None or valid_max is not None:
-        non_fill = flat[~is_fill]
-        if valid_min is not None:
-            oor_count += int(np.sum(non_fill < valid_min))
-        if valid_max is not None:
-            oor_count += int(np.sum(non_fill > valid_max))
+    missing, out_of_range = invalid_masks(values, fill_value, valid_min, valid_max)
 
     gap_count = _count_epoch_gaps(epochs) if epochs is not None else 0
 
     return QualityReport(
-        fill_percentage=100.0 * fill_count / total,
-        out_of_range_percentage=100.0 * oor_count / total,
+        fill_percentage=100.0 * np.count_nonzero(missing) / total,
+        out_of_range_percentage=100.0 * np.count_nonzero(out_of_range) / total,
         epoch_gaps=gap_count,
         total_points=total,
     )

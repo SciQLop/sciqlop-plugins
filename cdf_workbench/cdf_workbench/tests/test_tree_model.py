@@ -40,3 +40,36 @@ def test_model_uncategorized_group(sample_cdf_bytes):
     cdf = pycdfpp.load(sample_cdf_bytes)
     model = CdfTreeModel(from_cdf(cdf))
     assert model.rowCount() >= 1
+
+
+def _model(*variables):
+    import numpy as np
+    import pycdfpp
+    cdf = pycdfpp.CDF()
+    for name, var_type, attributes in variables:
+        cdf.add_variable(name, values=np.arange(3.0))
+        for key, value in {"VAR_TYPE": var_type, **attributes}.items():
+            cdf[name].add_attribute(key, value)
+    return CdfTreeModel(from_cdf(cdf))
+
+
+def _top_level(model):
+    return [model.data(model.index(i, 0), Qt.DisplayRole) for i in range(model.rowCount())]
+
+
+def test_the_file_comes_first_then_data_whatever_their_order_in_the_file():
+    model = _model(("m", "metadata", {}), ("Epoch", "support_data", {}), ("B", "data", {}))
+
+    assert _top_level(model) == ["Global attributes", "Data", "Support Data", "Metadata"]
+    assert model.index(1, 0).row() == 1 and model.parent(model.index(0, 0, model.index(1, 0))).row() == 1
+
+
+def test_a_variable_is_searched_by_what_it_measures_too():
+    from cdf_workbench.tree_model import SEARCH_ROLE
+    model = _model(("bgsm", "data", {"CATDESC": "Magnetic field vector", "UNITS": "nT", "FIELDNAM": "B GSM"}))
+    variable = model.index(0, 0, model.index(1, 0))
+
+    searched = model.data(variable, SEARCH_ROLE)
+
+    assert all(text in searched for text in ("bgsm", "Magnetic field vector", "nT", "B GSM"))
+    assert model.data(variable, Qt.ToolTipRole) == "bgsm\nMagnetic field vector\n3 records · nT"

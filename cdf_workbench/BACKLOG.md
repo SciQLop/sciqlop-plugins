@@ -130,3 +130,19 @@ So we don't edit it. We load it into our own model, edit the model, and build a 
 
 - Explorer's spectrogram/line-plot performance work: SciQLopPlots already does it natively.
 - Shareable `?url=` links: no equivalent in a desktop app.
+
+## Review of 2026-12-24 (local, not released)
+
+Done: values table, page of the file (facts, all ISTP problems), links both ways, search in descriptions,
+files opened last, background reading of big variables, preview of time variables.
+Fixed: `CDF_EPOCH` could not be previewed, times stored as (n, 1) broke every plot, valid limits given per component
+used only the first one, NaN was not counted as missing, plots failed after editing the times, a text padding that is
+not UTF-8 prevented opening a file.
+Every variable of 34 files of the compression corpus was previewed and listed without an error.
+
+- [ ] **U1** (S) Typing a filter that hides the selected variable selects another one, and reads it.
+- [ ] **U2** (S) The real AstraLint list was never looked at in a window: astralint is not installed in the
+  development environment (only an invented report was shown).
+- [ ] **U3** (S) Not looked at in SciQLop 0.13: the workspace at hand has pycdfpp 0.11, the plugin needs 0.18.
+- [ ] **U4** (S) pycdfpp: reading `pad_value` raises `UnicodeDecodeError` on a text variable padded with bytes F0
+  (rbspa_rel04_ect-hope-sci-l2sa_20180101_v6.2.0.cdf, `Detector_LABL`). Saving then writes the default padding.

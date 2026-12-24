@@ -1,6 +1,7 @@
 from __future__ import annotations
 import numpy as np
 import shiboken6
+from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget, QVBoxLayout
 from SciQLopPlots import SciQLopPlot, SciQLopPlotRange, SciQLopTimeSeriesPlot
@@ -78,16 +79,29 @@ class CdfPreviewWidget(QWidget):
             (True,  True):  SciQLopTimeSeriesPlot(self),   # cmap, time
         }
         palette = _sciqlop_palette()
-        for p in self._plots.values():
+        for (is_colormap, _), p in self._plots.items():
             p.set_color_palette(palette)
-            theme = _make_theme()
-            if theme is not None:
-                p.set_theme(theme)
+            p.legend().set_visible(not is_colormap)  # it would cover the data only to repeat the title
             self._layout.addWidget(p)
             p.hide()
+        self._apply_theme()
+        self._theme_timer = QTimer(self)
+        self._theme_timer.setSingleShot(True)
+        self._theme_timer.timeout.connect(self._apply_theme)
 
         self._graphs = {k: None for k in self._plots}
         self._active_key: tuple[bool, bool] | None = None
+
+    def _apply_theme(self):
+        for p in self._plots.values():
+            theme = _make_theme()
+            if theme is not None:
+                p.set_theme(theme)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.PaletteChange and hasattr(self, "_theme_timer"):
+            self._theme_timer.start(0)
 
     @property
     def _is_colormap(self) -> bool:

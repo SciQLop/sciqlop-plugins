@@ -15,7 +15,7 @@ _TEXT = {T.CDF_CHAR, T.CDF_UCHAR}
 _INTEGER = {T.CDF_BYTE: np.int8, T.CDF_INT1: np.int8, T.CDF_INT2: np.int16, T.CDF_INT4: np.int32,
             T.CDF_INT8: np.int64, T.CDF_UINT1: np.uint8, T.CDF_UINT2: np.uint16, T.CDF_UINT4: np.uint32}
 _REAL = {T.CDF_FLOAT: np.float32, T.CDF_REAL4: np.float32, T.CDF_DOUBLE: np.float64, T.CDF_REAL8: np.float64}
-_TIME = {T.CDF_EPOCH, T.CDF_EPOCH16, T.CDF_TIME_TT2000}
+TIME_TYPES = {T.CDF_EPOCH, T.CDF_EPOCH16, T.CDF_TIME_TT2000}
 
 # The types offered when adding or retyping an attribute, most common first.
 ATTRIBUTE_TYPES = (T.CDF_CHAR, T.CDF_DOUBLE, T.CDF_FLOAT, T.CDF_INT4, T.CDF_INT2, T.CDF_INT1, T.CDF_INT8,
@@ -38,7 +38,7 @@ def _parse_item(item: str, data_type: pycdfpp.DataType):
         return np.array(int(item), dtype=_INTEGER[data_type]).item()
     if data_type in _REAL:
         return np.array(float(item), dtype=_REAL[data_type]).item()
-    if data_type in _TIME:
+    if data_type in TIME_TYPES:
         return np.datetime64(item, "ns")
     raise ValueError(f"{data_type.name} attributes can't be edited")
 
@@ -133,6 +133,12 @@ def referenced_by(var: Variable) -> list[str]:
     """Names of the variables `var` points at (DEPEND_*, LABL_PTR_*, DELTA_*_VAR...)."""
     return [a.value for k, a in var.attributes.items()
             if a.type in _TEXT and _REFERENCE.fullmatch(k) and isinstance(a.value, str)]
+
+
+def links_of(doc: Document, var_name: str) -> dict[str, str]:
+    """The attributes of a variable that name another variable of the document."""
+    return {k: a.value for k, a in doc[var_name].attributes.items()
+            if a.type in _TEXT and _REFERENCE.fullmatch(k) and isinstance(a.value, str) and a.value in doc}
 
 
 def references_to(doc: Document, var_name: str) -> list[tuple[str, str]]:
@@ -272,7 +278,7 @@ def _values_shape(var: Variable) -> tuple:
 
 
 def values_editable(var: Variable) -> bool:
-    editable_type = var.type in _TEXT or var.type in _INTEGER or var.type in _REAL or var.type in _TIME
+    editable_type = var.type in _TEXT or var.type in _INTEGER or var.type in _REAL or var.type in TIME_TYPES
     return editable_type and 0 < prod(_values_shape(var)) <= EDITABLE_CELLS
 
 
@@ -281,16 +287,21 @@ def _grid_orientation(var: Variable, records_by_columns: np.ndarray) -> np.ndarr
     return records_by_columns.T if var.is_nrv else records_by_columns
 
 
-def _cell_text(value) -> str:
+def datetimes(values: np.ndarray) -> np.ndarray:
+    """CDF times as datetime64. Those of an edited variable already are, and pycdfpp refuses them."""
+    return values if values.dtype.kind == "M" else pycdfpp.to_datetime64(values)
+
+
+def cell_text(value) -> str:
     return decode_text(value) if isinstance(value, bytes) else str(value)
 
 
 def values_grid(var: Variable) -> list[list[str]]:
     values = var.values
-    if var.type in _TIME:  # tolist() would turn ns datetimes into plain integers
-        values = pycdfpp.to_datetime64(values).astype(str)
+    if var.type in TIME_TYPES:  # tolist() would turn ns datetimes into plain integers
+        values = datetimes(values).astype(str)
     grid = _grid_orientation(var, np.asarray(values).reshape(max(len(values), 1), -1))
-    return [[_cell_text(v) for v in row] for row in grid.tolist()]
+    return [[cell_text(v) for v in row] for row in grid.tolist()]
 
 
 def _parse_cell(text: str, data_type: pycdfpp.DataType, row: int, column: int):
@@ -306,7 +317,7 @@ def _parse_cell(text: str, data_type: pycdfpp.DataType, row: int, column: int):
 def values_from_grid(cells: list[list[str]], var: Variable) -> np.ndarray:
     """The inverse of values_grid; raises ValueError naming the first bad cell."""
     parsed = [[_parse_cell(text, var.type, r, c) for c, text in enumerate(row)] for r, row in enumerate(cells)]
-    dtype = _INTEGER.get(var.type) or _REAL.get(var.type) or ("datetime64[ns]" if var.type in _TIME else None)
+    dtype = _INTEGER.get(var.type) or _REAL.get(var.type) or ("datetime64[ns]" if var.type in TIME_TYPES else None)
     grid = np.array(parsed, dtype=dtype)
     return _grid_orientation(var, grid).reshape(_values_shape(var))
 

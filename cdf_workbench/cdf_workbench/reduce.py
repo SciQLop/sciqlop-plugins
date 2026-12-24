@@ -11,7 +11,7 @@ from typing import Optional, Union
 import numpy as np
 import pycdfpp
 
-from .quality import fill_mask
+from .quality import Limit, invalid_masks
 from .tree_model import VariableInfo
 
 PLOT = "plot"
@@ -47,14 +47,10 @@ def with_axis_mode(modes: tuple[Mode, ...], axis: int, mode: Mode) -> tuple[Mode
                  for k, m in enumerate(modes))
 
 
-def _valid_only(values: np.ndarray, fill_value, valid_min, valid_max) -> np.ndarray:
+def _valid_only(values: np.ndarray, fill_value, valid_min: Limit, valid_max: Limit) -> np.ndarray:
     data = values.astype(np.float64)
-    invalid = ~np.isfinite(data) | fill_mask(values, fill_value)
-    if valid_min is not None:
-        invalid |= data < valid_min
-    if valid_max is not None:
-        invalid |= data > valid_max
-    data[invalid] = np.nan
+    missing, out_of_range = invalid_masks(values, fill_value, valid_min, valid_max)
+    data[~np.isfinite(data) | missing | out_of_range] = np.nan
     return data
 
 
@@ -69,7 +65,7 @@ def _collapse(data: np.ndarray, axes: tuple[int, ...], mode: str) -> np.ndarray:
 
 
 def reduce_values(values: np.ndarray, modes: tuple[Mode, ...], fill_value=None,
-                  valid_min: Optional[float] = None, valid_max: Optional[float] = None) -> np.ndarray:
+                  valid_min: Limit = None, valid_max: Limit = None) -> np.ndarray:
     """Invalid values (FILLVAL, out of VALIDMIN/VALIDMAX, non-finite) are left out of sums and means.
 
     Sums run before means, so mixing them averages the sums.

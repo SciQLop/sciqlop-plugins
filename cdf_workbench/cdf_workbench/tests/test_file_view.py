@@ -755,3 +755,349 @@ def test_real_lint_reports_issues_and_follows_edits(qtbot, tmp_path):
     view._refresh_derived()
     qtbot.waitUntil(lambda: view._lint_report is not before, timeout=60000)
     view.release()
+
+
+def _view_of(qtbot, cdf):
+    from cdf_workbench.document import DocumentSession, from_cdf
+    from cdf_workbench.file_view import CdfFileView
+    view = CdfFileView(DocumentSession(from_cdf(cdf)))
+    qtbot.addWidget(view)
+    return view
+
+
+def _cdf_with_epoch(time_type=pycdfpp.DataType.CDF_EPOCH):
+    import numpy as np
+    cdf = pycdfpp.CDF()
+    seconds = np.array([0, 4, 8, 20], dtype="timedelta64[s]")
+    cdf.add_variable("Epoch", values=np.datetime64("2020-01-01", "ns") + seconds, data_type=time_type)
+    cdf.add_variable("B", values=np.arange(4.0))
+    cdf["B"].add_attribute("DEPEND_0", "Epoch")
+    cdf["B"].add_attribute("VAR_TYPE", "data")
+    return cdf
+
+
+@pytest.mark.parametrize("time_type", [pycdfpp.DataType.CDF_TIME_TT2000, pycdfpp.DataType.CDF_EPOCH,
+                                       pycdfpp.DataType.CDF_EPOCH16])
+def test_a_time_variable_is_plotted_as_the_step_between_its_records(qtbot, time_type):
+    import numpy as np
+    view = _view_of(qtbot, _cdf_with_epoch(time_type))
+
+    bundle = view._read_bundle(view._tree_model.variable_info("Epoch"))
+
+    assert bundle.is_time_axis and bundle.x[0] == np.datetime64("2020-01-01", "s").astype(float)
+    np.testing.assert_allclose(bundle.values, [np.nan, 4.0, 4.0, 12.0])
+    assert bundle.hints.component_labels == ["time step"]
+    view.release()
+
+
+def test_following_a_link_shows_a_variable_the_filter_hides(qtbot):
+    view = _view_of(qtbot, _cdf_with_epoch())
+    view._search.setText("B")
+
+    view.select_variable("Epoch")
+
+    assert view._inspector.current_variable == "Epoch"
+    assert view._search.text() == ""
+    view.release()
+
+
+def test_a_filter_that_shows_the_target_stays(qtbot):
+    view = _view_of(qtbot, _cdf_with_epoch())
+    view._search.setText("epo")
+
+    view.select_variable("Epoch")
+
+    assert view._search.text() == "epo"
+    view.release()
+
+
+def test_the_quality_line_follows_an_analysis_that_ends_after_the_selection(qtbot):
+    from cdf_workbench.quality import QualityReport
+    view = _view_of(qtbot, _cdf_with_epoch())
+    view.select_variable("B")
+
+    view._on_quality_result("B", QualityReport(25.0, 0.0, 0, 4))
+
+    assert "75% valid" in view._inspector._quality_line.text()
+    view._on_quality_result("other", QualityReport(100.0, 0.0, 0, 4))
+    assert "75% valid" in view._inspector._quality_line.text()
+    view.release()
+
+
+def test_the_size_given_to_the_preview_survives_a_change_of_tab(qtbot):
+    view = _view_of(qtbot, _cdf_with_epoch())
+    view.select_variable("B")
+    view.resize(900, 700)
+    view.show()
+    top, bottom = view._right_splitter.sizes()
+    assert abs(top - bottom) < 0.2 * (top + bottom)
+
+    view._right_splitter.setSizes([200, 500])
+    chosen = view._right_splitter.sizes()
+    view.hide()
+    view.show()
+
+    assert view._right_splitter.sizes() == chosen
+    view.release()
+
+
+def test_a_name_that_python_refuses_is_sent_to_the_console_under_a_usable_one(qtbot):
+    import numpy as np
+    sent = {}
+    cdf = _cdf_with_epoch()
+    cdf.add_variable("1st flux (H+)", values=np.arange(4.0))
+    view = _view_of(qtbot, cdf)
+    view._main_window = type("Window", (), {"push_variables_to_console": staticmethod(sent.update)})()
+
+    view._send_to_console("1st flux (H+)")
+    view._send_to_console("Epoch")
+
+    assert list(sent) == ["_1st_flux__H__", "Epoch"]
+    assert sent["Epoch"].dtype.kind == "M"
+    assert "Epoch" in view._preview_message.text()
+    view.release()
+
+
+def _cdf_with_labels():
+    import numpy as np
+    cdf = _cdf_with_epoch()
+    cdf.add_variable("labels", values=np.array([[b"Bx", b"By"]]), is_nrv=True)
+    cdf.add_variable("wide", values=np.ones((4, 100)))
+    return cdf
+
+
+def _shown_tab(view):
+    return view._pages.tabText(view._pages.currentIndex())
+
+
+def test_a_variable_that_cannot_be_plotted_shows_its_values_and_why(qtbot):
+    view = _view_of(qtbot, _cdf_with_labels())
+
+    view.select_variable("labels")
+    assert _shown_tab(view) == "Values"
+    assert view._values.view.model().rowCount() == 2
+    assert view._preview_message.text() == "Not plotted: it is text"
+
+    view.select_variable("wide")
+    assert "100 lines" in view._preview_message.text()
+
+    view.select_variable("B")
+    assert _shown_tab(view) == "Preview" and view._preview_message.isHidden()
+    view.release()
+
+
+def test_someone_reading_values_keeps_reading_values(qtbot):
+    view = _view_of(qtbot, _cdf_with_labels())
+    view.select_variable("B")
+    view._pages.tabBarClicked.emit(1)
+    view._pages.setCurrentIndex(1)
+
+    view.select_variable("Epoch")
+
+    assert _shown_tab(view) == "Values"
+    assert view._values.view.model().data(view._values.view.model().index(1, 0)).startswith("2020-01-01T00:00:04")
+    view.release()
+
+
+def test_values_have_the_times_and_the_names_of_the_variable(qtbot):
+    from PySide6.QtCore import Qt
+    view = _view_of(qtbot, _cdf_with_epoch())
+    view.select_variable("B")
+    view._pages.setCurrentIndex(1)
+    model = view._values.view.model()
+
+    assert model.headerData(1, Qt.Vertical).startswith("2020-01-01T00:00:04")
+    assert model.data(model.index(1, 0)) == "1.0"
+    view.release()
+
+
+def test_plotting_what_cannot_be_plotted_says_why(qtbot):
+    view = _view_of(qtbot, _cdf_with_labels())
+    view._main_window = object()
+    view.select_variable("labels")
+    view._preview_message.hide()
+
+    view._plot_new_panel("labels")
+
+    assert "it is text" in view._preview_message.text() and not view._preview_message.isHidden()
+    view.release()
+
+
+def test_the_filter_also_reads_descriptions_and_says_when_nothing_matches(qtbot):
+    cdf = _cdf_with_epoch()
+    cdf["B"].add_attribute("CATDESC", "Magnetic field")
+    view = _view_of(qtbot, cdf)
+
+    view._search.setText("magnetic")
+    shown = view._proxy_model
+    assert shown.data(shown.index(0, 0, shown.index(0, 0))) == "B"
+    assert view._no_match.isHidden()
+
+    view._search.setText("nothing like this")
+    assert not view._no_match.isHidden()
+    view.release()
+
+
+def test_the_inspector_links_what_exists_and_lists_the_users_of_a_variable(qtbot):
+    view = _view_of(qtbot, _cdf_with_epoch())
+
+    view.select_variable("B")
+    assert view._inspector.links == {"DEPEND_0": "Epoch"}
+    view.select_variable("Epoch")
+    assert view._inspector.used_by == ["B"]
+    view.release()
+
+
+def test_the_list_of_variables_starts_wide_enough_for_their_names(qtbot):
+    view = _view_of(qtbot, _cdf_with_epoch())
+    view.resize(1400, 800)
+    view.show()
+
+    left, right = view._splitter.sizes()
+
+    assert 380 <= left <= 520
+    view.release()
+
+
+@pytest.mark.parametrize("time_type", [pycdfpp.DataType.CDF_TIME_TT2000, pycdfpp.DataType.CDF_EPOCH])
+def test_times_stored_as_a_table_of_one_column_are_times(qtbot, time_type):
+    """a1_k0_mpa: Epoch is (991, 1)."""
+    import numpy as np
+    from PySide6.QtCore import Qt
+    times = np.datetime64("2020-01-01", "ns") + np.array([[0], [4], [8]], dtype="timedelta64[s]")
+    cdf = pycdfpp.CDF()
+    cdf.add_variable("Epoch", values=times, data_type=time_type)
+    cdf.add_variable("T", values=np.ones((3, 2)))
+    cdf["T"].add_attribute("DEPEND_0", "Epoch")
+    view = _view_of(qtbot, cdf)
+
+    assert view._read_bundle(view._tree_model.variable_info("T")).x.shape == (3,)
+    step = view._read_bundle(view._tree_model.variable_info("Epoch"))
+    assert step.x.shape == step.values.shape == (3,)
+    view.select_variable("T")
+    view._pages.setCurrentIndex(1)
+    assert view._values.view.model().headerData(1, Qt.Vertical) == "2020-01-01T00:00:04.000000000"
+    view.release()
+
+
+def test_a_variable_using_another_twice_is_listed_once(qtbot):
+    cdf = _cdf_with_epoch()
+    cdf.add_variable("B_err", values=[0.1] * 4)
+    for name in ("DELTA_PLUS_VAR", "DELTA_MINUS_VAR"):
+        cdf["B"].add_attribute(name, "B_err")
+    view = _view_of(qtbot, cdf)
+
+    view.select_variable("B_err")
+
+    assert view._inspector.used_by == ["B"]
+    view.release()
+
+
+@pytest.fixture
+def everything_is_big(monkeypatch):
+    from cdf_workbench import file_view
+    monkeypatch.setattr(file_view, "READ_AT_ONCE_BYTES", 0)
+
+
+def _threads_reading(view, monkeypatch):
+    import threading
+    readers, read = [], view._read_raw_values
+    monkeypatch.setattr(view, "_read_raw_values", lambda name: readers.append((name, threading.get_ident())) or read(name))
+    return readers
+
+
+def test_a_big_variable_is_read_without_freezing_the_window(dist_view, everything_is_big, qtbot, monkeypatch):
+    import threading
+    readers = _threads_reading(dist_view, monkeypatch)
+
+    dist_view.select_variable("dist")
+    assert "Reading" in dist_view._preview_message.text() and dist_view._preview._active_key is None
+
+    qtbot.waitUntil(lambda: dist_view._preview._active_key == (True, True), timeout=3000)
+    assert dist_view._preview_message.isHidden()
+    assert readers and threading.get_ident() not in {thread for _, thread in readers}
+
+
+def test_only_the_variable_selected_last_is_shown(dist_view, everything_is_big, qtbot):
+    dist_view.select_variable("dist")
+    dist_view.select_variable("Epoch")
+
+    qtbot.waitUntil(lambda: dist_view._preview._active_key is not None, timeout=3000)
+    qtbot.wait(100)
+
+    assert dist_view._preview._active_key == (False, True)
+
+
+def test_big_tables_are_read_in_the_background_too(dist_view, everything_is_big, qtbot, monkeypatch):
+    import threading
+    readers = _threads_reading(dist_view, monkeypatch)
+    dist_view._reads_values = True
+
+    dist_view.select_variable("dist")
+
+    qtbot.waitUntil(lambda: dist_view._values.view.model() is not None
+                    and dist_view._values.view.model().columnCount() == 24, timeout=3000)
+    assert [name for name, _ in readers] == ["dist"], "the hidden preview must not be computed"
+    assert readers[0][1] != threading.get_ident()
+
+
+def test_a_background_problem_is_told(dist_view, everything_is_big, qtbot, monkeypatch):
+    def fail(name):
+        raise OSError("disk gone")
+    monkeypatch.setattr(dist_view, "_read_raw_values", fail)
+
+    dist_view.select_variable("dist")
+
+    qtbot.waitUntil(lambda: "disk gone" in dist_view._preview_message.text(), timeout=3000)
+
+
+def test_plotting_what_the_preview_shows_reads_nothing_again(dist_view, monkeypatch):
+    dist_view.select_variable("dist")
+    readers = _threads_reading(dist_view, monkeypatch)
+    info = dist_view._tree_model.variable_info("dist")
+
+    shown = dist_view._read_bundle(info)
+    assert readers == []
+
+    dist_view._modes["dist"] = (0, "sum", "plot")
+    assert dist_view._read_bundle(info) is not shown and len(readers) == 1
+
+
+def test_an_axis_of_another_size_does_not_prevent_plotting(qtbot):
+    """po_vis: images of 256 x 256 whose DEPEND_1 has 18 values."""
+    import numpy as np
+    cdf = _cdf_with_epoch()
+    cdf.add_variable("columns", values=np.arange(3.0), is_nrv=True)
+    cdf.add_variable("image", values=np.ones((4, 6)))
+    for name, value in (("DEPEND_0", "Epoch"), ("DEPEND_1", "columns"), ("DISPLAY_TYPE", "spectrogram")):
+        cdf["image"].add_attribute(name, value)
+    view = _view_of(qtbot, cdf)
+
+    assert view._read_bundle(view._tree_model.variable_info("image")).depend_1 is None
+    view.release()
+
+
+def test_lines_sent_to_a_panel_keep_the_names_of_the_components():
+    import numpy as np
+    from SciQLop.core.plot_hints import PlotHints
+    from cdf_workbench.file_view import PlotBundle, _send_line
+    calls = []
+    panel = type("Panel", (), {"plot_data": lambda self, *args, **options: calls.append(options) or (None, None)})()
+
+    for labels in (["Bx", "By"], ["B"]):
+        _send_line(panel, PlotBundle(np.arange(3.0), np.ones((3, 2)), None, PlotHints(component_labels=labels), True))
+
+    assert calls == [{"labels": ["Bx", "By"]}, {}]
+
+
+def test_editing_the_times_moves_the_variable_that_uses_them(qtbot):
+    import numpy as np
+    from cdf_workbench.edits import set_variable_values
+    view = _view_of(qtbot, _cdf_with_epoch(pycdfpp.DataType.CDF_TIME_TT2000))
+    before = view._read_bundle(view._tree_model.variable_info("B")).x
+    later = np.datetime64("2021-01-01", "ns") + np.arange(4).astype("timedelta64[s]")
+
+    view.session.apply(lambda d: set_variable_values(d, "Epoch", later))
+
+    assert view._read_bundle(view._tree_model.variable_info("B")).x[0] > before[0]
+    view.release()

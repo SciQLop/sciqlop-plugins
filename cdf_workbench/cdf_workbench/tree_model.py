@@ -80,6 +80,9 @@ VAR_TYPE_GROUPS: dict[str, str] = {
     "metadata": "Metadata",
 }
 UNCATEGORIZED = "Uncategorized"
+FILE_NODE = "Global attributes"
+_GROUP_ORDER = [*VAR_TYPE_GROUPS.values(), UNCATEGORIZED]
+SEARCH_ROLE = 0x0101  # Qt.UserRole + 1
 
 
 # ---------------------------------------------------------------------------
@@ -96,8 +99,8 @@ class VariableInfo:
     depend_1: str = ""
     display_type: str = ""
     fill_value: Optional[float] = None
-    valid_min: Optional[float] = None
-    valid_max: Optional[float] = None
+    valid_min: Optional[float | tuple[float, ...]] = None  # one value, or one per component
+    valid_max: Optional[float | tuple[float, ...]] = None
     scale_type: str = "linear"
     lablaxis: str = ""
     labl_ptr_1: str = ""
@@ -136,6 +139,16 @@ def _get_numeric_attr(var, name: str) -> Optional[float]:
         return None
 
 
+def _get_limit(var, name: str) -> Optional[float | tuple[float, ...]]:
+    try:
+        value = var.attributes[name].value
+        if isinstance(value, (list, tuple)) and len(value) > 1:
+            return tuple(float(v) for v in value)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return _get_numeric_attr(var, name)
+
+
 def _build_variable_info(name: str, var) -> VariableInfo:
     return VariableInfo(
         name=name,
@@ -147,8 +160,8 @@ def _build_variable_info(name: str, var) -> VariableInfo:
         depend_1=_get_attr(var, "DEPEND_1"),
         display_type=_get_attr(var, "DISPLAY_TYPE"),
         fill_value=_get_numeric_attr(var, "FILLVAL"),
-        valid_min=_get_numeric_attr(var, "VALIDMIN"),
-        valid_max=_get_numeric_attr(var, "VALIDMAX"),
+        valid_min=_get_limit(var, "VALIDMIN"),
+        valid_max=_get_limit(var, "VALIDMAX"),
         scale_type=_get_attr(var, "SCALETYP", "linear"),
         lablaxis=_get_attr(var, "LABLAXIS"),
         labl_ptr_1=_get_attr(var, "LABL_PTR_1"),
@@ -157,6 +170,17 @@ def _build_variable_info(name: str, var) -> VariableInfo:
         compression=str(var.compression),
         all_attributes=attribute_lists(var),
     )
+
+
+def _searched_text(info: Optional[VariableInfo]) -> Optional[str]:
+    return "\n".join((info.name, info.catdesc, info.fieldnam, info.units)) if info is not None else None
+
+
+def _tooltip(info: Optional[VariableInfo]) -> Optional[str]:
+    if info is None:
+        return None
+    from .presentation import records_summary
+    return "\n".join(part for part in (info.name, info.catdesc, records_summary(info)) if part)
 
 
 # ---------------------------------------------------------------------------
@@ -171,30 +195,21 @@ class CdfTreeModel(_Base):  # type: ignore[misc]
         self._build_tree(doc)
 
     def _build_tree(self, doc: Document) -> None:
-        groups: dict[str, TreeNode] = {}
+        self._variable_map = {name: _build_variable_info(name, var) for name, var in doc.items()}
+        self._append(self._root, FILE_NODE)
+        for label in _GROUP_ORDER:
+            members = [info for info in self._variable_map.values()
+                       if VAR_TYPE_GROUPS.get(info.var_type.lower(), UNCATEGORIZED) == label]
+            if members:
+                group = self._append(self._root, label)
+                for info in members:
+                    self._append(group, info.name, info)
 
-        for var_name, var in doc.items():
-            info = _build_variable_info(var_name, var)
-            self._variable_map[var_name] = info
-
-            group_label = VAR_TYPE_GROUPS.get(info.var_type.lower(), UNCATEGORIZED)
-            if group_label not in groups:
-                group_node = TreeNode(
-                    name=group_label,
-                    parent=self._root,
-                    row=len(self._root.children),
-                )
-                self._root.children.append(group_node)
-                groups[group_label] = group_node
-
-            group_node = groups[group_label]
-            child = TreeNode(
-                name=var_name,
-                parent=group_node,
-                variable_info=info,
-                row=len(group_node.children),
-            )
-            group_node.children.append(child)
+    @staticmethod
+    def _append(parent: TreeNode, name: str, info: Optional[VariableInfo] = None) -> TreeNode:
+        node = TreeNode(name=name, parent=parent, variable_info=info, row=len(parent.children))
+        parent.children.append(node)
+        return node
 
     # --- Public data-model API ---
 
@@ -223,6 +238,10 @@ class CdfTreeModel(_Base):  # type: ignore[misc]
             from PySide6.QtCore import Qt as _Qt
             if role == _Qt.DisplayRole:
                 return node.name
+            if role == SEARCH_ROLE:
+                return _searched_text(node.variable_info)
+            if role == _Qt.ToolTipRole:
+                return _tooltip(node.variable_info)
             return None
         return node.name  # in test/stub mode, return name regardless of role
 
@@ -288,7 +307,7 @@ if _REAL_QT:
 
         def sizeHint(self, option, index):
             base = super().sizeHint(option, index)
-            return QSize(base.width() + self._right_width(), max(base.height(), 22))
+            return QSize(self._right_width(), max(base.height(), 22))
 
         def paint(self, painter, option, index):
             from .presentation import quality_badge, row_label
@@ -331,12 +350,15 @@ if _REAL_QT:
             painter.restore()
 
         def _draw_name(self, painter, rect, name, color, muted):
-            prefix = self._prefix if self._prefix and name.startswith(self._prefix) else ""
+            from .presentation import fitted_name
+            metrics = painter.fontMetrics()
+            prefix, rest = fitted_name(name, self._prefix, rect.width(), metrics.horizontalAdvance)
             painter.setPen(muted)
             painter.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft, prefix)
-            offset = painter.fontMetrics().horizontalAdvance(prefix)
+            rest_rect = rect.adjusted(metrics.horizontalAdvance(prefix), 0, 0, 0)
             painter.setPen(color)
-            painter.drawText(rect.adjusted(offset, 0, 0, 0), Qt.AlignVCenter | Qt.AlignLeft, name[len(prefix):])
+            painter.drawText(rest_rect, Qt.AlignVCenter | Qt.AlignLeft,
+                             metrics.elidedText(rest, Qt.ElideMiddle, rest_rect.width()))
 
         def _draw_sparkline(self, painter, rect, samples):
             if not samples:

@@ -221,3 +221,26 @@ def test_scale_does_not_leak_from_the_previous_variable(preview):
     preview.plot_variable(y, hints=PlotHints())
 
     assert not preview._line_plot.y_axis().log()
+
+
+def test_the_legend_of_a_spectrogram_does_not_cover_its_data(preview):
+    preview.plot_variable(np.ones((5, 4)), hints=_spec(["flux"]))
+    assert not preview._cmap_plot.legend().visible()
+
+    preview.plot_variable(np.ones((5, 2)))
+    assert preview._line_plot.legend().visible()
+
+
+def test_the_preview_follows_the_theme(preview, monkeypatch):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    from cdf_workbench import preview as module
+    made = []
+    monkeypatch.setattr(module, "_make_theme", lambda: made.append(1))
+
+    QApplication.sendEvent(preview, QEvent(QEvent.PaletteChange))
+    QApplication.sendEvent(preview, QEvent(QEvent.PaletteChange))
+    assert not made, "a change of theme sends many events: wait for the last one"
+    QApplication.processEvents()
+
+    assert len(made) == len(preview._plots)

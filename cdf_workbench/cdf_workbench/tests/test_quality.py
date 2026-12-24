@@ -86,3 +86,24 @@ def test_nan_fillval_on_float_data_matches_nan_values():
     import numpy as np
     from cdf_workbench.quality import fill_mask
     assert fill_mask(np.array([1.0, np.nan]), float("nan")).tolist() == [False, True]
+
+
+def test_valid_limits_given_per_component_are_applied_to_each():
+    """LANL MPA Time_PB5: year, day of the year, milliseconds."""
+    times = np.array([[2005, 216, 0], [2005, 216, 86000], [2005, 400, 172000]])
+
+    report = analyze_quality(times, valid_min=(1992, 1, 0), valid_max=(2020, 366, 86399000))
+
+    assert report.out_of_range_percentage == pytest.approx(100 / 9)
+
+
+def test_valid_limits_that_match_no_dimension_are_read_loosely():
+    report = analyze_quality(np.array([-3.0, 5.0, 50.0]), valid_min=(0.0, -5.0), valid_max=(10.0, 20.0))
+
+    assert report.out_of_range_percentage == pytest.approx(100 / 3)
+
+
+def test_nan_is_missing_whatever_the_fillval():
+    report = analyze_quality(np.array([1.0, np.nan, -1e31, 4.0]), fill_value=-1e31, valid_min=0.0)
+
+    assert report.fill_percentage == 50.0 and report.out_of_range_percentage == 0.0

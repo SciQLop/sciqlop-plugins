@@ -106,6 +106,14 @@ def _global_entries(attr) -> GlobalAttribute:
     return GlobalAttribute(tuple(Attribute(attr[i], attr.type(i)) for i in range(len(attr))))
 
 
+def pad_value_of(var) -> Any:
+    """pycdfpp (0.20) can't read a text padding that isn't UTF-8. Saving then writes the default one."""
+    try:
+        return var.pad_value
+    except UnicodeDecodeError:
+        return None
+
+
 def _variable_from(cdf: pycdfpp.CDF, name: str, var) -> Variable:
     return Variable(
         type=var.type,
@@ -116,7 +124,7 @@ def _variable_from(cdf: pycdfpp.CDF, name: str, var) -> Variable:
         load_values=lambda: cdf[name].values,
         compression_level=var.compression_level,
         sparse_records=var.sparse_records,
-        pad_value=var.pad_value,
+        pad_value=pad_value_of(var),
         virtual_records=np.asarray(var.virtual_records) if np.any(var.virtual_records) else None,
     )
 

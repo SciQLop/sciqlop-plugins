@@ -1,29 +1,44 @@
 from __future__ import annotations
+from html import escape
 from PySide6.QtCore import Signal, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
     QPushButton, QScrollArea, QMenu, QToolButton,
-    QTreeWidget, QTreeWidgetItem, QSizePolicy,
+    QTreeWidget, QTreeWidgetItem,
 )
 from .edits import format_value
 from .tree_model import VariableInfo
 from .quality import QualityReport
 from .lint import LintReport, LintIssue
-from .presentation import quality_summary
+from .presentation import compression_name, count_of, quality_summary
 
 
 # Room for a menu tool button's padding and arrow beside its text.
 _MENU_BUTTON_EXTRA_WIDTH = 48
+_USERS_SHOWN = 5
+_SEVERITIES = {"ERROR": ("Error", "#e94560"), "WARNING": ("Warning", "#d18a1f"), "INFO": ("Info", "#888888")}
+
+
+def _wrapping(label: QLabel) -> QLabel:
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.PlainText)
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    return label
+
+
+def _links(names: list[str]) -> str:
+    return ", ".join(f'<a href="{escape(name)}">{escape(name)}</a>' for name in names)
 
 
 class _AttributeLabel(QLabel):
-    """An attribute's name or value: double-click to edit, right-click to edit or delete."""
+    """An attribute's name or value: double-click to edit, right-click to edit, copy or delete."""
     edit_requested = Signal()
     delete_requested = Signal()
 
     def __init__(self, text: str, parent=None):
         super().__init__(text, parent)
+        self.copied_text = text
         self.setToolTip("Double-click to edit, right-click for more")
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_menu)
@@ -34,6 +49,7 @@ class _AttributeLabel(QLabel):
     def _show_menu(self, pos):
         menu = QMenu(self)
         menu.addAction("Edit…", self.edit_requested.emit)
+        menu.addAction("Copy", lambda: QGuiApplication.clipboard().setText(self.selectedText() or self.copied_text))
         menu.addAction("Delete", self.delete_requested.emit)
         menu.exec(self.mapToGlobal(pos))
 
@@ -59,7 +75,8 @@ class CdfInspectorWidget(QWidget):
         # Header
         self._header = QLabel("Select a variable")
         self._header.setStyleSheet("font-size: 14px; font-weight: bold;")
-        self._description = QLabel("")
+        self._header.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._description = _wrapping(QLabel())
         layout.addWidget(self._header)
         layout.addWidget(self._description)
 
@@ -79,12 +96,10 @@ class CdfInspectorWidget(QWidget):
         layout.addLayout(btn_layout)
 
         # Attributes grid (scrollable)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        self._attrs_container = QWidget()
-        self._attrs_grid = QGridLayout(self._attrs_container)
-        scroll.setWidget(self._attrs_container)
-        layout.addWidget(scroll, stretch=1)
+        self._attrs_scroll = QScrollArea()
+        self._attrs_scroll.setWidgetResizable(True)
+        self._show_rows([])
+        layout.addWidget(self._attrs_scroll, stretch=1)
         add_row = QHBoxLayout()
         self._btn_add_attribute = QPushButton("Add attribute…")
         self._btn_add_attribute.clicked.connect(lambda: self.add_attribute.emit(self._current_var or ""))
@@ -111,54 +126,81 @@ class CdfInspectorWidget(QWidget):
         self._lint_tree.setHeaderHidden(True)
         self._lint_tree.setRootIsDecorated(False)
         self._lint_tree.setVisible(False)
-        self._lint_tree.setMaximumHeight(200)
-        layout.addWidget(self._lint_tree)
+        self._lint_tree.itemClicked.connect(self._on_issue_clicked)
+        layout.addWidget(self._lint_tree, stretch=1)
 
         self._current_var = None
         self._panel_names: list[str] = []
         self._lint_report: LintReport | None = None
+        self._lint_done = False
+        self.links: dict[str, str] = {}
+        self.used_by: list[str] = []
         self._set_enabled(False)
 
     def _set_enabled(self, enabled: bool):
-        self._plot.setEnabled(enabled)
+        self._plot.setVisible(enabled)
         self._quality_line.setVisible(enabled and bool(self._quality_line.text()))
 
     @property
     def current_variable(self) -> str | None:
         return self._current_var
 
-    def update_variable(self, info: VariableInfo, quality: QualityReport | None = None):
-        self._current_var = info.name
+    def update_variable(self, info: VariableInfo, quality: QualityReport | None = None,
+                        links: dict[str, str] | None = None, used_by: list[str] = ()):
+        """`links`: the attributes naming a variable of the file. `used_by`: the variables naming this one."""
+        self._description.setVisible(bool(info.catdesc))
+        self._current_var, self.links, self.used_by = info.name, links or {}, list(used_by)
         self._quality_line.clear()
         self._header.setText(info.name)
         self._description.setText(info.catdesc)
         self._set_enabled(True)
         self._populate_attributes(info)
         if quality:
-            self._update_quality(quality)
+            self.update_quality(quality)
         self._update_lint_display()
 
     def _populate_attributes(self, info: VariableInfo):
-        while self._attrs_grid.count():
-            item = self._attrs_grid.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+        rows = [self._fact("Shape", str(info.shape)), self._fact("Type", str(info.cdf_type).rpartition(".")[2]),
+                self._fact("Compression", compression_name(info.compression))]
+        if self.used_by:
+            rows.append((QLabel("Used by:"), self._users_label()))
+        self._show_rows(rows + self._attribute_rows(info.all_attributes))
 
-        row = 0
-        fixed_attrs = {
-            "Shape": str(info.shape),
-            "Type": str(info.cdf_type),
-            "Compression": info.compression,
-        }
-        for key, val in fixed_attrs.items():
-            self._add_attr_row(row, key, val)
-            row += 1
+    def _show_rows(self, rows: list[tuple[QWidget, QWidget]]):
+        container = QWidget()
+        self._attrs_grid = QGridLayout(container)
+        self._attrs_grid.setColumnStretch(1, 1)
+        for row, (name, value) in enumerate(rows):
+            name.setStyleSheet("color: gray;")
+            self._attrs_grid.addWidget(name, row, 0, Qt.AlignTop)
+            self._attrs_grid.addWidget(value, row, 1)
+        self._attrs_grid.setRowStretch(len(rows), 1)
+        self._attrs_scroll.setWidget(container)
 
-        for key, values in info.all_attributes.items():
-            display_val = ", ".join(format_value(v) for v in values)
-            is_dep = key.startswith("DEPEND_") or key == "LABL_PTR_1"
-            self._add_attr_row(row, key, display_val, clickable=is_dep, editable=True)
-            row += 1
+    @staticmethod
+    def _fact(name: str, text: str) -> tuple[QLabel, QLabel]:
+        return QLabel(f"{name}:"), _wrapping(QLabel(text))
+
+    def _users_label(self) -> QLabel:
+        hidden = len(self.used_by) - _USERS_SHOWN
+        label = QLabel(_links(self.used_by[:_USERS_SHOWN]) + (f" and {hidden} more" if hidden > 0 else ""))
+        label.setWordWrap(True)
+        label.setToolTip("\n".join(self.used_by))
+        label.linkActivated.connect(self.dependency_clicked)
+        return label
+
+    def _attribute_rows(self, attributes: dict[str, list]) -> list[tuple[QWidget, QWidget]]:
+        return [(self._editable(_AttributeLabel(f"{key}:"), key),
+                 self._editable(self._value_label(key, ", ".join(format_value(v) for v in values)), key))
+                for key, values in attributes.items()]
+
+    def _value_label(self, key: str, text: str) -> _AttributeLabel:
+        if key not in self.links:
+            return _wrapping(_AttributeLabel(text))
+        label = _AttributeLabel(_links([self.links[key]]))
+        label.copied_text = text
+        label.linkActivated.connect(self.dependency_clicked)
+        return label
 
     def _editable(self, label: _AttributeLabel, key: str) -> _AttributeLabel:
         owner = self._current_var or ""
@@ -166,24 +208,9 @@ class CdfInspectorWidget(QWidget):
         label.delete_requested.connect(lambda: self.delete_attribute.emit(owner, key))
         return label
 
-    def _add_attr_row(self, row: int, key: str, value: str, clickable: bool = False, editable: bool = False):
-        key_label = self._editable(_AttributeLabel(f"{key}:"), key) if editable else QLabel(f"{key}:")
-        key_label.setStyleSheet("color: gray;")
-        self._attrs_grid.addWidget(key_label, row, 0)
-
-        if clickable and value:
-            link = QPushButton(f"{value} →")
-            link.setFlat(True)
-            link.setStyleSheet("color: teal; text-align: left;")
-            link.clicked.connect(lambda _, v=value: self.dependency_clicked.emit(v))
-            self._attrs_grid.addWidget(link, row, 1)
-        else:
-            val_label = self._editable(_AttributeLabel(value), key) if editable else QLabel(value)
-            self._attrs_grid.addWidget(val_label, row, 1)
-
     _QUALITY_COLORS = {"ok": "#3aa76d", "warning": "#d18a1f", "error": "#e94560"}
 
-    def _update_quality(self, report: QualityReport):
+    def update_quality(self, report: QualityReport):
         text, level = quality_summary(report)
         self._quality_line.setText(text)
         self._quality_line.setProperty("level", level)
@@ -212,64 +239,62 @@ class CdfInspectorWidget(QWidget):
     def set_panel_names(self, names: list[str]):
         self._panel_names = names
 
-    def set_lint_report(self, report: LintReport):
-        self._lint_report = report
+    def set_lint_report(self, report: LintReport | None):
+        """None: the file could not be checked."""
+        self._lint_report, self._lint_done = report, True
         self._update_lint_display()
 
-    def _on_lint_toggled(self, checked: bool):
-        self._lint_tree.setVisible(checked)
-        # Update arrow without rebuilding tree
-        current_text = self._lint_toggle.text()
-        if current_text.startswith("\u25b6") or current_text.startswith("\u25bc"):
-            arrow = "\u25bc" if checked else "\u25b6"
-            self._lint_toggle.setText(arrow + current_text[1:])
+    def _on_lint_toggled(self, _checked: bool):
+        self._update_lint_display()
+
+    def _shown_issues(self) -> list[LintIssue]:
+        """Those of the variable; on the page of the file, all of them, errors first."""
+        if self._lint_report is None:
+            return []
+        if self._current_var:
+            return self._lint_report.issues_for_variable(self._current_var)
+        severities = list(_SEVERITIES)
+        return sorted(self._lint_report.issues, key=lambda i: severities.index(i.severity))
 
     def _update_lint_display(self):
-        if self._lint_report is None:
-            self._lint_toggle.setVisible(False)
-            self._lint_tree.setVisible(False)
-            return
-
-        if self._current_var:
-            issues = self._lint_report.issues_for_variable(self._current_var)
-            n_err = sum(1 for i in issues if i.severity == "ERROR")
-            n_warn = sum(1 for i in issues if i.severity == "WARNING")
-        else:
-            issues = self._lint_report.file_level_issues()
-            n_err = sum(1 for i in issues if i.severity == "ERROR")
-            n_warn = sum(1 for i in issues if i.severity == "WARNING")
-
-        if not issues:
-            self._lint_toggle.setVisible(False)
-            self._lint_tree.setVisible(False)
-            return
-
-        arrow = "\u25bc" if self._lint_toggle.isChecked() else "\u25b6"
-        self._lint_toggle.setText(f"{arrow} ISTP Conformance ({n_err}E / {n_warn}W)")
-        self._lint_toggle.setVisible(True)
-        self._lint_tree.setVisible(self._lint_toggle.isChecked())
-
+        issues = self._shown_issues()
+        is_open = bool(issues) and self._lint_toggle.isChecked()
+        self._lint_toggle.setText(self._lint_title(issues))
+        self._lint_toggle.setEnabled(bool(issues))
+        self._lint_toggle.setVisible(bool(issues) or (self._lint_done and not self._current_var))
+        self._lint_tree.setVisible(is_open)
         self._lint_tree.clear()
-        severity_colors = {"ERROR": "#e94560", "WARNING": "#e7c94c", "INFO": "#888888"}
-        for issue in issues:
-            item = QTreeWidgetItem([f"[{issue.severity}] {issue.message}"])
-            color = severity_colors.get(issue.severity, "")
-            if color:
-                item.setForeground(0, QColor(color))
-            self._lint_tree.addTopLevelItem(item)
+        self._lint_tree.addTopLevelItems([self._issue_item(issue) for issue in issues])
 
-    def show_global_attributes(self, attrs: dict):
-        self._current_var = None
-        self._header.setText("Global Attributes")
-        self._description.setText("")
+    def _lint_title(self, issues: list[LintIssue]) -> str:
+        if self._lint_report is None:
+            return "ISTP: not checked (astralint is missing, or could not read the file)"
+        if not issues:
+            return "✓ ISTP: no problem found"
+        counts = ((sum(i.severity == severity for i in issues), noun)
+                  for severity, noun in (("ERROR", "error"), ("WARNING", "warning"), ("INFO", "remark")))
+        arrow = "▼" if self._lint_toggle.isChecked() else "▶"
+        return f"{arrow} ISTP: " + ", ".join(count_of(number, noun) for number, noun in counts if number)
+
+    def _issue_item(self, issue: LintIssue) -> QTreeWidgetItem:
+        severity, color = _SEVERITIES[issue.severity]
+        where = f"{issue.target}: " if issue.target and not self._current_var else ""
+        item = QTreeWidgetItem([f"{severity} · {where}{issue.message}"])
+        item.setForeground(0, QColor(color))
+        item.setToolTip(0, f"{issue.message}\n{issue.rule}")
+        item.setData(0, Qt.UserRole, issue.target)
+        return item
+
+    def _on_issue_clicked(self, item: QTreeWidgetItem, _column: int):
+        target = item.data(0, Qt.UserRole)
+        if target and target != self._current_var:
+            self.dependency_clicked.emit(target)
+
+    def show_global_attributes(self, attrs: dict, facts: dict[str, str] | None = None):
+        self._current_var, self.links, self.used_by = None, {}, []
+        self._header.setText("Global attributes")
+        self._description.hide()
         self._set_enabled(False)
         self._update_lint_display()
-
-        while self._attrs_grid.count():
-            item = self._attrs_grid.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
-
-        for row, (key, values) in enumerate(attrs.items()):
-            display_val = ", ".join(format_value(v) for v in values)
-            self._add_attr_row(row, key, display_val, editable=True)
+        self._show_rows([self._fact(name, text) for name, text in (facts or {}).items()]
+                        + self._attribute_rows(attrs))

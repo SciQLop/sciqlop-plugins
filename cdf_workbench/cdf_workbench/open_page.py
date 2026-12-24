@@ -102,6 +102,14 @@ class OpenPage(QWidget):
         status_row.addStretch()
         layout.addLayout(status_row)
 
+        self._recent_title = QLabel("Opened last:")
+        layout.addWidget(self._recent_title, alignment=Qt.AlignHCenter)
+        self._recent_layout = QVBoxLayout()
+        layout.addLayout(self._recent_layout)
+        self._recent_buttons: list[QToolButton] = []
+        self.set_recent([])
+
+        layout.addSpacing(12)
         layout.addWidget(QLabel("Or try one of these files:"), alignment=Qt.AlignHCenter)
         grid = QGridLayout()
         self._example_buttons = []
@@ -116,6 +124,24 @@ class OpenPage(QWidget):
         grid_row.addStretch()
         layout.addLayout(grid_row)
         layout.addStretch()
+
+    def set_recent(self, files: list[tuple[str, str]]):
+        """(name, path or URL), latest first."""
+        for button in self._recent_buttons:
+            button.deleteLater()
+        self._recent_title.setVisible(bool(files))
+        self._recent_buttons = [self._recent_button(name, source) for name, source in files]
+        for button in self._recent_buttons:
+            self._recent_layout.addWidget(button, alignment=Qt.AlignHCenter)
+
+    def _recent_button(self, name: str, source: str) -> QToolButton:
+        button = QToolButton()
+        button.setText(name)
+        button.setToolTip(source)
+        button.setAutoRaise(True)
+        button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        button.clicked.connect(lambda: self.open_requested.emit(source, ""))
+        return button
 
     def set_status(self, text: str):
         self._status.setText(text)

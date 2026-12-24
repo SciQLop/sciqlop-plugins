@@ -9,6 +9,7 @@ import yaml
 
 from .document import Attribute, Document
 from .edits import referenced_by
+from .lint import LintReport
 
 if TYPE_CHECKING:
     from .file_view import PlotBundle
@@ -45,6 +46,13 @@ def skeleton(doc: Document) -> dict:
             for name, var in doc.items()
         },
     }
+
+
+def write_istp_problems(path: str, report: LintReport) -> None:
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(("severity", "variable", "problem", "rule"))
+        writer.writerows((i.severity, i.target, i.message, i.rule) for i in report.issues)
 
 
 def skeleton_yaml(doc: Document) -> str:

@@ -41,3 +41,12 @@ def test_quality_summary_is_one_line_with_a_level():
     assert quality_summary(gappy) == ("97% valid · 2.5% fill · 0.5% out of range · 3 gaps", "warning")
     bad = QualityReport(fill_percentage=70.0, out_of_range_percentage=0.0, epoch_gaps=0, total_points=10)
     assert quality_summary(bad)[1] == "error"
+
+
+def test_a_long_name_loses_its_common_prefix_before_anything_else():
+    from cdf_workbench.presentation import fitted_name
+    name, prefix = "mms2_dis_bulkv_gse_fast", "mms2_dis_"
+
+    assert fitted_name(name, prefix, 30, len) == ("mms2_dis_", "bulkv_gse_fast")
+    assert fitted_name(name, prefix, 18, len) == ("…", "bulkv_gse_fast")
+    assert fitted_name("Epoch", "", 3, len) == ("", "Epoch")

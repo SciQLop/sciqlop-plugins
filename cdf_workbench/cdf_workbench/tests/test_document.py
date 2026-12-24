@@ -228,3 +228,17 @@ def test_undo_and_redo_at_the_ends_do_nothing(qtbot, rich_cdf):
     with qtbot.assertNotEmitted(session.changed):
         session.undo()
         session.redo()
+
+
+def test_a_padding_that_is_not_text_does_not_prevent_opening():
+    """Van Allen Probes HOPE: Detector_LABL is padded with bytes F0 F0."""
+    from types import SimpleNamespace
+    from cdf_workbench.document import pad_value_of
+
+    class Undecodable:
+        @property
+        def pad_value(self):
+            return b"\xf0\xf0".decode()
+
+    assert pad_value_of(Undecodable()) is None
+    assert pad_value_of(SimpleNamespace(pad_value=3)) == 3

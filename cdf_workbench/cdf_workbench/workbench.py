@@ -15,23 +15,20 @@ from .codec_dialog import CodecDialog
 from .compare_view import CompareView
 from .compare_rows import short_titles
 from .document import DocumentSession, from_cdf, to_cdf
-from .export import skeleton_yaml, subset
+from .export import skeleton_yaml, subset, write_istp_problems
 from .file_view import CdfFileView
 from .open_page import OpenPage
-
-
-def _is_url(source: str) -> bool:
-    return source.startswith(("http://", "https://"))
+from .recent import is_url, last_folder, recent_files, remember
 
 
 def _source_key(source: str) -> str:
     """Two spellings of one local file (relative, symlink) are the same source."""
-    return source if not source or _is_url(source) else os.path.realpath(source)
+    return source if not source or is_url(source) else os.path.realpath(source)
 
 
 def _tab_name(source: str) -> str:
     """File name of a path or URL; MMS SDC URLs carry it in ?file=."""
-    if not _is_url(source):
+    if not is_url(source):
         return PurePosixPath(source).name
     url = urlparse(source)
     return parse_qs(url.query).get("file", [PurePosixPath(url.path).name])[0]
@@ -128,6 +125,7 @@ class CdfWorkbenchPanel(QWidget):
         toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         current = self._tabs.currentIndex
         self._actions = {
+            "open": self._action("Open…", "document-open", self.open_file_dialog, QKeySequence.Open),
             "save": self._action("Save", "document-save", lambda: self.save_tab(current()), QKeySequence.Save),
             "save_as": self._action("Save As…", "document-save-as", lambda: self.save_tab_as(current()),
                                     QKeySequence.SaveAs),
@@ -140,7 +138,7 @@ class CdfWorkbenchPanel(QWidget):
         }
         for name, action in self._actions.items():
             toolbar.addAction(action)
-            if name in ("redo", "export"):
+            if name in ("open", "redo", "export"):
                 toolbar.addSeparator()
         for name in ("compare", "export"):
             toolbar.widgetForAction(self._actions[name]).setPopupMode(QToolButton.InstantPopup)
@@ -166,7 +164,7 @@ class CdfWorkbenchPanel(QWidget):
         view = self._view_at(self._tabs.currentIndex())
         session = view.session if view is not None else None
         for name, action in self._actions.items():
-            action.setEnabled(session is not None)
+            action.setEnabled(session is not None or name == "open")
         if session is not None:
             self._actions["save"].setEnabled(session.is_modified)
             self._actions["undo"].setEnabled(session.can_undo)
@@ -192,6 +190,7 @@ class CdfWorkbenchPanel(QWidget):
         menu.addAction("Structure as YAML…", lambda: self.export_structure(index))
         menu.addAction("Subset of variables…", lambda: self.save_subset(index))
         menu.addAction("Data of the selected variable…", self._export_selected_variable)
+        menu.addAction("ISTP problems as CSV…", lambda: self.export_istp_problems(index))
         return menu
 
     def _export_selected_variable(self):
@@ -208,7 +207,16 @@ class CdfWorkbenchPanel(QWidget):
         self._open_page.open_requested.connect(self.open_file)
         self._open_page.cancel_requested.connect(self.cancel_downloads)
         index = self._tabs.addTab(self._open_page, "+")
+        self._tabs.setTabToolTip(index, "Open a file")
         self._remove_close_button(index)
+        self._show_recent()
+
+    def _remember(self, source: str):
+        remember(source)
+        self._show_recent()
+
+    def _show_recent(self):
+        self._open_page.set_recent([(_tab_name(source), source) for source in recent_files()])
 
     def _remove_close_button(self, index: int):
         bar = self._tabs.tabBar()
@@ -223,7 +231,7 @@ class CdfWorkbenchPanel(QWidget):
 
     def open_file_dialog(self):
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Open CDF Files", "", "CDF Files (*.cdf);;All Files (*)"
+            self, "Open CDF Files", last_folder(), "CDF Files (*.cdf);;All Files (*)"
         )
         for path in paths:
             self.open_file(path)
@@ -233,10 +241,11 @@ class CdfWorkbenchPanel(QWidget):
         A source that is already open just gets its tab shown."""
         if (view := self._view_of(source)) is not None:
             self._tabs.setCurrentWidget(view)
+            self._remember(view.session.source)
             if variable:
                 view.select_variable(variable)
             return
-        if _is_url(source):
+        if is_url(source):
             if source in self._downloading:
                 self._downloading[source] = self._downloading[source] or variable
                 return
@@ -277,13 +286,13 @@ class CdfWorkbenchPanel(QWidget):
         return next((v for v in views if v is not None and _source_key(v.session.source) == key), None)
 
     def _on_load_failed(self, source: str, message: str):
-        if _is_url(source) and source not in self._downloading:  # cancelled meanwhile
+        if is_url(source) and source not in self._downloading:  # cancelled meanwhile
             return
         self._download_done(source, message)
         self._tabs.setCurrentWidget(self._open_page)
 
     def _add_tab(self, source: str, variable: str, cdf):
-        if _is_url(source) and source not in self._downloading:  # cancelled meanwhile
+        if is_url(source) and source not in self._downloading:  # cancelled meanwhile
             return
         variable = self._downloading.get(source) or variable
         self._download_done(source)
@@ -293,6 +302,8 @@ class CdfWorkbenchPanel(QWidget):
         insert_idx = max(0, self._tabs.count() - 1)
         self._tabs.insertTab(insert_idx, file_view, _tab_name(source))
         self._tabs.setCurrentIndex(insert_idx)
+        self._refresh_title(file_view)
+        self._remember(source)
         file_view.session.changed.connect(lambda: self._refresh_title(file_view))
         file_view.session.changed.connect(self._update_actions)
         if variable:
@@ -304,6 +315,7 @@ class CdfWorkbenchPanel(QWidget):
         if index >= 0 and session is not None:
             name = _tab_name(session.source)
             self._tabs.setTabText(index, f"{name} •" if session.is_modified else name)
+            self._tabs.setTabToolTip(index, session.source)
 
     def _view_at(self, index: int) -> Optional[CdfFileView]:
         widget = self._tabs.widget(index)
@@ -393,6 +405,17 @@ class CdfWorkbenchPanel(QWidget):
             text = skeleton_yaml(view.session.document)
             self._write(view, lambda: Path(path).write_text(text))
 
+    def export_istp_problems(self, index: int):
+        view = self._view_at(index)
+        if view is None:
+            return
+        if view.lint_report is None:
+            view.show_problem("ISTP: not checked, there is nothing to export")
+            return
+        path = self._ask_export_path(f"{PurePosixPath(_tab_name(view.session.source)).stem}_istp.csv", "CSV (*.csv)")
+        if path:
+            self._write(view, lambda: write_istp_problems(path, view.lint_report))
+
     def compare_tabs(self, index: int, other: int):
         a, b = self._view_at(index), self._view_at(other)
         if a is not None and b is not None:
@@ -426,7 +449,7 @@ class CdfWorkbenchPanel(QWidget):
         if view is None:
             return
         source = view.session.source
-        size = os.path.getsize(source) if source and not _is_url(source) and os.path.exists(source) else None
+        size = os.path.getsize(source) if source and not is_url(source) and os.path.exists(source) else None
         CodecDialog(view.session, original_size=size, parent=self).exec()
 
     @staticmethod

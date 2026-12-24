@@ -1,5 +1,6 @@
 """Tests for the CdfWorkbenchPanel tab lifecycle."""
 import gc
+from pathlib import Path
 import pytest
 import numpy as np
 import pycdfpp
@@ -419,8 +420,8 @@ def _enabled(panel):
 
 
 def test_toolbar_follows_the_current_tab(panel, cdf_file, qtbot):
-    assert set(panel._actions) == {"save", "save_as", "undo", "redo", "compare", "export", "compression", "new_variable"}
-    assert not any(_enabled(panel).values())
+    assert set(panel._actions) == {"open", "save", "save_as", "undo", "redo", "compare", "export", "compression", "new_variable"}
+    assert [name for name, enabled in _enabled(panel).items() if enabled] == ["open"]
 
     panel.open_file(cdf_file)
     state = _enabled(panel)
@@ -433,7 +434,7 @@ def test_toolbar_follows_the_current_tab(panel, cdf_file, qtbot):
     assert _enabled(panel)["redo"] and not _enabled(panel)["save"]
 
     panel._tabs.setCurrentWidget(panel._open_page)
-    assert not any(_enabled(panel).values())
+    assert [name for name, enabled in _enabled(panel).items() if enabled] == ["open"]
 
 
 def test_toolbar_menus_list_compare_targets_and_exports(panel, cdf_file, qtbot, tmp_path):
@@ -447,4 +448,74 @@ def test_toolbar_menus_list_compare_targets_and_exports(panel, cdf_file, qtbot, 
     export = [a.text() for a in panel._export_menu().actions() if not a.isSeparator()]
 
     assert compare == ["other.cdf", "File…"]
-    assert export == ["Structure as YAML…", "Subset of variables…", "Data of the selected variable…"]
+    assert export == ["Structure as YAML…", "Subset of variables…", "Data of the selected variable…",
+                      "ISTP problems as CSV…"]
+
+
+def test_a_tab_says_where_its_file_is(panel, cdf_file, tmp_path, monkeypatch):
+    panel.open_file(cdf_file)
+    assert panel._tabs.tabToolTip(0) == cdf_file
+
+    copy = str(tmp_path / "copy.cdf")
+    monkeypatch.setattr(panel, "_ask_save_path", lambda name: copy)
+    panel.save_tab_as(0)
+
+    assert panel._tabs.tabToolTip(0) == copy and panel._tabs.tabText(0) == "copy.cdf"
+
+
+def _recent_texts(panel):
+    return [button.text() for button in panel._open_page._recent_buttons]
+
+
+def test_files_opened_before_are_offered_again_latest_first(panel, cdf_file, tmp_path, qtbot):
+    from cdf_workbench.workbench import CdfWorkbenchPanel
+    other = tmp_path / "other.cdf"
+    pycdfpp.save(pycdfpp.load(cdf_file), str(other))
+    for path in (cdf_file, str(other), cdf_file):
+        panel.open_file(path)
+    assert _recent_texts(panel) == ["sample.cdf", "other.cdf"]
+
+    other.unlink()
+    later = CdfWorkbenchPanel()
+    qtbot.addWidget(later)
+
+    assert _recent_texts(later) == ["sample.cdf"]
+    later._open_page._recent_buttons[0].click()
+    assert later._tabs.count() == 2
+
+
+def test_a_file_that_cannot_be_opened_is_not_remembered(panel, tmp_path):
+    bad = tmp_path / "bad.cdf"
+    bad.write_text("not a cdf")
+
+    panel.open_file(str(bad))
+
+    assert _recent_texts(panel) == []
+
+
+def test_the_file_dialog_starts_where_the_last_file_was(panel, cdf_file, monkeypatch):
+    from cdf_workbench import workbench
+    asked = []
+    monkeypatch.setattr(workbench.QFileDialog, "getOpenFileNames", lambda *args: asked.append(args[2]) or ([], ""))
+    panel.open_file(cdf_file)
+
+    panel._actions["open"].trigger()
+
+    assert asked == [str(Path(cdf_file).parent)]
+
+
+def test_istp_problems_are_exported(panel, cdf_file, tmp_path, monkeypatch):
+    from cdf_workbench.lint import LintIssue, LintReport
+    path = tmp_path / "istp.csv"
+    monkeypatch.setattr(panel, "_ask_export_path", lambda name, filters: str(path))
+    panel.open_file(cdf_file)
+    view = panel._view_at(0)
+    view._lint_report = None
+    panel.export_istp_problems(0)
+    assert not path.exists() and "not checked" in view._preview_message.text()
+
+    view._lint_report = LintReport([LintIssue("ERROR", "no \"units\", at all", "ISTP/4.2", "Bt")])
+    panel.export_istp_problems(0)
+
+    assert path.read_text().splitlines() == ["severity,variable,problem,rule",
+                                             'ERROR,Bt,"no ""units"", at all",ISTP/4.2']
