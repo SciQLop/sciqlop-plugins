@@ -191,3 +191,15 @@ def test_an_empty_attribute_is_not_an_absent_one(qtbot):
     qtbot.addWidget(widget)
     assert [cell(widget, name, "UNITS").data() for name in ("B", "V")] == ["(empty)", "—"]
     assert cell(widget, "B", "UNITS").data(Qt.EditRole) == " "
+
+
+def test_names_from_a_file_are_not_markup_in_tooltips(qtbot):
+    name = "<img src='x'>"
+    cdf = pycdfpp.CDF()
+    cdf.add_variable(name, np.ones(3), attributes={"UNITS": " "})
+    cdf.add_variable("V", np.ones(3), attributes={"CATDESC": "speed"})
+    widget = AttributeTable(DocumentSession(from_cdf(cdf)))
+    qtbot.addWidget(widget)
+    for attribute in ("UNITS", "CATDESC"):  # empty, then absent
+        text = cell(widget, name, attribute).data(Qt.ToolTipRole)
+        assert "<img" not in text and "&lt;img" in text

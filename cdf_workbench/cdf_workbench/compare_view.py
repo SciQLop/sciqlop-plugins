@@ -309,9 +309,9 @@ class CompareView(QWidget):
         item.setToolTip(OLD, tooltip(row.old[:2000]))
         item.setToolTip(NEW, tooltip(row.new[:2000]))
         if row.copy is not None:
-            item.setToolTip(GUTTER, f"Copy from {self._full_titles[1]}")
+            item.setToolTip(GUTTER, tooltip(f"Copy from {self._full_titles[1]}"))
         elif row.rename is not None:
-            item.setToolTip(GUTTER, f"Rename to {row.name.split(' → ')[-1]}")
+            item.setToolTip(GUTTER, tooltip(f"Rename to {row.name.split(' → ')[-1]}"))
         for child in row.children:
             self._add_item(item, child, current_key)
         item.setExpanded(self._expanded.get(row.key, row.expanded))

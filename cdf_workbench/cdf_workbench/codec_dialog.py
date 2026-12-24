@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from .codec_compare import CODECS, CodecResult, try_codec, with_compression
 from .document import DocumentSession
 from .memory import available_memory, decoded_nbytes, format_bytes
+from .presentation import tooltip
 
 _COLUMNS = ("Algorithm", "Size", "vs file", "Write", "Read", "Values")
 # Encoding one codec holds the decoded values, the new CDF and its bytes.
@@ -102,7 +103,7 @@ class CodecDialog(QDialog):
         row = CODECS.index(result.codec)
         for column, text in enumerate(_cells(result, self._original_size)):
             item = QTableWidgetItem(text)
-            item.setToolTip(text)
+            item.setToolTip(tooltip(text))
             self._table.setItem(row, column, item)
         self._table.resizeColumnsToContents()
         self._update_use_button()

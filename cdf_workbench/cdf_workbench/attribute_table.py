@@ -130,7 +130,7 @@ class AttributeTableModel(QAbstractTableModel):
             return _NOTHING_COLOR if self._nothing(index) else None
         if role == Qt.ToolTipRole:
             missing = {_ABSENT: f"{name} has no {attribute}", _EMPTY: f"{attribute} of {name} is empty"}
-            return missing.get(self._nothing(index)) or tooltip(self._shown(index)[:2000])
+            return tooltip(missing.get(self._nothing(index)) or self._shown(index)[:2000])
         return None
 
     def flags(self, index):

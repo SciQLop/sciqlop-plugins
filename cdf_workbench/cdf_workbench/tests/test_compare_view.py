@@ -2,6 +2,7 @@
 import numpy as np
 import pycdfpp
 import pytest
+from PySide6.QtCore import Qt
 
 from cdf_workbench.compare_view import NAME, GUTTER, CompareView, detail_html, gutter_action, summary_text
 from cdf_workbench.diff import diff_documents
@@ -224,3 +225,18 @@ def test_names_from_a_file_are_not_markup(qtbot):
     view.compare_values_button.click()
     qtbot.waitUntil(lambda: name in view._summary.text())
     assert view._summary.textFormat() == view._message.textFormat() == Qt.PlainText
+
+
+def test_gutter_tooltips_show_names_as_text(qtbot):
+    docs = []
+    for name in ("<img src='x'>", "<IMG src='x'>"):
+        cdf = pycdfpp.CDF()
+        cdf.add_variable(name, np.ones(3), attributes={"UNITS": "nT"})
+        cdf.add_attribute("Project", [name])
+        docs.append(from_cdf(cdf))
+    view = CompareView(DocumentSession(docs[0]), docs[1], ("a.cdf", "<b>.cdf"))
+    qtbot.addWidget(view)
+    items = view._tree.findItems("", Qt.MatchContains | Qt.MatchRecursive, NAME)
+    tips = [item.toolTip(GUTTER) for item in items]
+    assert any("Rename to" in tip for tip in tips) and any("Copy from" in tip for tip in tips)
+    assert not any("<IMG" in tip or "<b>" in tip for tip in tips)
