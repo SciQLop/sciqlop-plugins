@@ -77,12 +77,16 @@ def day_ranges(spectra: DaySpectra, species: str, floor: str) -> DayRanges:
                      f=_positive_range(flux_to_phase_space_density(spectra.energy, spectra.flux, A, q)))
 
 
+def _two_digits(number: float) -> str:
+    return f"{float(f'{number:.2g}'):g}"
+
+
 def moment_text(value: float, error: float) -> str:
     if error > NOT_FIXED:
         return f"{value:.3g}, not fixed by the data"
     if error > 0.5:
         return f"{value:.3g}, within a factor {np.exp(error):.2g}"
-    return f"{value:.3g} ± {value * error:.2g}"
+    return f"{value:.3g} ± {_two_digits(value * error)}"
 
 
 def populations_text(fit: FitResult) -> str:

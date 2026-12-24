@@ -2,7 +2,7 @@
 
 State on 2026-12-24: 0.7.0 released. Reviewed since, local and not released: records in time order, noise floors that differ,
 new Fit Inspector, menu and quick-looks, error bars, and a line in the panel that moves the Inspector.
-All tests pass. Looked at in SciQLop 0.15 only. The archive has the six flybys, unchanged
+All tests pass. Looked at in SciQLop 0.13, 0.14 and 0.15. The archive has the six flybys, unchanged
 since April 2026, and nothing since the arrival at Mercury.
 
 ## Needs a scientist
@@ -34,9 +34,8 @@ since April 2026, and nothing since the arrival at Mercury.
 
 ## Can be done now
 
-- [ ] Look at it in SciQLop 0.13 and 0.14. There the dots, the fixed colours of the curves, the place of the legends and the error
-      bars are missing, the right-click menu goes to the middle of the panel, and there is no line to drag.
-- [ ] Export the moments with their errors and models to a file.
+- [ ] In SciQLop 0.13 and 0.14 the dots and the error bars are missing, there is no line to drag, and the legends of the Fit Inspector
+      cover some points on the right. The right-click menu goes to the middle of the panel in 0.14, and does not exist in 0.13.
 - [ ] The error bars are too short for the density when every detected point is used: the weakest points pull it up by 5 to 10 %.
 
 ## To fix elsewhere

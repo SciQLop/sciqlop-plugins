@@ -4,12 +4,14 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout,
+                               QLabel, QPushButton, QSlider, QTableWidget, QTableWidgetItem, QTabWidget,
+                               QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 from .fit_plots import FitPlots
 from .flybys import flybys
 from .moments_errors import MOMENTS
+from .moments_export import write_moments
 from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, SPECIES_MASS_TABLE
 from .moments_inspect import MODEL_LABELS, RecordView, day_ranges, inspectable_records, load_day, moment_text, \
     nearest_record, populations_text, record_view
@@ -110,6 +112,8 @@ class FitInspector(QWidget):
         self.slider.setToolTip("Move through the day. The arrow keys work too")
         self.fitted_only = QCheckBox("Only records with a fit")
         self.fitted_only.setChecked(True)
+        self.export_button = QPushButton("Export day…")
+        self.export_button.setToolTip("Write the accepted fits of this day to a CSV file, with their errors")
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -127,6 +131,7 @@ class FitInspector(QWidget):
                                              ("Noise floor", self.floor))):
             choices.addWidget(QLabel(label), i // 2, 2 * (i % 2))
             choices.addWidget(widget, i // 2, 2 * (i % 2) + 1)
+        choices.addWidget(self.export_button, 1, 5)
         choices.setColumnStretch(4, 1)
         for widget in (self.previous_button, self.slider, self.next_button, self.fitted_only):
             steps.addWidget(widget)
@@ -149,6 +154,7 @@ class FitInspector(QWidget):
         self.previous_button.clicked.connect(lambda: self.slider.setValue(self.slider.value() - 1))
         self.next_button.clicked.connect(lambda: self.slider.setValue(self.slider.value() + 1))
         self.fitted_only.toggled.connect(self._list_records)
+        self.export_button.clicked.connect(self._export_day)
 
     @property
     def record(self) -> "int | None":
@@ -256,7 +262,21 @@ class FitInspector(QWidget):
                 f"(record {self.record + 1} of {len(self._day_data[2].spectra.time)}): {view.verdict}. "
                 f"{int(view.used.sum())} of {len(view.used)} points used.")
 
+    def _export_day(self) -> None:
+        species, day, model, floor = self._day_request
+        path, _ = QFileDialog.getSaveFileName(self, "Export the fits of this day", f"msa_{species}_{day}.csv",
+                                              "CSV (*.csv)")
+        if not path:
+            return
+        try:
+            count = write_moments(path, self._day_data[2].fits, species, day, model, floor)
+        except OSError as e:
+            self.status.setText(f"{path} could not be written: {e.strerror}")
+        else:
+            self.status.setText(f"{count} fits written to {path}")
+
     def _enable_steps(self, enabled: bool) -> None:
+        self.export_button.setEnabled(enabled)
         self.slider.setEnabled(enabled)
         self.previous_button.setEnabled(enabled and self.slider.value() > 0)
         self.next_button.setEnabled(enabled and self.slider.value() < self.slider.maximum())

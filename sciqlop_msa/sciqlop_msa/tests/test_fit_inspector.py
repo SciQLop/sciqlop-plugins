@@ -154,6 +154,32 @@ def test_show_time_can_change_the_ions(shown, requests):
     assert len(requests) == 2 and requests[-1][0] == "alphas"
 
 
+def test_the_day_shown_can_be_exported(shown, monkeypatch, tmp_path):
+    names = []
+
+    def ask(parent, title, name, filters):
+        names.append(name)
+        return str(tmp_path / "out.csv"), filters
+
+    monkeypatch.setattr(fit_inspector.QFileDialog, "getSaveFileName", ask)
+    shown.export_button.click()
+
+    assert names == ["msa_h_plus_2025-01-08.csv"]
+    assert "2 fits" in shown.status.text() and "02:00:00" in (tmp_path / "out.csv").read_text(encoding="utf-8")
+
+
+def test_nothing_to_export_before_a_day_is_shown(inspector):
+    assert not inspector.export_button.isEnabled()
+
+
+def test_a_file_that_cannot_be_written_is_said(shown, monkeypatch, tmp_path):
+    monkeypatch.setattr(fit_inspector.QFileDialog, "getSaveFileName",
+                        lambda *_: (str(tmp_path / "missing" / "out.csv"), ""))
+    shown.export_button.click()
+
+    assert "could not be written" in shown.status.text()
+
+
 def test_the_table_gives_the_errors(shown):
     density = shown.table.item(0, 2).text()
 
@@ -220,6 +246,7 @@ def test_a_moment_reads_with_its_error():
     text = moments_inspect.moment_text
 
     assert text(104.0, 0.05) == "104 ± 5.2"
+    assert text(710.0, 0.24) == "710 ± 170"
     assert text(104.0, 0.7) == "104, within a factor 2"
     assert text(104.0, np.inf) == "104, not fixed by the data"
 

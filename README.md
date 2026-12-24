@@ -34,6 +34,7 @@ Everything starts from the *MSA* menu, in the toolbar or in the Tools menu.
 5. *Fit inspector* shows one spectrum at a time, with the points the fit used, every model tried and why it was kept or rejected.
    From a panel, right-click on a curve then *MSA → Inspect the fit at …* opens the spectrum of that time next to it.
    A red line marks it in the panel: drag it to see the others.
+   *Export day…* writes the accepted fits to a CSV file, with their errors and the density and temperature of each population.
 6. *How the moments are computed* explains the method and its limits.
 
 The moments come with error bars, drawn by SciQLop 0.15. The Inspector says when the data does not fix a value;

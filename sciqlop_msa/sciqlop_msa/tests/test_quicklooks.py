@@ -1,4 +1,5 @@
 import sys
+import time
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -81,7 +82,7 @@ def plot_api(monkeypatch):
 
         def __init__(self, plot):
             self._plot, self._impl = plot, Impl()
-            self.lines, self.z_log_scale = [], True
+            self.lines = []
             self.marker = self.color = None
 
         def __setattr__(self, name, value):
@@ -90,7 +91,7 @@ def plot_api(monkeypatch):
 
         def receive(self, lines=1):
             if not self.lines:
-                self.z_log_scale = False
+                self._plot.scales["z"] = "Linear"
                 QTimer.singleShot(0, self._impl, lambda: self._plot.ranges.update(z=(0.001, 1.0)))
             self.lines = [None] * lines
             self._impl.data_changed.emit()
@@ -98,7 +99,10 @@ def plot_api(monkeypatch):
 
     class PlotWithRange:
         def __init__(self):
-            self.graphs, self.ranges = [], {}
+            self.graphs, self.ranges, self.scales = [], {}, {"z": "Logarithmic"}
+
+        def set_axis_scale(self, axis, scale):
+            self.scales[axis] = scale.name
 
         def set_axis_range(self, axis, lo, hi):
             self.ranges[axis] = (lo, hi)
@@ -119,6 +123,7 @@ def plot_api(monkeypatch):
     plot.create_plot_panel = Panel
     plot.TimeRange = lambda a, b: (a, b)
     plot.MarkerShape = SimpleNamespace(FilledCircle="dot")
+    plot.ScaleType = SimpleNamespace(Logarithmic=SimpleNamespace(name="Logarithmic"))
     monkeypatch.setitem(sys.modules, "SciQLop.user_api.plot", plot)
     return panels
 
@@ -168,9 +173,23 @@ def test_spectrograms_have_log_colours_over_a_fixed_range(plot_api):
     _receive(panel)
 
     assert len(panel.plots) == 4
-    assert all(p.graphs[0].z_log_scale for p in panel.plots)
+    assert {p.scales["z"] for p in panel.plots} == {"Logarithmic"}
     assert {p.ranges["z"] for p in panel.plots} == {(1e4, 4e8)}
     assert panel.plots[0].graphs[0]._impl.name == "H⁺ energy flux"
+
+
+def test_log_colours_come_back_when_sciqlop_applies_those_of_the_file_later(plot_api):
+    """SciQLop 0.13 and 0.14 do, a moment after the first data."""
+    panel = quicklooks.create_quicklook("Fitted moments: H⁺")
+    _receive(panel)
+    scales = panel.plots[0].scales
+    scales["z"] = "Linear"
+
+    end = time.monotonic() + 2
+    while scales["z"] == "Linear" and time.monotonic() < end:
+        QApplication.processEvents()
+
+    assert scales["z"] == "Logarithmic"
 
 
 def test_moments_have_error_bars_where_sciqlop_can_draw_them(plot_api, monkeypatch):
@@ -205,9 +224,9 @@ def test_a_style_changed_by_the_user_is_kept(plot_api, monkeypatch):
     monkeypatch.setattr(quicklooks, "_can_draw_error_bars", lambda: False)
     panel = quicklooks.create_quicklook("Fitted moments: H⁺")
     _receive(panel)
-    flux, density = panel.plots[0].graphs[0], panel.plots[1].graphs[0]
+    scales, density = panel.plots[0].scales, panel.plots[1].graphs[0]
 
-    flux.z_log_scale, density.marker = False, "square"
+    scales["z"], density.marker = "Linear", "square"
     _receive(panel)
 
-    assert not flux.z_log_scale and density.marker == "square"
+    assert scales["z"] == "Linear" and density.marker == "square"

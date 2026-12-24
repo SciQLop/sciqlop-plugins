@@ -123,10 +123,19 @@ def _style_at_first_data(graph, style) -> None:
     changed.connect(on_data)
 
 
+# SciQLop 0.13 and 0.14 apply the colour scale of the file at no fixed moment after the first data.
+_FILE_COLORS_APPLIED_MS = 500
+
+
 def _use_log_colors(plot, graph, color_range: tuple) -> bool:
-    graph.z_log_scale = True
-    if hasattr(plot, "set_axis_range"):  # SciQLop 0.13
+    from SciQLop.user_api.plot import ScaleType
+
+    def apply():
+        plot.set_axis_scale("z", ScaleType.Logarithmic)
         plot.set_axis_range("z", *color_range)
+
+    apply()
+    QTimer.singleShot(_FILE_COLORS_APPLIED_MS, graph._impl, apply)
     return True
 
 

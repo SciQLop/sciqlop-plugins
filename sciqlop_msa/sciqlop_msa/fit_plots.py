@@ -32,6 +32,12 @@ def _place_legend(legend, corner, columns: int) -> None:
         legend.set_columns(columns)
 
 
+def _set_if_possible(graph, setter: str, value) -> None:
+    """SciQLop 0.13 and 0.14 have neither the width of a line nor, for 0.13, its gaps."""
+    if hasattr(graph, setter):
+        getattr(graph, setter)(value)
+
+
 def _where(mask: np.ndarray, values: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(np.where(mask & (values > 0), values, np.nan))
 
@@ -100,7 +106,7 @@ class FitPlots(QWidget):
         self._graphs["floor"] = self.flux_plot.line(energy, nan, ["Noise floor"], [_FLOOR])
         self._create_model_graphs(energy, nan)
         for curve in self.curves:
-            curve.set_gap_threshold(0)
+            _set_if_possible(curve, "set_gap_threshold", 0)
 
     def _create_model_graphs(self, energy: np.ndarray, nan: np.ndarray) -> None:
         columns = np.full((len(energy), len(CANDIDATE_MODELS)), np.nan)
@@ -110,7 +116,7 @@ class FitPlots(QWidget):
         for name in BEST_CURVE_LABELS:
             label = "Best model, their sum" if name == "total" else name.capitalize()
             self._graphs[name] = self.psd_plot.line(energy, nan, [label], [_BEST_COLORS[name]])
-        self._graphs["total"].set_line_width(2)
+        _set_if_possible(self._graphs["total"], "set_line_width", 2)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
