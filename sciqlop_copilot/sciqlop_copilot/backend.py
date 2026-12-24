@@ -108,6 +108,7 @@ class CopilotBackend:
         self._tempdir.mkdir(parents=True, exist_ok=True)
         self._model: Optional[str] = None
         self._history: List[dict] = []
+        self._answering: Optional[asyncio.Task] = None
 
     def _refresh_token_cache(self) -> Optional[CopilotTokenCache]:
         """Pick up a token saved after this backend was created (via the
@@ -125,6 +126,17 @@ class CopilotBackend:
     async def ask(
         self, prompt: str, image_paths: Optional[List[str]] = None
     ) -> AsyncIterator[StreamBlock]:
+        self._answering = asyncio.current_task()
+        try:
+            async for block in self._answer(prompt):
+                yield block
+        except BaseException:
+            self._history = _closed_after_interruption(self._history)
+            raise
+        finally:
+            self._answering = None
+
+    async def _answer(self, prompt: str) -> AsyncIterator[StreamBlock]:
         if self._refresh_token_cache() is None:
             raise RuntimeError(
                 "GitHub Copilot not signed in. Click 'Sign in to GitHub Copilot' "
@@ -188,7 +200,11 @@ class CopilotBackend:
         self._history.clear()
 
     async def cancel(self) -> None:
-        pass
+        if self._answering is not None:
+            self._answering.cancel()
+
+    def current_session_id(self) -> Optional[str]:
+        return None
 
     async def resume(self, session_id: str) -> None:
         pass
@@ -287,6 +303,19 @@ class CopilotBackend:
             return "\n".join(text_parts) or "OK", images
 
         return str(result), images
+
+
+def _closed_after_interruption(history: List[dict]) -> List[dict]:
+    """The API refuses a history where a tool call has no result, or where nobody answered the last question."""
+    whole = list(history)
+    results = {m["tool_call_id"] for m in whole if m["role"] == "tool"}
+    for i, message in enumerate(whole):
+        if any(call["id"] not in results for call in message.get("tool_calls") or []):
+            whole = whole[:i]
+            break
+    if whole and whole[-1]["role"] != "assistant":
+        whole.append({"role": "assistant", "content": "(interrupted)"})
+    return whole
 
 
 def _build_openai_tools(tools: List[dict]) -> List[dict]:
