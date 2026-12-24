@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from pathlib import Path
 import logging
 import shutil
@@ -61,14 +62,24 @@ def _find_central_area(main_window):
     return welcome.dockAreaWidget() if welcome is not None else None
 
 
-def register_panel_menu(inspect_time):
+def _dock_area_of(widget):
+    import PySide6QtAds as QtAds
+
+    while widget is not None and not isinstance(widget, QtAds.CDockAreaWidget):
+        widget = widget.parentWidget()
+    return widget
+
+
+def register_panel_menu(inspect):
     """The panel context-menu hook only exists in SciQLop versions newer than 0.13."""
     from SciQLop.user_api import plot
     from .flyby_commands import panel_menu_entries
+    from .panel_link import under_mouse
 
     def entries(panel):
-        return [("Inspect the fit at the middle of the panel", lambda: inspect_time(panel.time_range.center())),
-                *panel_menu_entries(panel)]
+        time, species = under_mouse(panel)  # the menu opens where the user clicked
+        return [(f"Inspect the fit at {datetime.fromtimestamp(time, tz=timezone.utc):%H:%M:%S}",
+                 lambda: inspect(panel, time, species)), *panel_menu_entries(panel)]
 
     if hasattr(plot, "register_panel_menu"):
         plot.register_panel_menu("MSA", entries)
@@ -96,13 +107,16 @@ class MSAPlugin(QObject):
     def _setup_fit_inspector(self):
         import PySide6QtAds as QtAds
         from .fit_inspector import FitInspector
+        from .panel_link import PanelLink
 
         self._fit_inspector = FitInspector()
+        self._panel_link = PanelLink(self._fit_inspector)
         self._main_window.addWidgetIntoDock(QtAds.DockWidgetArea.TopDockWidgetArea, self._fit_inspector,
                                             area=_find_central_area(self._main_window))
         self._dock = self._main_window.dock_manager.findDockWidget(self._fit_inspector.windowTitle())
         if self._dock is not None:
             self._dock.toggleView(False)
+            self._dock.closed.connect(self._panel_link.detach)
         self._menu.addSeparator()
         self._menu.addAction("Fit inspector", self._open_inspector)
         self._menu.addAction("How the moments are computed", self._open_method)
@@ -123,9 +137,19 @@ class MSAPlugin(QObject):
         self._fit_inspector.show_method_tab()
         self._raise_inspector()
 
-    def _inspect_time(self, time: float):
-        self._fit_inspector.show_time(time)
+    def _inspect(self, panel, time: float, species: "str | None"):
+        self._panel_link.attach(panel._impl, time)
+        self._fit_inspector.show_time(time, species)
+        self._open_beside(panel._impl)
         self._raise_inspector()
+
+    def _open_beside(self, panel_impl):
+        """Next to the panel, so that both are in view; where the user put it when it is already open."""
+        import PySide6QtAds as QtAds
+
+        area = _dock_area_of(panel_impl)
+        if area is not None and self._dock is not None and self._dock.isClosed():
+            self._main_window.dock_manager.addDockWidget(QtAds.RightDockWidgetArea, self._dock, area)
 
     def _setup_flyby_navigation(self):
         from SciQLop.core.sciqlop_application import sciqlop_app
@@ -140,7 +164,7 @@ class MSAPlugin(QObject):
             register_flyby_commands(sciqlop_app().command_registry)
         except Exception:
             log.exception("Failed to register the MSA flyby commands")
-        register_panel_menu(self._inspect_time)
+        register_panel_menu(self._inspect)
 
     def _setup_login(self):
         try:

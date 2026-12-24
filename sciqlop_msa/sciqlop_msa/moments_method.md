@@ -165,10 +165,30 @@ The plugin fits whole UTC days. The result of each species, day, model and noise
 
 The scales are the same for the whole day, so records can be compared.
 
+## Error bars
+
+χ² tells how well a model follows the points. The error bars tell how precisely the points fix each moment.
+
+1. Each point has its own error: the random error of its counts, and the rounding made by the onboard compression (counts are only 13, 52, 117, 208…). Together they are 2.3/√C for C counts.
+2. When the model misses the points by more than that, the errors are enlarged by the same amount.
+3. These errors are carried through the fit to the density and the temperatures. This was checked by refitting noisy copies of 23 fitted spectra of two flybys, with the original floor: 50 to 90 % of the refits fall inside the bar on average, where 68 % is expected. Take a bar as an order of magnitude of the error, not as an exact one.
+
+The bars are one standard error, as a factor: 100 eV within a factor 2 means 50 to 200 eV. Beyond a factor **3** the Inspector says "not fixed by the data": the moment can be changed by that much and the fit stays as good. In the plots such a bar stops at a factor **10** each way.
+
+What to expect:
+
+- The effective temperature is often not fixed when the model has a kappa halo. When κ is close to 1.5, most of the energy is in a tail beyond the last point.
+- The core temperature is not fixed when the core is much weaker than the other population, or colder than the lowest points used.
+
+What the bars do not include:
+
+- The choice of the model. "Compare fit models" shows it.
+- What the points below the noise floor would say.
+- With every detected point, the weakest points pull the density up by about 5 % on average, which can be more than the bar.
+
 ## Limits to keep in mind
 
 - The fit uses the energy spectrum only. It assumes an isotropic distribution and computes no bulk velocity.
 - Heavies and Total mix ions of different masses, and no single mass converts their flux exactly. They are fitted as O⁺ and as protons respectively, so their moments are approximate; their product labels say so.
-- There are no error bars. χ² tells how well a model follows the points, not how precise the moments are.
 - The counts are derived from the flux with one factor of 10³ for every species and energy, measured on two flybys; reading the L1 counts directly would be exact.
 - The windows above were tuned on flyby spectra. A very different plasma, much hotter or much colder, may need other windows.

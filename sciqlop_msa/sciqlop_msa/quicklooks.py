@@ -24,6 +24,7 @@ class Curve:
     path: str
     label: str = ""  # empty: the product's own name
     inputs: dict = field(default_factory=dict)
+    has_errors: bool = False  # path + "_errors" is the same product with its error bars
 
 
 @dataclass(frozen=True)
@@ -45,10 +46,14 @@ def _moment(species: str, moment: str, label: str = "", **inputs) -> Curve:
     return Curve(f"msa/moments_fit/{species}/{moment}", label, inputs)
 
 
+def _moment_with_errors(species: str, moment: str, label: str) -> Curve:
+    return Curve(f"msa/moments_fit/{species}/{moment}", label, has_errors=True)
+
+
 def moment_rows(species: str) -> tuple:
     return (_flux_row(species),
-            Row((_moment(species, "density"),)),
-            Row((_moment(species, "T_c", "Core"), _moment(species, "T_eff", "Effective"))))
+            Row((_moment_with_errors(species, "density", f"{SPECIES_LABELS[species]} density"),)),
+            Row((_moment_with_errors(species, "T_c", "Core"), _moment_with_errors(species, "T_eff", "Effective"))))
 
 
 def model_rows(species: str) -> tuple:
@@ -89,10 +94,14 @@ def _draw_row(panel, row: Row) -> None:
     plot = None
     for curve, color in zip(row.curves, _CURVE_COLORS):
         inputs = {"product_inputs": curve.inputs} if curve.inputs else {}
-        plot, graph = panel.plot_product(curve.path, -1 if plot is None else len(panel.plots) - 1, **inputs)
+        with_errors = curve.has_errors and _can_draw_error_bars()
+        path = f"{curve.path}_errors" if with_errors else curve.path
+        plot, graph = panel.plot_product(path, -1 if plot is None else len(panel.plots) - 1, **inputs)
         _rename(graph, curve.label)
-        style = partial(_use_log_colors, plot, graph, row.color_range) if row.color_range \
-            else partial(_show_points, graph, color)
+        if row.color_range:
+            style = partial(_use_log_colors, plot, graph, row.color_range)
+        else:
+            style = partial(_show_error_bars if with_errors else _show_points, graph, color)
         _style_at_first_data(graph, style)
 
 
@@ -118,6 +127,28 @@ def _use_log_colors(plot, graph, color_range: tuple) -> bool:
     graph.z_log_scale = True
     if hasattr(plot, "set_axis_range"):  # SciQLop 0.13
         plot.set_axis_range("z", *color_range)
+    return True
+
+
+def _can_draw_error_bars() -> bool:  # SciQLop 0.15
+    from SciQLopPlots import SciQLopLineGraph
+
+    return hasattr(SciQLopLineGraph, "set_error_bars")
+
+
+def _show_error_bars(graph, color: str) -> bool:
+    """user_api has no error bars yet. The product's columns are the value, then its two bounds."""
+    from SciQLopPlots import GraphLineStyle, GraphMarkerShape
+
+    graph.color = color
+    if graph.color is None:
+        return False
+    graph.marker_color, graph.marker_size = color, 5
+    impl = graph._impl
+    impl.set_error_bars(0, 1, 2, 4.0)
+    impl.set_column_marker_shape(0, GraphMarkerShape.FilledCircle)
+    for bound in (1, 2):
+        impl.set_column_line_style(bound, GraphLineStyle.NoLine)
     return True
 
 

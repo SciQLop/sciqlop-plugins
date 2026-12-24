@@ -32,8 +32,12 @@ Everything starts from the *MSA* menu, in the toolbar or in the Tools menu.
    A dot is a record with an accepted fit. Most records have too little signal for one.
 4. *Compare fit models* draws the six models over each other, to see where the choice of a model matters.
 5. *Fit inspector* shows one spectrum at a time, with the points the fit used, every model tried and why it was kept or rejected.
-   From a panel, right-click then *MSA → Inspect the fit at the middle of the panel* goes straight to that time.
+   From a panel, right-click on a curve then *MSA → Inspect the fit at …* opens the spectrum of that time next to it.
+   A red line marks it in the panel: drag it to see the others.
 6. *How the moments are computed* explains the method and its limits.
+
+The moments come with error bars, drawn by SciQLop 0.15. The Inspector says when the data does not fix a value;
+*MSA → How the moments are computed* tells what the bars include.
 
 The products are also in the product tree, under `speasy/archive/BepiColombo/MSA` and `msa/moments_fit`, and the flybys
 are in the catalogs. Heavies are treated as O⁺ and all ions as protons, so their moments are approximate.

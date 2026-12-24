@@ -11,6 +11,7 @@ import numpy as np
 
 from .credentials import login_problem
 from .moments_compute import MIN_POINTS_TO_FIT, DayFits, fit_day
+from .moments_errors import NOT_FIXED
 from .moments_fit import (FIT_MODELS, MODEL_CHOICES, POPULATIONS_OF, SPECIES_LABELS, SPECIES_MASS_TABLE, FitResult,
                           accepted_fit, chi2_limit, flux_to_phase_space_density, kinetic_energy_eV, model_components,
                           noise_floor, usable_points)
@@ -74,6 +75,14 @@ def day_ranges(spectra: DaySpectra, species: str, floor: str) -> DayRanges:
     flux = np.append(spectra.flux.ravel(), noise_floor(floor)[0])
     return DayRanges(energy=(float(energy.min()), float(energy.max())), flux=_positive_range(flux),
                      f=_positive_range(flux_to_phase_space_density(spectra.energy, spectra.flux, A, q)))
+
+
+def moment_text(value: float, error: float) -> str:
+    if error > NOT_FIXED:
+        return f"{value:.3g}, not fixed by the data"
+    if error > 0.5:
+        return f"{value:.3g}, within a factor {np.exp(error):.2g}"
+    return f"{value:.3g} ± {value * error:.2g}"
 
 
 def populations_text(fit: FitResult) -> str:

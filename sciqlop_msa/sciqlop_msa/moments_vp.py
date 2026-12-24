@@ -5,6 +5,7 @@ from typing import Annotated
 import numpy as np
 
 from .moments_compute import fit_day
+from .moments_errors import bounds
 from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, SPECIES_MASS_TABLE
 
 # Module level: SciQLop evaluates the callback's Annotated[...] knob annotation
@@ -52,7 +53,12 @@ def product_name(species: str, field: str) -> str:
     return f"{SPECIES_LABELS[species]} {FIELDS[field][3]}{approximate}"
 
 
-def _make_callback(species: str, field: str):
+def _values(day_fits, attr: str, with_errors: bool) -> np.ndarray:
+    value = getattr(day_fits, attr)
+    return np.stack([value, *bounds(value, day_fits.errors[attr])], axis=1) if with_errors else value
+
+
+def _make_callback(species: str, field: str, with_errors: bool = False):
     attr, unit, axis_label, _ = FIELDS[field]
 
     def callback(start: float, stop: float, model: Annotated[str, _MODEL_KNOB] = "auto",
@@ -68,7 +74,7 @@ def _make_callback(species: str, field: str):
             if day_fits is None:
                 continue
             times.append(day_fits.time)
-            values.append(getattr(day_fits, attr))
+            values.append(_values(day_fits, attr, with_errors))
 
         if not times:
             return None
@@ -105,14 +111,21 @@ def register_moments_vps() -> list:
 
     for species in SPECIES_MASS_TABLE:
         for field in FIELDS:
-            name = product_name(species, field)
-            vp = create_virtual_product(
-                path=f"msa/moments_fit/{species}/{field}",
+            name, path = product_name(species, field), f"msa/moments_fit/{species}/{field}"
+            _registered_vps.append(create_virtual_product(
+                path=path,
                 callback=_make_callback(species, field),
                 product_type=VirtualProductType.Scalar,
                 labels=[name],
                 cachable=True,
                 display_name=name,
-            )
-            _registered_vps.append(vp)
+            ))
+            _registered_vps.append(create_virtual_product(
+                path=f"{path}_errors",
+                callback=_make_callback(species, field, with_errors=True),
+                product_type=VirtualProductType.Vector,
+                labels=[name, "Lower bound", "Upper bound"],
+                cachable=True,
+                display_name=f"{name} with errors",
+            ))
     return _registered_vps

@@ -2,7 +2,9 @@
 import tomllib
 from pathlib import Path
 
-from sciqlop_msa import moments_compute, moments_fit
+import pytest
+
+from sciqlop_msa import moments_compute, moments_errors, moments_fit
 
 PACKAGE = Path(moments_fit.__file__).parent
 DOC = (PACKAGE / "moments_method.md").read_text()
@@ -30,3 +32,12 @@ def test_doc_explains_the_noise_floor_options():
         assert label in DOC, label
     assert moments_fit.FLUX_PER_COUNT == 1e3 and "10³" in DOC
     assert moments_fit.CHI2_MAX_WEIGHTED == 50 and "above **50**" in DOC
+
+
+def test_doc_explains_the_error_bars():
+    import numpy as np
+
+    assert np.exp(moments_errors.NOT_FIXED) == pytest.approx(3) and "Beyond a factor **3**" in DOC
+    assert moments_errors.bounds(1.0, np.inf)[1] == pytest.approx(10) and "stops at a factor **10**" in DOC
+    assert moments_errors.measurement_sigma(np.array([1e6]))[0] * np.sqrt(1000) == pytest.approx(2.3, abs=0.05)
+    assert "2.3/√C" in DOC

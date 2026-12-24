@@ -4,14 +4,15 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QSlider, QTableWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QTableWidget,
                                QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
 from .fit_plots import FitPlots
 from .flybys import flybys
+from .moments_errors import MOMENTS
 from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, SPECIES_MASS_TABLE
-from .moments_inspect import MODEL_LABELS, RecordView, day_ranges, inspectable_records, load_day, nearest_record, \
-    populations_text, record_view
+from .moments_inspect import MODEL_LABELS, RecordView, day_ranges, inspectable_records, load_day, moment_text, \
+    nearest_record, populations_text, record_view
 
 _TABLE_COLUMNS = ("Model", "χ²", "n (cm⁻³)", "T core (eV)", "T effective (eV)", "Populations", "Verdict")
 
@@ -61,7 +62,7 @@ def _verdict(view: RecordView, index: int) -> str:
 
 
 def _table_rows(view: RecordView) -> list:
-    return [(MODEL_LABELS[c.model], f"{c.chi2:.3g}", f"{c.n_tot:.3g}", f"{c.T_c:.3g}", f"{c.T_eff:.3g}",
+    return [(MODEL_LABELS[c.model], f"{c.chi2:.3g}", *(moment_text(getattr(c, m), c.errors[m]) for m in MOMENTS),
              populations_text(c), _verdict(view, i)) for i, c in enumerate(view.candidates)]
 
 
@@ -81,11 +82,14 @@ class _DayLoader(QObject):
 
 
 class FitInspector(QWidget):
+    record_shown = Signal(float)  # its time
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("MSA Fit Inspector")
         self.loading = False
         self._day_data = None
+        self._day_request = None  # what _day_data answers
         self._records = []
         self._goal_time = None  # where to stay when another day, species or model is loaded
         self._loader = _DayLoader(self)
@@ -118,13 +122,12 @@ class FitInspector(QWidget):
         self._enable_steps(False)
 
     def _lay_out(self) -> None:
-        choices, steps = QHBoxLayout(), QHBoxLayout()
-        for label, widget in (("Ions", self.species), ("Day", self.day), ("Model", self.model),
-                              ("Noise floor", self.floor)):
-            choices.addWidget(QLabel(label))
-            choices.addWidget(widget)
-            choices.addSpacing(12)
-        choices.addStretch()
+        choices, steps = QGridLayout(), QHBoxLayout()
+        for i, (label, widget) in enumerate((("Ions", self.species), ("Day", self.day), ("Model", self.model),
+                                             ("Noise floor", self.floor))):
+            choices.addWidget(QLabel(label), i // 2, 2 * (i % 2))
+            choices.addWidget(widget, i // 2, 2 * (i % 2) + 1)
+        choices.setColumnStretch(4, 1)
         for widget in (self.previous_button, self.slider, self.next_button, self.fitted_only):
             steps.addWidget(widget)
         inspector = QWidget()
@@ -155,13 +158,18 @@ class FitInspector(QWidget):
         species, floor, day = self._day_data
         return record_view(day.spectra, day.fits, record, species, floor)
 
-    def show_time(self, time: float) -> None:
-        """Go to the record closest to `time`, whatever its day."""
+    def show_time(self, time: float, species: "str | None" = None) -> None:
+        """Go to the record closest to `time`, whatever its day, keeping the ions unless given."""
         self._goal_time = time
-        with QSignalBlocker(self.day):
+        with QSignalBlocker(self.day), QSignalBlocker(self.species):
+            if species is not None:
+                self.species.setCurrentIndex(self.species.findData(species))
             self.day.setCurrentIndex(self._index_of_day(_utc(time).date()))
         self.show_inspector_tab()
-        self._load()
+        if self._day_request == self._request() and not self.loading:
+            self._list_records()
+        else:
+            self._load()
 
     def show_inspector_tab(self) -> None:
         self.tabs.setCurrentIndex(0)
@@ -198,9 +206,10 @@ class FitInspector(QWidget):
         if request != self._request():
             self._load()
         elif loaded.error:
-            self._day_data = None
+            self._day_data = self._day_request = None
             self._show_nothing(loaded.error)
         else:
+            self._day_request = request
             self._show_day(request[0], request[3], loaded)
 
     def _show_nothing(self, why: str) -> None:
@@ -240,6 +249,7 @@ class FitInspector(QWidget):
         self._fill_table(view)
         self._enable_steps(True)
         self.status.setText(self._describe(view))
+        self.record_shown.emit(view.time)
 
     def _describe(self, view: RecordView) -> str:
         return (f"{SPECIES_LABELS[self._day_data[0]]}, {_utc(view.time):%Y-%m-%d %H:%M:%S} UTC "

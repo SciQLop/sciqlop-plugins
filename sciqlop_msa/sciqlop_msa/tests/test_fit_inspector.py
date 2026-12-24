@@ -137,6 +137,29 @@ def test_show_time_goes_to_the_nearest_record_of_that_day(shown, requests):
     assert requests[-1][1] == date(2030, 5, 4) and shown.day.currentData() == date(2030, 5, 4)
 
 
+def test_moving_within_the_day_shown_does_not_load_it_again(shown, requests):
+    times = []
+    shown.record_shown.connect(times.append)
+
+    shown.show_time(MIDNIGHT + 7000.0)
+
+    assert not shown.loading and len(requests) == 1
+    assert shown.record == 2 and times == [MIDNIGHT + 7200.0]
+
+
+def test_show_time_can_change_the_ions(shown, requests):
+    shown.show_time(MIDNIGHT + 7000.0, "alphas")
+
+    assert shown.species.currentData() == "alphas"
+    assert len(requests) == 2 and requests[-1][0] == "alphas"
+
+
+def test_the_table_gives_the_errors(shown):
+    density = shown.table.item(0, 2).text()
+
+    assert "±" in density
+
+
 def test_show_time_picks_the_flyby_day_already_in_the_list(shown):
     days = shown.day.count()
 
@@ -191,6 +214,14 @@ def test_the_plots_follow_a_dark_window(shown):
 
     assert shown.plots.psd_plot.theme().background().name() == "#101020"
     assert {graph.colors()[0].name() for graph in shown.plots.used_points} == {"#f0f0f0"}
+
+
+def test_a_moment_reads_with_its_error():
+    text = moments_inspect.moment_text
+
+    assert text(104.0, 0.05) == "104 ± 5.2"
+    assert text(104.0, 0.7) == "104, within a factor 2"
+    assert text(104.0, np.inf) == "104, not fixed by the data"
 
 
 def test_nearest_record_among_those_shown():

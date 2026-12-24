@@ -10,7 +10,7 @@ The onboard-computed MSA moments are unusable for the archived flyby data (empty
 L2pre, ~zero in L1 — see project memory msa_l2pre_onboard_moments_invalid.md), which
 is why this ground-fit method exists.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.optimize import curve_fit
@@ -51,6 +51,7 @@ class FitResult:
     model: str
     chi2: float
     params: dict
+    errors: dict = field(default_factory=dict)  # see moments_errors
 
     @property
     def parameter_count(self) -> int:

@@ -45,6 +45,8 @@ def test_fit_day_uncached_fits_valid_rows_and_skips_sparse_rows():
     assert result.n_tot[0] == pytest.approx(45.08, rel=0.1)
     assert result.model[0] == "max_kap"
     assert np.isnan(result.n_tot[1])
+    assert 0 < result.errors["n_tot"][0] < 0.2 and np.isnan(result.errors["n_tot"][1])
+    assert result.candidates[0][0].errors["T_c"] == result.errors["T_c"][0]
     assert result.model[1] == ""
 
 

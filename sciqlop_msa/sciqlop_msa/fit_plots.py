@@ -11,6 +11,8 @@ from .moments_inspect import BEST_CURVE_LABELS, CANDIDATE_MODELS, MODEL_LABELS, 
 _DROPPED, _FLOOR, _OTHER = QColor("#9ca3af"), QColor("#dc2626"), QColor("#9ca3af")
 _BEST_COLORS = {"core": QColor("#3b82f6"), "warm": QColor("#16a34a"), "hot": QColor("#f97316"),
                 "halo": QColor("#a855f7"), "total": QColor("#ef4444")}
+# Below this height the legends would cover the points.
+_HEIGHT_WITH_LEGENDS = 450
 
 
 def _log_plot(y_label: str, legend_corner, legend_columns: int):
@@ -109,6 +111,11 @@ class FitPlots(QWidget):
             label = "Best model, their sum" if name == "total" else name.capitalize()
             self._graphs[name] = self.psd_plot.line(energy, nan, [label], [_BEST_COLORS[name]])
         self._graphs["total"].set_line_width(2)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        for plot in (self.flux_plot, self.psd_plot):
+            plot.legend().set_visible(self.height() >= _HEIGHT_WITH_LEGENDS)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)

@@ -59,8 +59,21 @@ def plot_api(monkeypatch):
         data_changed = Signal()
         name = ""
 
+        def __init__(self):
+            super().__init__()
+            self.error_bars, self.hidden_columns, self.dotted_columns = None, set(), set()
+
         def set_name(self, name):
             self.name = name
+
+        def set_error_bars(self, column, lower, upper, cap_width):
+            self.error_bars = (column, lower, upper)
+
+        def set_column_line_style(self, column, style):
+            self.hidden_columns.add(column)
+
+        def set_column_marker_shape(self, column, shape):
+            self.dotted_columns.add(column)
 
     class Graph:
         """Like SciQLop's: no line to style before the first data, which also resets the colour scale,
@@ -139,7 +152,8 @@ def test_curves_are_named_and_dotted_so_that_a_lone_record_shows(plot_api):
     assert {g.marker for g in density.graphs} == {"dot"}
 
 
-def test_dots_wait_for_data_when_the_first_answer_is_empty(plot_api):
+def test_dots_wait_for_data_when_the_first_answer_is_empty(plot_api, monkeypatch):
+    monkeypatch.setattr(quicklooks, "_can_draw_error_bars", lambda: False)
     panel = quicklooks.create_quicklook("Fitted moments: H⁺")
     graph = panel.plots[1].graphs[0]
 
@@ -159,6 +173,26 @@ def test_spectrograms_have_log_colours_over_a_fixed_range(plot_api):
     assert panel.plots[0].graphs[0]._impl.name == "H⁺ energy flux"
 
 
+def test_moments_have_error_bars_where_sciqlop_can_draw_them(plot_api, monkeypatch):
+    monkeypatch.setattr(quicklooks, "_can_draw_error_bars", lambda: True)
+    panel = quicklooks.create_quicklook("Fitted moments: H⁺")
+    _receive(panel)
+
+    density = panel.plots[1].graphs[0]
+    assert panel.paths[1][0] == "msa/moments_fit/h_plus/density_errors"
+    assert density._impl.error_bars == (0, 1, 2)
+    assert density._impl.hidden_columns == {1, 2} and density._impl.dotted_columns == {0}
+
+
+def test_moments_are_drawn_without_errors_by_an_older_sciqlop(plot_api, monkeypatch):
+    monkeypatch.setattr(quicklooks, "_can_draw_error_bars", lambda: False)
+    panel = quicklooks.create_quicklook("Fitted moments: H⁺")
+    _receive(panel)
+
+    assert panel.paths[1][0] == "msa/moments_fit/h_plus/density"
+    assert panel.plots[1].graphs[0].marker == "dot"
+
+
 def test_a_model_has_the_same_colour_in_every_plot(plot_api):
     panel = quicklooks.create_quicklook("Compare fit models: H⁺")
     _receive(panel)
@@ -167,7 +201,8 @@ def test_a_model_has_the_same_colour_in_every_plot(plot_api):
     assert len(set(density)) == len(MODEL_CHOICES) and temperatures == [density, density]
 
 
-def test_a_style_changed_by_the_user_is_kept(plot_api):
+def test_a_style_changed_by_the_user_is_kept(plot_api, monkeypatch):
+    monkeypatch.setattr(quicklooks, "_can_draw_error_bars", lambda: False)
     panel = quicklooks.create_quicklook("Fitted moments: H⁺")
     _receive(panel)
     flux, density = panel.plots[0].graphs[0], panel.plots[1].graphs[0]

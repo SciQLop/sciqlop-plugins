@@ -15,6 +15,7 @@ def _day_fits(day_offset_seconds=0.0):
         model=np.array(["max_kap", "max_kap"]),
         chi2=np.array([0.001, 0.002]),
         candidates=[[], []],
+        errors={"n_tot": np.array([0.1, 0.1]), "T_c": np.array([0.2, np.inf]), "T_eff": np.array([0.3, 0.3])},
     )
 
 
@@ -27,16 +28,17 @@ def _day_fits_three_points():
         model=np.array(["max_kap", "max_kap", "max_kap"]),
         chi2=np.array([0.001, 0.002, 0.003]),
         candidates=[[], [], []],
+        errors={name: np.full(3, 0.1) for name in ("n_tot", "T_c", "T_eff")},
     )
 
 
-def test_register_moments_vps_creates_twelve_products():
+def test_register_moments_vps_creates_every_moment_with_and_without_errors():
     from sciqlop_msa import moments_vp
 
     with patch("SciQLop.user_api.virtual_products.create_virtual_product") as mock_create:
         moments_vp.register_moments_vps()
 
-    assert mock_create.call_count == 12
+    assert mock_create.call_count == 24
     by_path = {call.kwargs["path"]: call.kwargs for call in mock_create.call_args_list}
     assert "msa/moments_fit/h_plus/density" in by_path
     assert "msa/moments_fit/alphas/T_c" in by_path
@@ -134,3 +136,26 @@ def test_callback_fits_with_the_noise_floor_picked_in_its_knob():
         callback(1736300000.0, 1736300060.0, floor="2")
 
     assert fit_day.call_args.args[3] == "2"
+
+
+def test_a_moment_with_its_errors_is_the_value_then_its_bounds():
+    from sciqlop_msa import moments_vp
+
+    callback = moments_vp._make_callback("h_plus", "T_c", with_errors=True)
+    with patch("sciqlop_msa.moments_vp.fit_day", return_value=_day_fits()):
+        value, low, high = callback(1736299999.0, 1736300061.0).values.T
+
+    assert value.tolist() == [280.0, 281.0]
+    assert low[0] == pytest.approx(280 * np.exp(-0.2)) and high[0] == pytest.approx(280 * np.exp(0.2))
+    # nothing fixes the second one: a factor of ten each way, which still fits in a plot
+    assert low[1] == pytest.approx(28.1) and high[1] == pytest.approx(2810.0)
+
+
+def test_the_product_with_errors_names_its_three_columns():
+    from sciqlop_msa import moments_vp
+
+    with patch("SciQLop.user_api.virtual_products.create_virtual_product") as mock_create:
+        moments_vp.register_moments_vps()
+
+    by_path = {call.kwargs["path"]: call.kwargs for call in mock_create.call_args_list}
+    assert by_path["msa/moments_fit/h_plus/density_errors"]["labels"] == ["H⁺ density", "Lower bound", "Upper bound"]
