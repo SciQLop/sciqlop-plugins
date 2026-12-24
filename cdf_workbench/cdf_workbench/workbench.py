@@ -18,6 +18,7 @@ from .disk_file import save_cdf
 from .document import Document, DocumentSession, from_cdf, to_cdf
 from .export import skeleton_yaml, subset, write_istp_problems
 from .file_view import CdfFileView
+from .folder_check_view import FolderCheckView
 from .open_page import OpenPage
 from .presentation import tooltip
 from .recent import is_url, last_folder, recent_files, remember, without_secrets
@@ -145,10 +146,11 @@ class CdfWorkbenchPanel(QWidget):
             "attributes": self._action("All attributes", "", lambda: self.show_attribute_table(current())),
             "compression": self._action("Compare compression…", "", lambda: self.compare_codecs(current())),
             "new_variable": self._action("New variable…", "list-add", self._new_variable_in_current),
+            "check_folder": self._action("Check folder…", "", self.check_folder_dialog),
         }
         for name, action in self._actions.items():
             toolbar.addAction(action)
-            if name in ("open", "redo", "export"):
+            if name in ("open", "redo", "export", "new_variable"):
                 toolbar.addSeparator()
         for name in ("compare", "export"):
             toolbar.widgetForAction(self._actions[name]).setPopupMode(QToolButton.InstantPopup)
@@ -174,7 +176,7 @@ class CdfWorkbenchPanel(QWidget):
         view = self._view_at(self._file_index())
         session = view.session if view is not None else None
         for name, action in self._actions.items():
-            action.setEnabled(session is not None or name == "open")
+            action.setEnabled(session is not None or name in ("open", "check_folder"))
         if session is not None:
             self._actions["save"].setEnabled(session.is_modified)
             self._actions["reload"].setEnabled(session.can_save_in_place)
@@ -215,6 +217,7 @@ class CdfWorkbenchPanel(QWidget):
     def _add_open_tab(self):
         self._open_page = OpenPage()
         self._open_page.browse_requested.connect(self.open_file_dialog)
+        self._open_page.folder_requested.connect(self.check_folder_dialog)
         self._open_page.open_requested.connect(self.open_file)
         self._open_page.cancel_requested.connect(self.cancel_downloads)
         index = self._tabs.addTab(self._open_page, "+")
@@ -246,6 +249,27 @@ class CdfWorkbenchPanel(QWidget):
         )
         for path in paths:
             self.open_file(path)
+
+    def _ask_folder(self) -> str:
+        return QFileDialog.getExistingDirectory(self, "Check the CDF files of a folder", last_folder())
+
+    def check_folder_dialog(self):
+        if folder := self._ask_folder():
+            self.check_folder(folder)
+
+    def check_folder(self, folder: str):
+        """Lists its files in a tab. They are read when the user asks for it there."""
+        folder = os.path.realpath(folder)
+        for i in range(self._tabs.count()):
+            widget = self._tabs.widget(i)
+            if isinstance(widget, FolderCheckView) and widget.folder == folder:
+                self._tabs.setCurrentIndex(i)
+                return
+        view = FolderCheckView(folder)
+        view.open_requested.connect(self.open_file)
+        index = self._tabs.insertTab(self._tabs.count() - 1, view, f"Check of {os.path.basename(folder) or folder}")
+        self._tabs.setTabToolTip(index, tooltip(folder))
+        self._tabs.setCurrentIndex(index)
 
     def open_file(self, source: str, variable: str = ""):
         """Local files load right away (lazily); URLs download in the background, once.
@@ -616,7 +640,7 @@ class CdfWorkbenchPanel(QWidget):
     def _release_all(self):
         for i in range(self._tabs.count()):
             w = self._tabs.widget(i)
-            if isinstance(w, (CdfFileView, CompareView, AttributeTable)):
+            if isinstance(w, (CdfFileView, CompareView, AttributeTable, FolderCheckView)):
                 w.release()
 
     def closeEvent(self, event):
@@ -633,7 +657,10 @@ class CdfWorkbenchPanel(QWidget):
         if mime.hasUrls():
             for url in mime.urls():
                 path = url.toLocalFile() or url.toString()
-                self.open_file(path)
+                if os.path.isdir(path):
+                    self.check_folder(path)
+                else:
+                    self.open_file(path)
         elif mime.hasText():
             text = mime.text().strip()
             if text.endswith(".cdf"):

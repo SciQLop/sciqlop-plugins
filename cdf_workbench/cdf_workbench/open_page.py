@@ -67,6 +67,7 @@ def _example_button(example: Example) -> QToolButton:
 class OpenPage(QWidget):
     open_requested = Signal(str, str)  # source, variable to select ("" for none)
     browse_requested = Signal()
+    folder_requested = Signal()
     cancel_requested = Signal()
 
     def __init__(self, parent=None):
@@ -77,7 +78,15 @@ class OpenPage(QWidget):
         layout.addWidget(QLabel("Drop CDF files here, or:"), alignment=Qt.AlignHCenter)
         browse = QPushButton("Open file…")
         browse.clicked.connect(self.browse_requested)
-        layout.addWidget(browse, alignment=Qt.AlignHCenter)
+        folder = QPushButton("Check a folder…")
+        folder.setToolTip("ISTP and time problems of all the files of a folder")
+        folder.clicked.connect(self.folder_requested)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        buttons.addWidget(browse)
+        buttons.addWidget(folder)
+        buttons.addStretch()
+        layout.addLayout(buttons)
 
         url_row = QHBoxLayout()
         self._url = QLineEdit()

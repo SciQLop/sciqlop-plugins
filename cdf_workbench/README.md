@@ -35,6 +35,9 @@ workbench dock for it:
 - **Plot, console, export**: the menu beside *Plot* sends a variable to a panel, to the notebook
   console, or to a CSV or NumPy file.
 - **Edit, save**: change attributes and values with undo, save a subset, compare compressions.
+- **Check folder**: the ISTP and time problems of all the files of a folder. It lists the files first and
+  reads them only when you click *Check*. The same problem in many files is one line. Double-click to
+  open a file; export everything as CSV.
 - **Compare**: two files, or a file with its new version. *Compare values* also finds which records
   differ, matched by time, and the largest change.
 - **Files made again by a pipeline**: a bar tells when the open file changed on disk, with *Reload*

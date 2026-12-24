@@ -420,8 +420,8 @@ def _enabled(panel):
 
 
 def test_toolbar_follows_the_current_tab(panel, cdf_file, qtbot):
-    assert set(panel._actions) == {"open", "save", "save_as", "reload", "undo", "redo", "compare", "export", "attributes", "compression", "new_variable"}
-    assert [name for name, enabled in _enabled(panel).items() if enabled] == ["open"]
+    assert set(panel._actions) == {"open", "save", "save_as", "reload", "undo", "redo", "compare", "export", "attributes", "compression", "new_variable", "check_folder"}
+    assert [name for name, enabled in _enabled(panel).items() if enabled] == ["open", "check_folder"]
 
     panel.open_file(cdf_file)
     state = _enabled(panel)
@@ -434,7 +434,7 @@ def test_toolbar_follows_the_current_tab(panel, cdf_file, qtbot):
     assert _enabled(panel)["redo"] and not _enabled(panel)["save"]
 
     panel._tabs.setCurrentWidget(panel._open_page)
-    assert [name for name, enabled in _enabled(panel).items() if enabled] == ["open"]
+    assert [name for name, enabled in _enabled(panel).items() if enabled] == ["open", "check_folder"]
 
 
 def test_toolbar_menus_list_compare_targets_and_exports(panel, cdf_file, qtbot, tmp_path):
@@ -628,3 +628,39 @@ def test_undo_and_save_work_from_the_table_and_the_comparison(panel, cdf_file):
     assert panel._actions["undo"].isEnabled() and panel._actions["save"].isEnabled()
     panel._actions["undo"].trigger()
     assert not session.is_modified
+
+
+def test_checking_a_folder_has_its_own_tab(panel, cdf_file, monkeypatch, qtbot):
+    from cdf_workbench.folder_check_view import FolderCheckView
+    folder = str(Path(cdf_file).parent)
+    monkeypatch.setattr(panel, "_ask_folder", lambda: folder)
+    assert panel._actions["check_folder"].isEnabled()  # no file needs to be open
+    panel._actions["check_folder"].trigger()
+    view = panel._tabs.currentWidget()
+    assert isinstance(view, FolderCheckView) and not view._checker.is_running
+    qtbot.waitUntil(lambda: view.files.rowCount() == 1)
+    assert not panel._actions["save"].isEnabled()
+
+    panel.check_folder(folder)
+    assert panel._tabs.count() == 2  # the same tab
+
+    view.open_requested.emit(cdf_file, "Bt")
+    assert panel._tabs.currentWidget()._inspector.current_variable == "Bt"
+    panel._close_tab(panel._tabs.indexOf(view))
+    assert panel._tabs.count() == 2
+
+
+def test_choosing_no_folder_opens_nothing(panel, monkeypatch):
+    monkeypatch.setattr(panel, "_ask_folder", lambda: "")
+    panel._actions["check_folder"].trigger()
+    assert panel._tabs.count() == 1
+
+
+def test_a_dropped_folder_is_listed_not_opened(panel, cdf_file):
+    from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDropEvent
+    from cdf_workbench.folder_check_view import FolderCheckView
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(Path(cdf_file).parent))])
+    panel.dropEvent(QDropEvent(QPointF(0, 0), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier))
+    assert isinstance(panel._tabs.currentWidget(), FolderCheckView)

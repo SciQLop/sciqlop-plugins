@@ -166,12 +166,11 @@ Done:
 - Compare values (`compare_values.py`), time checks (`quality.analyze_times`), Go to, hexadecimal and binary, ISTP
   problems by rule, table of all attributes (`attribute_table.py`).
 
-Next, not started:
+Next:
 
-- [ ] **P1** (M) Check a whole folder: ISTP problems and time problems of every file of a pipeline run, in one table,
-  exported as CSV. `lint.py` already runs in its own process per file.
-  The user is not sure it is wanted (2026-12-25). If built: only on an explicit request, never open the files of a
-  folder on our own.
+- [x] **P1** Check a whole folder (2026-12-25): `folder_check_view.py` lists the files, `folder_check.py` has them read
+  by up to 4 processes running `check_files.py`. User's rule: never open the files of a folder unless the user asks,
+  so a new or dropped folder is only listed.
 - [ ] **P2** (M) New file from a model: structure and attributes of an open file or of a YAML structure, without its
   records. The YAML export exists, the way back does not.
 - [ ] **P3** (S) Plot the same variable of two files, or old and new values, on one panel from the comparison.

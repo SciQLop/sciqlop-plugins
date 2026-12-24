@@ -14,6 +14,7 @@ from .lint import LintReport
 
 if TYPE_CHECKING:
     from .file_view import PlotBundle
+    from .folder_check import FileResult
 
 
 def _plain(value: Any) -> Any:
@@ -55,6 +56,17 @@ def write_istp_problems(path: str, report: LintReport) -> None:
         writer.writerow(("severity", "variable", "problem", "rule"))
         writer.writerows([_not_a_formula(text) for text in (i.severity, i.target, i.message, i.rule)]
                          for i in report.issues)
+
+
+def write_folder_problems(path: str, results: dict[str, "FileResult"]) -> None:
+    """One line per problem, and one for each file without any: it shows that it was checked."""
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f, lineterminator="\n")
+        writer.writerow(("file", "severity", "variable", "problem", "rule", "about"))
+        for name, result in results.items():
+            rows = [(i.severity, i.target, i.message, i.rule, i.description) for i in result.problems]
+            writer.writerows([_not_a_formula(text) for text in (name, *row)]
+                             for row in rows or [("", "", "no problem found", "", "")])
 
 
 def skeleton_yaml(doc: Document) -> str:
