@@ -1119,3 +1119,38 @@ def test_names_and_messages_from_a_file_are_plain_text(b_view):
     labels += [b_view._inspector._attrs_grid.itemAtPosition(r, 0).widget() for r in range(5)]
 
     assert {label.textFormat() for label in labels} == {Qt.PlainText}
+
+
+_MANY_LINTS = """
+import faulthandler, gc, os, sys, time
+faulthandler.enable()
+from PySide6.QtWidgets import QApplication
+app = QApplication([])
+sys.path.insert(0, sys.argv[1])
+import numpy as np, pycdfpp
+import cdf_workbench.file_view as fv
+from cdf_workbench.document import DocumentSession, from_cdf
+cdf = pycdfpp.CDF()
+cdf.add_variable("B", values=np.ones(3))
+fv.sys = type("sys", (), {"executable": "/bin/true"})
+end = time.time() + 8
+while time.time() < end:
+    views = [fv.CdfFileView(DocumentSession(from_cdf(cdf))) for _ in range(4)]
+    for _ in range(15):
+        for view in views + views[:1]:
+            view._start_lint("f.cdf")
+        while any(view._lint_process for view in views):
+            app.processEvents(); gc.collect(0)
+    views[0].release()
+print("survived", flush=True)
+os._exit(0)
+"""
+
+
+def test_the_end_of_a_lint_process_does_not_crash(tmp_path):
+    """The process was both deleted by Qt and kept by its own callback: a bus error, once in a while."""
+    import os, subprocess, sys
+    plugin_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    result = subprocess.run([sys.executable, "-c", _MANY_LINTS, plugin_dir], capture_output=True, text=True,
+                            timeout=60, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert result.returncode == 0 and "survived" in result.stdout, result.stderr[:2000]

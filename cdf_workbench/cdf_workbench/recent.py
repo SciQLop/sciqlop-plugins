@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
@@ -11,7 +10,8 @@ from PySide6.QtCore import QStandardPaths
 
 logger = logging.getLogger(__name__)
 _KEPT = 8
-_SECRET = re.compile("token|sig|key|secret|pass|auth|credential", re.IGNORECASE)
+# Secrets have any name: only parameters known to say which file it is are kept.
+_PUBLIC_PARAMETERS = {"file", "filename", "path", "dataset", "version"}
 
 
 def store() -> Path:
@@ -29,10 +29,10 @@ def without_secrets(source: str) -> str:
         return source
     url = urlsplit(source)
     query = parse_qsl(url.query, keep_blank_values=True)
-    public = [(name, value) for name, value in query if not _SECRET.search(name)]
-    if "@" not in url.netloc and public == query:
+    public = [(name, value) for name, value in query if name.lower() in _PUBLIC_PARAMETERS]
+    if "@" not in url.netloc and not url.fragment and public == query:
         return source
-    return url._replace(netloc=url.netloc.rpartition("@")[2], query=urlencode(public)).geturl()
+    return url._replace(netloc=url.netloc.rpartition("@")[2], query=urlencode(public), fragment="").geturl()
 
 
 def _stored() -> list[str]:

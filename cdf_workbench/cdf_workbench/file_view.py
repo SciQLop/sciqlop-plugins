@@ -1123,8 +1123,8 @@ class CdfFileView(QWidget):
         plugin's own directory isn't put on the child's sys.path to shadow anything."""
         self._stop_lint()
         process = QProcess(self)
-        process.finished.connect(lambda code, _status, p=process: self._on_lint_finished(p, code))
-        process.finished.connect(process.deleteLater)
+        # Not a lambda holding `process`: Python would free it while Qt destroys it, a crash.
+        process.finished.connect(self._on_lint_finished)
         from_stdin = isinstance(source, bytes)
         process.start(sys.executable, ["-I", lint.__file__, "-" if from_stdin else source])
         if from_stdin:
@@ -1135,19 +1135,22 @@ class CdfFileView(QWidget):
 
     def _stop_lint(self):
         process, self._lint_process = self._lint_process, None
-        if process is not None and process.state() != QProcess.NotRunning:
+        if process is None:
+            return
+        process.finished.disconnect(self._on_lint_finished)
+        if process.state() != QProcess.NotRunning:
             process.kill()
             process.waitForFinished(1000)
+        process.deleteLater()
 
-    def _on_lint_finished(self, process: QProcess, exit_code: int):
-        if process is not self._lint_process:
-            return
-        self._lint_process = None  # deleteLater'd once this slot returns
+    def _on_lint_finished(self, exit_code: int, _status):
+        process, self._lint_process = self._lint_process, None
         self._lint_finished, self._lint_exit_code = True, exit_code
         if exit_code != 0:
             stderr = bytes(process.readAllStandardError()).decode("utf-8", "replace")
             logger.debug("Lint failed: %s", stderr[-2000:])
         output = bytes(process.readAllStandardOutput())
+        process.deleteLater()
         self._lint_report = _parse_lint_output(output) if exit_code == 0 else None
         self._inspector.set_lint_report(self._lint_report)
 

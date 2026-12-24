@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import asdict, dataclass, field
-from typing import Optional
+from typing import Iterator, Optional
 
 
 @dataclass(frozen=True)
@@ -55,28 +55,31 @@ def run_lint(source: str | bytes) -> LintReport | None:
         return None
 
     var_names = set(file_model.variables.keys())
-    result_group = suite.run(file_model)
-    return _collect_issues(result_group, var_names)
+    try:
+        return LintReport(list(_issues(suite.run(file_model), "", var_names)))
+    except Exception:
+        return LintReport([issue for rule in suite.rules for issue in _issues_of_rule(suite, rule, file_model, var_names)])
 
 
-def _collect_issues(group, var_names: set[str]) -> LintReport:
-    issues: list[LintIssue] = []
-    _walk(group, var_names, issues)
-    return LintReport(issues=issues)
+def _issues_of_rule(suite, rule, file_model, var_names: set[str]) -> list[LintIssue]:
+    """A rule that crashes on an unusual file must not hide what the others found."""
+    try:
+        return list(_issues(suite.run(file_model, select=[rule.reference]), "", var_names))
+    except Exception as e:
+        return [LintIssue("INFO", f"This rule could not be checked: {e}"[:300], rule.reference, "")]
 
 
-def _walk(group, var_names: set[str], issues: list[LintIssue]) -> None:
-    for result in group.results:
-        if hasattr(result, "results"):
-            _walk(result, var_names, issues)
-        elif not result.valid:
-            target = result.target if result.target in var_names else ""
-            issues.append(LintIssue(
-                severity=result.severity.value,
-                message=result.message,
-                rule=result.reference,
-                target=target,
-            ))
+def _issues(result, rule: str, var_names: set[str]) -> Iterator[LintIssue]:
+    if hasattr(result, "results"):
+        for child in result.results:
+            yield from _issues(child, result.rule_reference or rule, var_names)
+    elif not result.valid:
+        yield LintIssue(result.severity.value, result.message, result.reference or rule, _variable_of(result.target, var_names))
+
+
+def _variable_of(target: str, var_names: set[str]) -> str:
+    """AstraLint names a variable, or one of its attributes as "variable/attribute"."""
+    return next((name for name in (target, target.rpartition("/")[0]) if name in var_names), "")
 
 
 def report_to_json(report: Optional[LintReport]) -> str:

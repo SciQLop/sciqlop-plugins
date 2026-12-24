@@ -250,13 +250,13 @@ class CdfInspectorWidget(QWidget):
         self._update_lint_display()
 
     def _shown_issues(self) -> list[LintIssue]:
-        """Those of the variable; on the page of the file, all of them, errors first."""
+        """Errors first. Those of the variable; on the page of the file, all of them."""
         if self._lint_report is None:
             return []
-        if self._current_var:
-            return self._lint_report.issues_for_variable(self._current_var)
+        issues = (self._lint_report.issues_for_variable(self._current_var) if self._current_var
+                  else self._lint_report.issues)
         severities = list(_SEVERITIES)
-        return sorted(self._lint_report.issues, key=lambda i: severities.index(i.severity))
+        return sorted(issues, key=lambda i: severities.index(i.severity))
 
     def _update_lint_display(self):
         issues = self._shown_issues()

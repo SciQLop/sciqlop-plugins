@@ -132,3 +132,12 @@ def test_text_from_a_file_is_not_a_formula_for_a_spreadsheet(tmp_path):
     write_istp_problems(str(path), LintReport([LintIssue("ERROR", "=HYPERLINK(1)", "r", "@evil")]))
 
     assert path.read_text().splitlines()[1] == "ERROR,'@evil,'=HYPERLINK(1),r"
+
+
+@pytest.mark.parametrize("text", ["B;=1+1", "B\t@x", "B\n-1"])
+def test_a_formula_after_a_separator_is_text_too(text):
+    """Where the decimal mark is a comma, spreadsheets split columns at semicolons."""
+    from cdf_workbench.export import _not_a_formula
+
+    assert _not_a_formula(text) == f"{text[:2]}'{text[2:]}"
+    assert _not_a_formula("Bx - By, a=b") == "Bx - By, a=b"

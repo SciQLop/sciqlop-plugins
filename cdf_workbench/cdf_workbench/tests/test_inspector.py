@@ -127,3 +127,14 @@ def test_no_istp_problem_and_no_check_do_not_look_the_same(inspector):
 
     assert "no problem" in fine
     assert "not checked" in inspector._lint_toggle.text()
+
+
+def test_errors_of_a_variable_come_first(qtbot):
+    from cdf_workbench.lint import LintIssue, LintReport
+    panel = CdfInspectorWidget()
+    qtbot.addWidget(panel)
+    panel.set_lint_report(LintReport([LintIssue("INFO", "i", "r", "B"), LintIssue("WARNING", "w", "r", "B"),
+                                      LintIssue("ERROR", "e", "r", "B")]))
+    panel._current_var = "B"
+
+    assert [issue.severity for issue in panel._shown_issues()] == ["ERROR", "WARNING", "INFO"]

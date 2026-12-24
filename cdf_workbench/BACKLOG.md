@@ -141,10 +141,12 @@ not UTF-8 prevented opening a file.
 Every variable of 34 files of the compression corpus was previewed and listed without an error.
 
 - [ ] **U1** (S) Typing a filter that hides the selected variable selects another one, and reads it.
-- [ ] **U2** (S) The real AstraLint list was never looked at in a window: astralint is not installed in the
-  development environment (only an invented report was shown).
+- [x] **U2** Real AstraLint reports (0.10.0, 40 files): problems of an attribute now belong to their variable, the rule
+  number is no longer empty, one crashing rule no longer hides the whole report. Rare crash of SciQLop at the end of a
+  check fixed (`QProcess` freed twice).
 - [ ] **U3** (S) Not looked at in SciQLop 0.13: the workspace at hand has pycdfpp 0.11, the plugin needs 0.18.
 - [ ] **U4** (S) pycdfpp: reading `pad_value` raises `UnicodeDecodeError` on a text variable padded with bytes F0
   (rbspa_rel04_ect-hope-sci-l2sa_20180101_v6.2.0.cdf, `Detector_LABL`). Saving then writes the default padding.
-  Reported to the CDFpp session on 2026-12-24, with two related bugs: text values that are not UTF-8 can't be read
-  after a save, and a text padding can't be set. When fixed, drop the workaround `pad_value_of` in `document.py`.
+  Reported to the CDFpp session on 2026-12-24. There, on the unmerged branch `fix/text-not-utf8`: text values that are
+  not UTF-8 are readable, a text padding can be set. Reading such a padding waits for a choice of API; then drop the
+  workaround `pad_value_of` in `document.py`.

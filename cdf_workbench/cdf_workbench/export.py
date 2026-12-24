@@ -1,6 +1,7 @@
 """Exports of a document: its structure as YAML, a variable's plotted data, a subset of variables."""
 from __future__ import annotations
 import csv
+import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -80,8 +81,10 @@ def _column_names(bundle: "PlotBundle") -> list[str]:
 
 
 def _not_a_formula(text: str) -> str:
-    """Names and messages come from the file: a spreadsheet would run "=…" when the CSV is opened."""
-    return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+    """Names and messages come from the file: a spreadsheet would run "=…" when the CSV is opened.
+
+    Some split at semicolons, so a cell may also start after one."""
+    return re.sub(r"(^|[;\t\r\n])(?=[=+\-@\t\r])", r"\1'", text)
 
 
 def write_csv(path: str, bundle: "PlotBundle") -> None:

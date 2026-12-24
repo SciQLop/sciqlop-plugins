@@ -15,7 +15,8 @@ def test_an_ordinary_url_is_remembered_and_shown_as_it_is():
 
 @pytest.mark.parametrize("url", ["https://me:hunter2@example.org/a.cdf",
                                  "https://example.org/a.cdf?X-Amz-Signature=hunter2&file=a.cdf",
-                                 "https://example.org/a.cdf?access_token=hunter2"])
+                                 "https://example.org/a.cdf?access_token=hunter2",
+                                 "https://example.org/a.cdf?sid=hunter2", "https://example.org/a.cdf#hunter2"])
 def test_a_url_with_a_secret_is_neither_kept_nor_shown(url):
     recent.remember(url)
 
