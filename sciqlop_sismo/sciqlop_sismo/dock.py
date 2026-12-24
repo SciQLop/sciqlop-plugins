@@ -1,4 +1,4 @@
-"""SismoBrowserDock — top-level widget hosting three tabs.
+"""SismoBrowserDock — top-level widget hosting the tabs.
 
 The dock owns no plot widgets. Each tab discovers/imports channels and
 calls `provider.add_channel(...)` to make them first-class Speasy
@@ -31,6 +31,11 @@ class SismoBrowserDock(QWidget):
         self.tab_widget.addTab(self.stations_tab, "Stations")
         self.tab_widget.addTab(self.events_tab, "Events")
         self.tab_widget.addTab(self.local_tab, "Local files")
+        from .dock_channels import ChannelsTab
+        self.channels_tab = ChannelsTab(provider=provider, status_sink=self._set_status,
+                                        window=self.stations_tab.picked_window)
+        self.tab_widget.addTab(self.channels_tab, "My channels")
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
         root.addWidget(self.tab_widget, 1)
 
         self.status_label = QLabel("ready")
@@ -40,6 +45,10 @@ class SismoBrowserDock(QWidget):
         )
         self.status_label.setWordWrap(True)
         root.addWidget(self.status_label)
+
+    def _on_tab_changed(self, _index: int) -> None:
+        if self.tab_widget.currentWidget() is self.channels_tab:
+            self.channels_tab.refresh()
 
     def _set_status(self, text: str) -> None:
         self.status_label.setText(text)

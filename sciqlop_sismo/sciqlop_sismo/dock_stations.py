@@ -12,12 +12,13 @@ from typing import Callable, Optional
 from PySide6.QtCore import (
     QObject, QRunnable, Qt, QThreadPool, Signal,
 )
-from PySide6.QtGui import QStandardItem, QStandardItemModel
+from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateTimeEdit, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QTreeView, QVBoxLayout, QWidget,
 )
 
+from .channels import add_channels, channel_row, coverage_text
 from .fdsn_client import drop_channels_without_data, search_stations
 from .sortable import SORT_ROLE, sortable_tree_item, sorting_paused
 from .waterfall import order_rows, plot_live_waterfall
@@ -89,6 +90,30 @@ def open_waterfall(provider, rows: list[dict], origin: Optional[tuple], start: d
     status_sink(f"{summary}; " + "; ".join(failures) if failures else summary)
 
 
+def plot_channels(rows: list[dict], kind: str, start: datetime, stop: datetime,
+                  status_sink: Callable[[str], None]) -> None:
+    """A new panel with one plot per channel, showing `start`..`stop`. The channels must
+    already be in the inventory: that is what registers their products."""
+    try:
+        panel = _create_plot_panel()
+    except ImportError:
+        status_sink("SciQLop main-window plot API unavailable")
+        return
+    failures = []
+    for row in rows:
+        path = f"sismo/{row['network']}/{row['station']}/{row['location']}.{row['channel']}/{kind}"
+        # By path: the provider keeps raw EasyProvider objects, which panel.plot()
+        # rejects (it takes user_api VirtualProducts), the registered path it takes.
+        try:
+            panel.plot_product(path)
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"{path}: {type(exc).__name__}: {exc}")
+    plotted = len(rows) - len(failures)
+    failures += show_window(panel, start, stop)
+    summary = f"Plotted {plotted}/{len(rows)} {kind}(s)"
+    status_sink(f"{summary}; failed: " + "; ".join(failures) if failures else summary)
+
+
 def run_station_search(search: Callable, drop: Callable, kwargs: dict,
                        only_with_data: bool) -> tuple:
     """(inventory, status note). A failed availability check keeps the full
@@ -100,7 +125,7 @@ def run_station_search(search: Callable, drop: Callable, kwargs: dict,
         inv, hidden = drop(inv, kwargs["start_time"], kwargs["end_time"], kwargs["routing"])
     except Exception as exc:  # noqa: BLE001
         return inv, f"couldn't check data availability: {type(exc).__name__}: {exc}"
-    return inv, f"{hidden} without data hidden"
+    return inv, f"{hidden} without data hidden" if hidden else ""
 
 
 def with_note(message: str, note: str) -> str:
@@ -134,6 +159,7 @@ class StationsTab(QWidget):
         super().__init__(parent)
         self._provider = provider
         self._status_sink = status_sink
+        self._routing = ""  # the one behind the results, whatever the combo box shows now
         self.event_origin: Callable[[], Optional[tuple]] = lambda: None
         self._signals = _SearchSignals()
         self._signals.completed.connect(self._on_search_completed)
@@ -153,11 +179,9 @@ class StationsTab(QWidget):
 
         times = QHBoxLayout()
         now = datetime.now(tz=timezone.utc)
-        self.start_picker = QDateTimeEdit()
-        self.start_picker.setCalendarPopup(True)
+        self.start_picker = utc_picker()
         self.start_picker.setDateTime(_to_qdatetime(now.replace(hour=0, minute=0, second=0, microsecond=0)))
-        self.end_picker = QDateTimeEdit()
-        self.end_picker.setCalendarPopup(True)
+        self.end_picker = utc_picker()
         self.end_picker.setDateTime(_to_qdatetime(now))
         for label, w in (("Start UTC", self.start_picker), ("End UTC", self.end_picker)):
             times.addWidget(QLabel(label))
@@ -211,19 +235,25 @@ class StationsTab(QWidget):
         self.plot_waterfall_button.clicked.connect(self._on_waterfall_clicked)
 
     def _on_search_clicked(self):
-        self._status_sink(f"Searching {self.routing_combo.currentText()}…")
+        start, stop = self.picked_window()
+        if stop <= start:
+            self._status_sink("The end time must be after the start time")
+            return
+        self._routing = self.routing_combo.currentText()
+        self.search_button.setEnabled(False)  # one at a time: a slower, older answer would win
+        self._status_sink(f"Searching {self._routing}…")
         QThreadPool.globalInstance().start(_SearchRunnable(
             self._signals, self.only_with_data_check.isChecked(),
             network=self.network_edit.text(),
             station=self.station_edit.text(),
             location=self.location_edit.text(),
             channel=self.channel_edit.text(),
-            start_time=self._picked_window()[0],
-            end_time=self._picked_window()[1],
-            routing=self.routing_combo.currentText(),
+            start_time=start,
+            end_time=stop,
+            routing=self._routing,
         ))
 
-    def _picked_window(self) -> tuple:
+    def picked_window(self) -> tuple:
         """The Start/End UTC pickers as aware UTC datetimes."""
         return tuple(p.dateTime().toPython().replace(tzinfo=timezone.utc)
                      for p in (self.start_picker, self.end_picker))
@@ -235,10 +265,14 @@ class StationsTab(QWidget):
             len(s.channels) for net in inv.networks for s in net.stations
         )
         self._status_sink(with_note(f"Found {n_chans} channel(s)", note))
-        self.search_finished.emit()
+        self._finish_search()
 
     def _on_search_failed(self, message: str):
         self._status_sink(f"Search failed: {message}")
+        self._finish_search()
+
+    def _finish_search(self):
+        self.search_button.setEnabled(True)
         self.search_finished.emit()
 
     def _populate_tree(self, inv):
@@ -255,23 +289,14 @@ class StationsTab(QWidget):
                     net_item.appendRow(_full_width_row(sta_item))
                 self._model.appendRow(_full_width_row(net_item))
         self.results_tree.expandAll()
+        self.results_tree.resizeColumnToContents(0)
 
     def _on_add_clicked(self):
         rows = self._selected_channel_rows()
         if not rows:
             self._status_sink("No channel selected")
             return
-        for payload in rows:
-            self._provider.add_channel(
-                defer_refresh=True,
-                network=payload["network"], station=payload["station"],
-                location=payload["location"], channel=payload["channel"],
-                start_date=_obspy_to_dt(payload["start_date"]),
-                stop_date=_obspy_to_dt(payload["end_date"]),
-                sampling_rate_hz=payload["sample_rate"],
-                routing=self.routing_combo.currentText(),
-            )
-        self._provider.update_inventory()
+        add_channels(self._provider, rows, self._routing)
         self._status_sink(f"Added {len(rows)} channel(s) to inventory")
 
     def _on_plot_clicked(self, kind: str):
@@ -279,41 +304,16 @@ class StationsTab(QWidget):
         if not rows:
             self._status_sink("No channel selected")
             return
-        # Ensure channels are added to the SciQLop product tree as virtual
-        # products (provider.add_channel registers them).
-        self._on_add_clicked()
-        try:
-            panel = _create_plot_panel()
-        except ImportError:
-            self._status_sink("SciQLop main-window plot API unavailable")
-            return
-        failures = []
-        for payload in rows:
-            path = (
-                f"sismo/{payload['network']}/{payload['station']}/"
-                f"{payload['location']}.{payload['channel']}/{kind}"
-            )
-            # By path: the provider keeps raw EasyProvider objects, which panel.plot()
-            # rejects (it takes user_api VirtualProducts), the registered path it takes.
-            try:
-                panel.plot_product(path)
-            except Exception as exc:  # noqa: BLE001
-                failures.append(f"{path}: {type(exc).__name__}: {exc}")
-        failures += self._show_searched_window(panel)
-        plotted = len(rows) - sum(1 for f in failures if f.startswith("sismo/"))
-        summary = f"Plotted {plotted}/{len(rows)} {kind}(s)"
-        self._status_sink(f"{summary}; failed: " + "; ".join(failures) if failures else summary)
-
-    def _show_searched_window(self, panel) -> list[str]:
-        return show_window(panel, *self._picked_window())
+        add_channels(self._provider, rows, self._routing)
+        plot_channels(rows, kind, *self.picked_window(), status_sink=self._status_sink)
 
     def _on_waterfall_clicked(self):
         rows = self._selected_channel_rows()
         if not rows:
             self._status_sink("No channel selected")
             return
-        self._on_add_clicked()
-        open_waterfall(self._provider, rows, self.event_origin(), *self._picked_window(),
+        add_channels(self._provider, rows, self._routing)
+        open_waterfall(self._provider, rows, self.event_origin(), *self.picked_window(),
                        status_sink=self._status_sink)
 
     def _selected_channel_rows(self) -> list[dict]:
@@ -334,32 +334,21 @@ def _full_width_row(item) -> list:
 
 
 def _channel_tree_row(net, sta, chan) -> list:
-    rate = float(chan.sample_rate or 0.0)
+    row = channel_row(net, sta, chan)
     chan_item = sortable_tree_item(f"{chan.location_code}.{chan.code}")
-    chan_item.setData({
-        "network": net.code, "station": sta.code,
-        "latitude": sta.latitude, "longitude": sta.longitude,
-        "location": chan.location_code, "channel": chan.code,
-        "sample_rate": rate,
-        "start_date": chan.start_date,
-        "end_date": chan.end_date,
-    }, Qt.ItemDataRole.UserRole)
+    chan_item.setData(row, Qt.ItemDataRole.UserRole)
     return [chan_item,
-            sortable_tree_item(f"{rate:.2f} Hz", rate),
-            sortable_tree_item(f"{chan.start_date} → {chan.end_date}")]
+            sortable_tree_item(f"{row['sample_rate']:.2f} Hz", row["sample_rate"]),
+            sortable_tree_item(coverage_text(row))]
+
+
+def utc_picker() -> QDateTimeEdit:
+    picker = QDateTimeEdit()
+    picker.setCalendarPopup(True)
+    picker.setDisplayFormat("yyyy-MM-dd HH:mm")
+    return picker
 
 
 def _to_qdatetime(dt: datetime):
     from PySide6.QtCore import QDateTime
     return QDateTime.fromString(dt.strftime("%Y-%m-%dT%H:%M:%S"), "yyyy-MM-ddTHH:mm:ss")
-
-
-def _obspy_to_dt(value) -> datetime:
-    if value is None:
-        return datetime.now(tz=timezone.utc)
-    if hasattr(value, "datetime"):
-        d = value.datetime
-        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
-    if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    return datetime.fromisoformat(str(value))

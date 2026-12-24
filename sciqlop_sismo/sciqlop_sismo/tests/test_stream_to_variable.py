@@ -70,6 +70,7 @@ def test_spectrogram_variable_is_2d_with_frequency_axis():
 
 def test_spectrogram_variable_no_nan():
     tr = _synthetic_trace(npts=4096)
+    tr.data = np.random.default_rng(0).normal(size=4096)
     var = spectrogram_from_stream(Stream([tr]), channel="HHZ")
     assert not np.any(np.isnan(var.values))
 

@@ -17,8 +17,12 @@ from obspy.clients.fdsn.header import FDSNNoDataException
 _KNOWN_ROUTERS = {"iris-federator", "eida-routing"}
 
 
+def is_router(routing: str) -> bool:
+    return routing.lower() in _KNOWN_ROUTERS
+
+
 def _client_for(routing: str, timeout: float | None = None):
-    if routing.lower() in _KNOWN_ROUTERS:
+    if is_router(routing):
         return RoutingClient(routing.lower(), timeout=timeout) if timeout else RoutingClient(routing.lower())
     return Client(routing, timeout=timeout) if timeout else Client(routing)
 
@@ -38,24 +42,16 @@ def fetch_stream(
 ) -> Stream:
     """Fetch waveforms for one NSLC tuple.
 
-    With `allow_empty=False` (default) an empty result raises — keeps the
-    imperative/UI path loud. With `allow_empty=True` a no-data response yields
-    an empty `Stream` instead, which the cache layer treats as a missing
-    fragment so a gap in one sub-window doesn't fail the whole request.
+    `FDSNNoDataException` means a server said there is no data. An empty stream does
+    not: ObsPy's routers answer one when a data centre is down or times out. It raises
+    here unless `allow_empty`, for callers that tell the two apart themselves.
     """
-    from obspy.clients.fdsn.header import FDSNNoDataException
-
     net, sta, loc, chan = nslc
     client = _client_for(routing, timeout=timeout)
-    try:
-        stream = client.get_waveforms(
-            network=net, station=sta, location=loc, channel=chan,
-            starttime=_to_utc(start_time), endtime=_to_utc(end_time),
-        )
-    except FDSNNoDataException:
-        if allow_empty:
-            return Stream()
-        raise
+    stream = client.get_waveforms(
+        network=net, station=sta, location=loc, channel=chan,
+        starttime=_to_utc(start_time), endtime=_to_utc(end_time),
+    )
     if len(stream) == 0 and not allow_empty:
         raise RuntimeError(
             f"no data returned for {net}.{sta}.{loc}.{chan} "

@@ -96,8 +96,40 @@ def test_get_data_waveform_dispatches_through_fetch_and_pipeline(provider, fake_
         var = provider.get_data(uid, _utc(2026, 1, 1), _utc(2026, 1, 1, 0, 1))
     fs.assert_called_once()
     assert isinstance(var, SpeasyVariable)
-    assert var.unit == "m/s"
+    assert var.unit == "counts"  # no sensitivity known for this channel
     assert var.values.shape[0] == 1000
+
+
+def test_the_sensitivity_given_with_a_channel_is_used_and_survives_a_restart(provider, fake_stream):
+    provider.add_channel(**_channel_kw(sensitivity=2e9, input_units="M/S"))
+    with patch("sciqlop_sismo.worker.fetch_stream", return_value=fake_stream):
+        for p in (provider, SismoProvider()):
+            var = p.get_data("G/SSB/00.HHZ/waveform", _utc(2026, 1, 1), _utc(2026, 1, 1, 0, 1))
+            assert var.unit == "m/s"
+
+
+def test_adding_many_channels_writes_the_file_once(provider):
+    with patch("sciqlop_sismo.provider.yaml.safe_dump", return_value="channels: []") as dump:
+        for i in range(50):
+            provider.add_channel(**_channel_kw(station=f"S{i}"), defer_refresh=True)
+        assert dump.call_count == 0
+        provider.update_inventory()
+    assert dump.call_count == 1
+    assert len(provider.channels()) == 50
+    assert len([d for d in provider.flat_inventory.datasets if d.startswith("G/S")]) == 50
+
+
+def test_removing_channels_takes_their_products_out_of_the_tree(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCIQLOP_SISMO_INVENTORY_DIR", str(tmp_path))
+    provider = SismoProvider(vp_factory=lambda *args, **kwargs: object())
+    for station in ("A", "B", "C"):
+        provider.add_channel(**_channel_kw(station=station))
+    keys = [("G", station, "00", "HHZ") for station in ("A", "B")]
+    with patch("sciqlop_sismo.provider.remove_virtual_product") as remove:
+        provider.remove_channels(keys)
+    assert [c["station"] for c in provider.channels()] == ["C"]
+    assert sorted(call.args[0] for call in remove.call_args_list) == sorted(
+        f"sismo/G/{s}/00.HHZ/{kind}" for s in ("A", "B") for kind in ("waveform", "raw", "spectrogram"))
 
 
 def test_get_data_raw_skips_pipeline(provider, fake_stream):
@@ -141,7 +173,7 @@ def test_get_data_for_local_file_reads_file_instead_of_fdsn(provider, tmp_path):
     provider.add_channel_from_local(info)
 
     uid = "XX/LOC/00.HHZ/waveform"
-    with patch("sciqlop_sismo.provider.fetch_stream") as fs:
+    with patch("sciqlop_sismo.worker.fetch_stream") as fs:
         var = provider.get_data(uid, _utc(2026, 1, 1), _utc(2026, 1, 1, 0, 1))
     fs.assert_not_called()
     assert var.values.shape[0] == 500
@@ -247,24 +279,11 @@ def test_live_reregistration_is_idempotent(tmp_path, monkeypatch):
     assert len({c for c in calls}) == 3
 
 
-def test_get_data_corrupt_local_file_returns_none(tmp_path, provider):
-    """A corrupt local file yields None (with a warning), never raises."""
+def test_get_data_corrupt_local_file_says_which_file(tmp_path, provider):
     fp = tmp_path / "corrupt.mseed"
     fp.write_bytes(b"this is not a miniseed file" * 100)
-    provider.add_channel_from_local(
-        ChannelInfo(
-            network="XX",
-            station="LOC",
-            location="00",
-            channel="HHZ",
-            sampling_rate_hz=100.0,
-            start_date=_utc(2020, 1, 1),
-            stop_date=_utc(2030, 1, 1),
-            routing="local:deadbeef",
-            path=fp,
-        )
-    )
-    var = provider.get_data(
-        "XX/LOC/00.HHZ/waveform", _utc(2026, 1, 1), _utc(2026, 1, 1, 0, 1)
-    )
-    assert var is None
+    provider.add_channel_from_local(ChannelInfo(
+        network="XX", station="LOC", location="00", channel="HHZ", sampling_rate_hz=100.0,
+        start_date=_utc(2020, 1, 1), stop_date=_utc(2030, 1, 1), routing="local:deadbeef", path=fp))
+    with pytest.raises(ValueError, match="corrupt.mseed"):
+        provider.get_data("XX/LOC/00.HHZ/waveform", _utc(2026, 1, 1), _utc(2026, 1, 1, 0, 1))

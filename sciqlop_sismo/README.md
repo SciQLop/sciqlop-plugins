@@ -14,9 +14,18 @@ Each NSLC channel exposes three parameters:
 
 | UID suffix     | Type            | Units    | Notes                                                  |
 |----------------|-----------------|----------|--------------------------------------------------------|
-| `/waveform`    | 1-D time-series | m/s      | Demean + bandpass (settings-driven, default 0.01–10 Hz)|
+| `/waveform`    | 1-D time-series | m/s, m/s² or counts | Demean + bandpass, divided by the channel's sensitivity |
 | `/raw`         | 1-D time-series | counts   | Unprocessed instrument output                          |
-| `/spectrogram` | 2-D colormap    | dB       | scipy STFT, 256-pt window, 50 % overlap                |
+| `/spectrogram` | 2-D colormap    | dB       | STFT of the waveform, 256-point Hann window, 50 % overlap |
+
+The filter band (0.01–10 Hz to start with) is a setting of each waveform and
+spectrogram plot. The sensitivity comes with the station search. It is one number for
+the whole band: the instrument response is not removed. Without it (local files, or
+channels added with 0.4.4 or before) the values stay in counts; search and add such a
+channel again to get its units.
+
+A plot that stays empty means the data centre has no data. When it could not be reached,
+the plot shows the error.
 
 ## Usage
 
@@ -28,10 +37,13 @@ Each NSLC channel exposes three parameters:
    on a fresh panel).
 3. **Events tab** — search an earthquake catalog (USGS/EMSC/ISC), pick
    an event, hit *Find stations* to list channels in a given degree
-   radius, then *Add all to inventory*.
+   radius, then select some and click *Add to inventory* or
+   *Plot waterfall*.
 4. **Local files tab** — open local miniSEED / SAC files; their
    channels appear in the same `sismo/` inventory tree.
-5. The inventory is persisted to `~/.config/sciqlop/sismo/inventory.yaml`
+5. **My channels tab** — the channels of the inventory: plot them again,
+   or remove them.
+6. The inventory is persisted to `~/.config/sciqlop/sismo/inventory.yaml`
    (override via `SCIQLOP_SISMO_INVENTORY_DIR`).
 
 ## Data centers

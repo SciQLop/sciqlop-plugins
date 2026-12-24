@@ -23,8 +23,8 @@ from typing import Optional
 from speasy.core.cache import Cacheable
 from speasy.products.variable import SpeasyVariable
 
-from .fdsn_client import fetch_stream
-from .process import bandpass, detrend
+from .fdsn_client import fetch_stream, is_router
+from .process import default_pipeline, remove_sensitivity
 from .stream_to_variable import (
     empty_variable,
     spectrogram_from_stream,
@@ -45,8 +45,12 @@ def raw_cache_key(dataset_uid: str, routing: str) -> str:
     channel's routing reuses the previous route's cached fragments. The kind
     stays out of the key so raw/waveform/spectrogram of one channel+routing
     share a single fetch. Shared with `provider.py` (same function object).
+
+    Up to 0.4.4 a data centre that was down behind a router got its hours cached as empty
+    for good: "/2" leaves those entries behind.
     """
-    digest = hashlib.sha256(routing.encode("utf-8")).hexdigest()[:8]
+    route = f"{routing}/2" if is_router(routing) else routing
+    digest = hashlib.sha256(route.encode("utf-8")).hexdigest()[:8]
     return f"{dataset_uid}#routing={digest}"
 
 
@@ -81,11 +85,10 @@ def is_settled(start: datetime, stop: datetime, now: Optional[datetime] = None) 
     return padded_stop < now - ARCHIVE_LATENCY
 
 
-def fetch_raw_counts(nslc, start_time, stop_time, *, routing, timeout_s) -> SpeasyVariable:
-    """Raw counts for one channel; an empty variable when FDSN reports no data.
-
-    Empty (not None) is the convention for "sure there is no data": Speasy
-    caches it, while a None leaves the fragments locked for other threads."""
+def fetch_raw_counts(nslc, start_time, stop_time, *, routing, timeout_s) -> Optional[SpeasyVariable]:
+    """Raw counts for one channel. An empty variable means a server said there is no
+    data: Speasy caches it. None means nobody could say (see `fetch_stream`): it is not
+    cached, so the next request asks again."""
     from obspy.clients.fdsn.header import FDSNNoDataException
 
     channel = tuple(nslc)[3]
@@ -97,7 +100,7 @@ def fetch_raw_counts(nslc, start_time, stop_time, *, routing, timeout_s) -> Spea
     except FDSNNoDataException:
         return empty_variable(channel=channel, units="counts")
     if len(stream) == 0:
-        return empty_variable(channel=channel, units="counts")
+        return None if is_router(routing) else empty_variable(channel=channel, units="counts")
     return stream_to_speasy_variable(stream, channel=channel, units="counts")
 
 
@@ -118,24 +121,56 @@ class _RawCountsCache:
 _RAW_COUNTS = _RawCountsCache()
 
 
-def _read_local_snapshot(path: Optional[str]):
-    """Read a snapshotted local file. None when the path is missing (or
-    unreadable) — never raises into the data path."""
-    if not path:
-        return None
-    file_path = Path(path)
-    try:
-        if not file_path.is_file():
-            return None
-    except OSError:
-        return None
+def read_local(path: Optional[str]):
+    """Read a local file, or say which file could not be read."""
+    if not path or not Path(path).is_file():
+        raise FileNotFoundError(f"local file not found: {path}")
     import obspy
 
     try:
-        return obspy.read(str(file_path))
-    except Exception:  # noqa: BLE001
-        log.warning("sismo worker: cannot read local file %s", file_path)
-        return None
+        return obspy.read(str(path))
+    except Exception as exc:  # noqa: BLE001 — ObsPy raises anything on a damaged file
+        raise ValueError(f"cannot read local file {path}: {exc}") from exc
+
+
+UNIT_LABELS = {"M/S": "m/s", "M/S**2": "m/s²", "M": "m", "PA": "Pa"}
+
+
+def physical_units(sensitivity: Optional[float], input_units: Optional[str]) -> str:
+    """Units of a channel's processed samples: counts as long as its sensitivity is unknown."""
+    if not sensitivity or not input_units:
+        return "counts"
+    return UNIT_LABELS.get(input_units.upper(), input_units)
+
+
+def derive_product(stream, *, kind: str, channel: str, band: tuple[float, float],
+                   sensitivity: Optional[float] = None,
+                   input_units: Optional[str] = None) -> SpeasyVariable:
+    """One kind of product from a channel's raw counts."""
+    if kind == "raw":
+        return stream_to_speasy_variable(stream, channel=channel, units="counts")
+    fmin, fmax = sorted(band)
+    processed = default_pipeline(stream, fmin=fmin, fmax=fmax)
+    units = physical_units(sensitivity, input_units)
+    if units != "counts":
+        processed = remove_sensitivity(processed, sensitivity)
+    if kind == "waveform":
+        return stream_to_speasy_variable(processed, channel=channel, units=units)
+    if kind == "spectrogram":
+        return spectrogram_from_stream(processed, channel=channel, units=units)
+    raise ValueError(f"unknown kind: {kind!r}")
+
+
+def _raw_stream(nslc, start, stop, *, routing, sampling_rate_hz, path, fetch_timeout_s):
+    if routing.startswith("local:"):
+        return read_local(path)
+    cache_key = raw_cache_key(f"{nslc[0]}/{nslc[1]}/{nslc[2]}.{nslc[3]}", routing)
+    with _fetch_lock_for(cache_key):
+        counts = _RAW_COUNTS.raw_counts(
+            cache_key, start, stop, nslc=nslc, routing=routing, timeout_s=fetch_timeout_s,
+            disable_cache=not is_settled(start, stop),
+        )
+    return None if counts is None else variable_to_stream(counts, nslc, float(sampling_rate_hz))
 
 
 def sismo_worker_callback(
@@ -150,51 +185,23 @@ def sismo_worker_callback(
     bandpass_min_hz: float,
     bandpass_max_hz: float,
     fetch_timeout_s: float,
+    sensitivity: Optional[float] = None,
+    input_units: Optional[str] = None,
 ) -> Optional[SpeasyVariable]:
     """Module-level `(start, stop) → SpeasyVariable | None` worker callback.
 
     All keyword arguments are plain picklable data frozen at registration.
     Fetches the cached raw stream once per channel, then branches into
-    raw/waveform/spectrogram without refetching. Any failure yields None,
-    matching the virtual-product callback contract.
+    raw/waveform/spectrogram without refetching. None means there is no data; a failure
+    raises, and SciQLop shows it on the plot.
     """
-    try:
-        t0 = datetime.fromtimestamp(float(start), tz=timezone.utc)
-        t1 = datetime.fromtimestamp(float(stop), tz=timezone.utc)
-        nslc = tuple(nslc)
-        channel = nslc[3]
-        if routing.startswith("local:"):
-            stream = _read_local_snapshot(path)
-        else:
-            dataset_uid = f"{nslc[0]}/{nslc[1]}/{nslc[2]}.{nslc[3]}"
-            cache_key = raw_cache_key(dataset_uid, routing)
-            with _fetch_lock_for(cache_key):
-                counts = _RAW_COUNTS.raw_counts(
-                    cache_key,
-                    t0,
-                    t1,
-                    nslc=nslc,
-                    routing=routing,
-                    timeout_s=fetch_timeout_s,
-                    disable_cache=not is_settled(t0, t1),
-                )
-            if counts is None:
-                return None
-            stream = variable_to_stream(counts, nslc, float(sampling_rate_hz))
-        if stream is None or len(stream) == 0:
-            return None
-        if kind == "raw":
-            return stream_to_speasy_variable(stream, channel=channel, units="counts")
-        processed = bandpass(
-            detrend(stream, type="demean"),
-            fmin=float(bandpass_min_hz),
-            fmax=float(bandpass_max_hz),
-        )
-        if kind == "waveform":
-            return stream_to_speasy_variable(processed, channel=channel, units="m/s")
-        if kind == "spectrogram":
-            return spectrogram_from_stream(processed, channel=channel)
-        raise ValueError(f"unknown kind: {kind!r}")
-    except Exception:  # noqa: BLE001
-        log.exception("sismo worker callback failed for %s/%s", nslc, kind)
+    t0 = datetime.fromtimestamp(float(start), tz=timezone.utc)
+    t1 = datetime.fromtimestamp(float(stop), tz=timezone.utc)
+    nslc = tuple(nslc)
+    stream = _raw_stream(nslc, t0, t1, routing=routing, sampling_rate_hz=sampling_rate_hz,
+                         path=path, fetch_timeout_s=fetch_timeout_s)
+    if stream is None or len(stream) == 0:
         return None
+    return derive_product(stream, kind=kind, channel=nslc[3],
+                          band=(float(bandpass_min_hz), float(bandpass_max_hz)),
+                          sensitivity=sensitivity, input_units=input_units)

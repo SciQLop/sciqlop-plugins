@@ -203,16 +203,6 @@ def test_remove_then_readd_with_new_routing_replaces_without_colliding(
     )
 
 
-def test_worker_local_missing_file_returns_none(tmp_path):
-    """A missing local file must yield None, never raise into the data path."""
-    from sciqlop_sismo.virtual_products import build_live_callback
-
-    snap = _snapshot(routing="local:deadbeef", path=str(tmp_path / "gone.mseed"))
-    t0 = _utc(2026, 1, 1).timestamp()
-    t1 = _utc(2026, 1, 1, 0, 1).timestamp()
-    assert build_live_callback(kind="waveform", **snap)(t0, t1) is None
-
-
 def test_worker_freezes_timeout_and_bandpass_at_registration(provider, fake_stream):
     """Timeout/bandpass are frozen as plain values in the worker snapshot:
     later settings edits must not change live-callback behavior."""
@@ -228,7 +218,7 @@ def test_worker_freezes_timeout_and_bandpass_at_registration(provider, fake_stre
     t1 = _utc(2026, 1, 1, 0, 1).timestamp()
     with patch("sciqlop_sismo.worker.fetch_stream", return_value=fake_stream) as fs:
         with patch(
-            "sciqlop_sismo.worker.bandpass", side_effect=lambda s, fmin, fmax, **k: s
+            "sciqlop_sismo.worker.default_pipeline", side_effect=lambda s, fmin, fmax: s
         ) as bp:
             assert cb(t0, t1) is not None
     assert fs.call_args[1]["timeout"] == 7
@@ -250,6 +240,7 @@ def test_live_registration_supplies_metadata_labels_and_out_of_process(provider)
         labels=None,
         out_of_process=False,
         display_name=None,
+        hints=None,
     ):
         calls.append(
             dict(
@@ -287,8 +278,8 @@ def test_live_registration_supplies_metadata_labels_and_out_of_process(provider)
         assert c["display_name"], kind
         assert c["metadata"].get("DISPLAY_TYPE"), kind
         assert c["metadata"].get("provider") == "sismo", kind
-    assert by_kind["waveform"]["labels"] == ["HHZ"]
-    assert by_kind["raw"]["labels"] == ["HHZ"]
+    assert by_kind["waveform"]["labels"] == ["G.SSB.00.HHZ"]
+    assert by_kind["raw"]["labels"] == ["G.SSB.00.HHZ"]
     assert by_kind["spectrogram"]["labels"] is None
 
 

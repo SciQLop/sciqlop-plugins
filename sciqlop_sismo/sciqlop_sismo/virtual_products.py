@@ -13,9 +13,26 @@ as radio's `make_rich_vp`). Tests inject a fake `vp_factory`.
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Annotated, Optional
+
+from .stream_to_variable import power_units
+from .worker import physical_units
+
+# Module-level: SciQLop resolves the callback's annotations in this module's globals, and
+# silently drops the knobs when a name is missing.
+try:
+    from SciQLop.user_api.knobs import Knob
+except ImportError:  # headless tests
+    class Knob:  # type: ignore[no-redef]
+        def __init__(self, **kwargs):
+            pass
 
 log = logging.getLogger(__name__)
+
+BandMin = Annotated[float, Knob(min=0.001, max=500.0, step=0.01, unit="Hz", label="Filter from",
+                                description="Low corner of the band-pass filter")]
+BandMax = Annotated[float, Knob(min=0.001, max=500.0, step=0.5, unit="Hz", label="Filter to",
+                                description="High corner of the band-pass filter")]
 
 KIND_PATHS = ("waveform", "raw", "spectrogram")
 
@@ -45,10 +62,20 @@ def sismo_metadata_for(kind: str, record: dict) -> dict:
     }
     if kind == "spectrogram":
         meta["DISPLAY_TYPE"] = "spectrogram"
-        meta["SCALETYP"] = "log"
     else:
         meta["DISPLAY_TYPE"] = "timeseries"
     return meta
+
+
+def hint_spec(kind: str, record: dict) -> dict:
+    """Axis labels and scales (SciQLop's PlotHints as plain data)."""
+    units = physical_units(record.get("sensitivity"), record.get("input_units"))
+    if kind == "spectrogram":
+        return {"display_type": "spectrogram",
+                "y2": {"label": "frequency", "unit": "Hz", "scale": "linear"},
+                "z": {"label": "power", "unit": power_units(units), "scale": "linear"}}
+    label, unit = ("raw", "counts") if kind == "raw" else ("filtered", units)
+    return {"display_type": "line", "y": {"label": label, "unit": unit}}
 
 
 def sismo_labels_for(kind: str, record: dict) -> Optional[list]:
@@ -56,7 +83,7 @@ def sismo_labels_for(kind: str, record: dict) -> Optional[list]:
     _require_known_kind(kind)
     if kind == "spectrogram":
         return None
-    return [record["channel"]]
+    return ["{network}.{station}.{location}.{channel}".format(**record)]
 
 
 def sismo_display_name_for(kind: str, record: dict) -> str:
@@ -92,10 +119,18 @@ def build_live_callback(kind: str, **snapshot):
         bandpass_min_hz=float(snapshot.get("bandpass_min_hz", 0.01)),
         bandpass_max_hz=float(snapshot.get("bandpass_max_hz", 10.0)),
         fetch_timeout_s=snapshot.get("fetch_timeout_s", 120),
+        sensitivity=snapshot.get("sensitivity"),
+        input_units=snapshot.get("input_units"),
     )
-
-    def sismo_live_callback(start: float, stop: float):
-        return sismo_worker_callback(start, stop, **frozen)
+    if kind == "raw":
+        def sismo_live_callback(start: float, stop: float):
+            return sismo_worker_callback(start, stop, **frozen)
+    else:
+        def sismo_live_callback(start: float, stop: float,
+                                band_min_hz: BandMin = frozen["bandpass_min_hz"],
+                                band_max_hz: BandMax = frozen["bandpass_max_hz"]):
+            band = dict(bandpass_min_hz=band_min_hz, bandpass_max_hz=band_max_hz)
+            return sismo_worker_callback(start, stop, **{**frozen, **band})
 
     return sismo_live_callback
 
@@ -109,6 +144,7 @@ def _default_vp_factory(
     labels=None,
     out_of_process=False,
     display_name=None,
+    hints=None,
 ):
     """Direct `Easy*` construction: `create_virtual_product` accepts neither
     `metadata` nor `out_of_process`.
@@ -120,12 +156,25 @@ def _default_vp_factory(
         EasyScalar,
         EasySpectrogram,
     )
+    from SciQLop.core.plot_hints import PlotHints
     from SciQLop.user_api.virtual_products import VirtualProductType
+
+    # Out-of-process results come back as bare arrays, so SciQLop cannot read units and
+    # labels off the variable: they must be declared on the product.
+    class DeclaredHints:
+        def plot_hints(self, node):
+            return PlotHints.model_validate(hints or {})
+
+    class SismoScalar(DeclaredHints, EasyScalar):
+        pass
+
+    class SismoSpectrogram(DeclaredHints, EasySpectrogram):
+        pass
 
     if vp_type == VirtualProductType.Scalar:
         if not labels:
             raise ValueError("Scalar requires labels=[<one_label>]")
-        return EasyScalar(
+        return SismoScalar(
             path,
             callback,
             component_name=labels[0],
@@ -133,7 +182,7 @@ def _default_vp_factory(
             out_of_process=out_of_process,
         )
     if vp_type == VirtualProductType.Spectrogram:
-        return EasySpectrogram(
+        return SismoSpectrogram(
             path,
             callback,
             metadata=metadata or {},
@@ -174,6 +223,8 @@ def register_channel_virtual_products(
         bandpass_min_hz=record.get("bandpass_min_hz", 0.01),
         bandpass_max_hz=record.get("bandpass_max_hz", 10.0),
         fetch_timeout_s=record.get("fetch_timeout_s", 120),
+        sensitivity=record.get("sensitivity"),
+        input_units=record.get("input_units"),
     )
     vp_types = {
         "waveform": VirtualProductType.Scalar,
@@ -193,6 +244,7 @@ def register_channel_virtual_products(
                 labels=sismo_labels_for(kind, record),
                 out_of_process=out_of_process,
                 display_name=sismo_display_name_for(kind, record),
+                hints=hint_spec(kind, record),
             )
         except Exception:  # noqa: BLE001
             log.exception("sismo VP registration failed for %s", path)

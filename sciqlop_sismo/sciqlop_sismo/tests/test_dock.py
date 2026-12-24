@@ -45,10 +45,9 @@ def dock(qtbot, mock_provider):
     return w
 
 
-def test_dock_has_three_tabs(dock):
-    assert dock.tab_widget.count() == 3
-    tab_titles = [dock.tab_widget.tabText(i) for i in range(3)]
-    assert tab_titles == ["Stations", "Events", "Local files"]
+def test_dock_tabs(dock):
+    tab_titles = [dock.tab_widget.tabText(i) for i in range(dock.tab_widget.count())]
+    assert tab_titles == ["Stations", "Events", "Local files", "My channels"]
 
 
 def test_stations_tab_search_calls_fdsn_client(qtbot, dock, fake_inventory):
@@ -594,3 +593,159 @@ def test_waterfall_y_axis_spans_every_trace(qtbot, dock, fake_catalog):
     axis, lo, hi = panel.plots[-1].set_axis_range.call_args.args
     offsets = panel.waterfall.call_args.kwargs["offsets"]
     assert axis == "y" and lo < min(offsets) and hi > max(offsets)
+
+
+def test_the_panel_opens_on_a_29_february(qtbot, mock_provider):
+    from sciqlop_sismo import dock_events
+
+    class LeapDay(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2028, 2, 29, 12, 0, tzinfo=tz)
+
+    with patch.object(dock_events, "datetime", LeapDay):
+        tab = dock_events.EventsTab(provider=mock_provider, status_sink=print)
+    qtbot.addWidget(tab)
+    assert tab.start_picker.dateTime().date().year() == 2027
+
+
+def test_an_event_without_preferred_origin_depth_or_magnitude_is_still_listed(qtbot, dock):
+    from obspy.core.event import Catalog, Event, Magnitude, Origin
+    from obspy import UTCDateTime
+    origin = Origin(time=UTCDateTime("2024-04-02T14:00:00"), latitude=23.8, longitude=121.6)
+    catalog = Catalog([Event(origins=[origin], magnitudes=[Magnitude(mag=7.4)]),
+                       Event(origins=[origin]), Event()])
+    tab = dock.events_tab
+    _search_events(qtbot, tab, catalog)
+    assert _column(tab.events_table, 0) == ["2024-04-02T14:00:00"] * 2
+    assert _column(tab.events_table, 3) == ["—", "—"]  # unknown, not 0 km
+    assert sorted(_column(tab.events_table, 4)) == ["7.4", "—"]
+    assert "1 without a location" in dock.status_label.text()
+    tab.events_table.selectRow(0)
+    assert tab.selected_origin() == (23.8, 121.6)
+
+
+def _with_sensitivity(inventory):
+    from obspy.core.inventory import InstrumentSensitivity, Response
+    for chan in (c for net in inventory for sta in net for c in sta):
+        chan.response = Response(instrument_sensitivity=InstrumentSensitivity(
+            value=2.0e9, frequency=1.0, input_units="M/S", output_units="COUNTS"))
+    return inventory
+
+
+def test_stations_tab_hands_over_the_channel_sensitivity(qtbot, dock, fake_inventory, mock_provider):
+    _search_and_select_first_channel(qtbot, dock.stations_tab, _with_sensitivity(fake_inventory))
+    qtbot.mouseClick(dock.stations_tab.add_button, _Qt_LeftButton())
+    kwargs = mock_provider.add_channel.call_args.kwargs
+    assert (kwargs["sensitivity"], kwargs["input_units"]) == (2.0e9, "M/S")
+
+
+def test_events_tab_hands_over_the_channel_sensitivity(qtbot, dock, fake_catalog, fake_inventory, mock_provider):
+    tab = _find_stations_near_event(qtbot, dock, fake_catalog, _with_sensitivity(fake_inventory))
+    tab.stations_table.selectAll()
+    qtbot.mouseClick(tab.add_button, _Qt_LeftButton())
+    kwargs = mock_provider.add_channel.call_args.kwargs
+    assert (kwargs["sensitivity"], kwargs["input_units"]) == (2.0e9, "M/S")
+
+
+def test_channels_keep_the_routing_they_were_found_with(qtbot, dock, fake_catalog, fake_inventory, mock_provider):
+    _search_and_select_first_channel(qtbot, dock.stations_tab, fake_inventory)
+    dock.stations_tab.routing_combo.setCurrentText("RESIF")
+    qtbot.mouseClick(dock.stations_tab.add_button, _Qt_LeftButton())
+    assert mock_provider.add_channel.call_args.kwargs["routing"] == "iris-federator"
+
+    tab = _find_stations_near_event(qtbot, dock, fake_catalog, fake_inventory)
+    tab.routing_combo.setCurrentText("RESIF")
+    tab.stations_table.selectAll()
+    qtbot.mouseClick(tab.add_button, _Qt_LeftButton())
+    assert mock_provider.add_channel.call_args.kwargs["routing"] == "iris-federator"
+
+
+def test_a_search_button_waits_for_its_answer(qtbot, dock, fake_catalog, fake_inventory):
+    """A second search used to start on top of the first: the slowest one won."""
+    import threading
+    release = threading.Event()
+
+    def held(result):
+        def call(*args, **kwargs):
+            release.wait(5)
+            return result
+        return call
+
+    stations, events = dock.stations_tab, dock.events_tab
+    with patch("sciqlop_sismo.dock_stations.search_stations", side_effect=held(fake_inventory)), \
+         patch("sciqlop_sismo.dock_events.search_events", side_effect=held(fake_catalog)):
+        with qtbot.waitSignals([stations.search_finished, events.search_finished], timeout=5000):
+            qtbot.mouseClick(stations.search_button, _Qt_LeftButton())
+            qtbot.mouseClick(events.search_button, _Qt_LeftButton())
+            assert not stations.search_button.isEnabled() and not events.search_button.isEnabled()
+            release.set()
+    assert stations.search_button.isEnabled() and events.search_button.isEnabled()
+
+    events.events_table.selectRow(0)
+    with patch("sciqlop_sismo.dock_events.search_stations", side_effect=RuntimeError("down")):
+        with qtbot.waitSignal(events.stations_finished, timeout=5000):
+            qtbot.mouseClick(events.find_stations_button, _Qt_LeftButton())
+            assert not events.find_stations_button.isEnabled()
+    assert events.find_stations_button.isEnabled()
+
+
+def test_a_search_that_ends_before_it_starts_is_refused(qtbot, dock):
+    from PySide6.QtCore import QDateTime
+    tab = dock.stations_tab
+    tab.end_picker.setDateTime(QDateTime(2020, 1, 1, 0, 0, 0))
+    with patch("sciqlop_sismo.dock_stations.search_stations") as search:
+        qtbot.mouseClick(tab.search_button, _Qt_LeftButton())
+    search.assert_not_called()
+    assert "after" in dock.status_label.text() and tab.search_button.isEnabled()
+
+
+def _saved(station, routing="iris-federator"):
+    return dict(network="G", station=station, location="00", channel="HHZ",
+                sampling_rate_hz=100.0, routing=routing, sensitivity=2e9, input_units="M/S")
+
+
+def test_my_channels_lists_plots_and_removes(qtbot, dock, mock_provider):
+    mock_provider.channels.return_value = [_saved("A"), _saved("B", "local:123")]
+    dock.tab_widget.setCurrentWidget(dock.channels_tab)
+    tab = dock.channels_tab
+    assert _column(tab.table, 1) == ["A", "B"]
+    assert _column(tab.table, 4) == ["m/s", "m/s"]
+    assert _column(tab.table, 5) == ["iris-federator", "local file"]
+    assert not tab.remove_button.isEnabled()
+
+    tab.table.selectRow(1)
+    panel = _SciQLopLikePanel()
+    with patch("sciqlop_sismo.dock_stations._create_plot_panel", return_value=panel):
+        qtbot.mouseClick(tab.plot_waveform_button, _Qt_LeftButton())
+    assert panel.plotted == ["sismo/G/B/00.HHZ/waveform"]
+
+    mock_provider.channels.return_value = [_saved("A")]
+    qtbot.mouseClick(tab.remove_button, _Qt_LeftButton())
+    mock_provider.remove_channels.assert_called_once_with([("G", "B", "00", "HHZ")])
+    assert _column(tab.table, 1) == ["A"]
+
+
+def test_my_channels_says_how_to_fill_it(qtbot, dock, mock_provider):
+    mock_provider.channels.return_value = []
+    dock.tab_widget.setCurrentWidget(dock.channels_tab)
+    assert not dock.channels_tab.empty_label.isHidden()
+    assert "Stations" in dock.channels_tab.empty_label.text()
+
+
+def test_the_station_tree_shows_whole_channel_codes(qtbot, dock, fake_inventory):
+    tab = dock.stations_tab
+    _search_and_select_first_channel(qtbot, tab, fake_inventory)
+    assert tab.results_tree.columnWidth(0) >= tab.results_tree.sizeHintForColumn(0)
+
+
+def test_dates_are_written_year_first(dock):
+    for tab in (dock.stations_tab, dock.events_tab):
+        for picker in (tab.start_picker, tab.end_picker):
+            assert picker.displayFormat() == "yyyy-MM-dd HH:mm"
+
+
+def test_nothing_hidden_is_not_worth_a_note():
+    from sciqlop_sismo.dock_stations import run_station_search
+    kwargs = dict(start_time=0, end_time=1, routing="IRIS")
+    assert run_station_search(lambda **k: "inv", lambda *a: ("inv", 0), kwargs, True) == ("inv", "")

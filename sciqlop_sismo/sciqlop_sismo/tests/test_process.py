@@ -7,7 +7,6 @@ import pytest
 from obspy import Stream, Trace, UTCDateTime
 
 from sciqlop_sismo.process import bandpass, default_pipeline, detrend
-from sciqlop_sismo.settings import SismoSettings
 
 
 def _synthetic_trace(data: np.ndarray, sampling_rate: float = 100.0) -> Trace:
@@ -66,8 +65,7 @@ def test_default_pipeline_detrends_and_bandpasses():
     t = np.arange(n) / sr
     sig = np.sin(2 * np.pi * 2.0 * t) + 5.0
     tr = _synthetic_trace(sig)
-    s = SismoSettings(bandpass_min_hz=1.0, bandpass_max_hz=10.0)
-    out = default_pipeline(Stream([tr]), s)
+    out = default_pipeline(Stream([tr]), fmin=1.0, fmax=10.0)
     assert np.mean(out[0].data) == pytest.approx(0.0, abs=0.01)
 
 

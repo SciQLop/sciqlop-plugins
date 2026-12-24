@@ -21,21 +21,27 @@ from speasy.core.inventory.indexes import (
 )
 from speasy.products.variable import SpeasyVariable
 
-from .fdsn_client import fetch_stream
 from .local_files import ChannelInfo
-from .process import default_pipeline
 from .settings import SismoSettings
-from .worker import CACHE_MARGINS, fetch_raw_counts, is_settled, raw_cache_key
-from .stream_to_variable import (
-    spectrogram_from_stream,
-    stream_to_speasy_variable,
-    variable_to_stream,
+from .worker import (
+    CACHE_MARGINS, derive_product, fetch_raw_counts, is_settled, physical_units, raw_cache_key, read_local,
 )
+from .stream_to_variable import variable_to_stream
 from speasy.core.cache import Cacheable
 
 PROVIDER_NAME = "sismo"
 
 log = logging.getLogger(__name__)
+
+
+def remove_virtual_product(path: str) -> None:
+    """Take a product out of SciQLop's tree. SciQLop < 0.15 cannot: there the product stays,
+    unused, until the next start."""
+    try:
+        from SciQLop.user_api.virtual_products import remove_virtual_product as remove
+        remove(path)
+    except (ImportError, LookupError):
+        pass
 
 
 def _absolutize_path(path) -> Optional[str]:
@@ -86,6 +92,7 @@ class SismoProvider(DataProvider):
         # Must be set before DataProvider.__init__ because that calls
         # update_inventory() → build_inventory() immediately.
         self._pending_records: list[dict] = []
+        self._unsaved = False
         # Keep VirtualProduct references alive — SciQLop's product tree owns
         # them weakly via the callback; losing the Python wrapper drops the node.
         self._virtual_products: dict[str, object] = {}
@@ -126,21 +133,14 @@ class SismoProvider(DataProvider):
         routing = meta.get("routing", "iris-federator")
         t0 = _coerce_datetime(start_time)
         t1 = _coerce_datetime(stop_time)
-        channel = nslc[3]
 
         stream = self._raw_stream(meta, nslc, t0, t1, routing)
         if stream is None or len(stream) == 0:
             return None
 
-        if kind == "raw":
-            return stream_to_speasy_variable(stream, channel=channel, units="counts")
-        if kind == "waveform":
-            processed = default_pipeline(stream, self._settings)
-            return stream_to_speasy_variable(processed, channel=channel, units="m/s")
-        if kind == "spectrogram":
-            processed = default_pipeline(stream, self._settings)
-            return spectrogram_from_stream(processed, channel=channel)
-        raise ValueError(f"unknown kind: {kind!r}")
+        return derive_product(stream, kind=kind, channel=nslc[3],
+                              band=(self._settings.bandpass_min_hz, self._settings.bandpass_max_hz),
+                              sensitivity=meta.get("sensitivity"), input_units=meta.get("input_units"))
 
     def _raw_stream(self, meta, nslc, t0, t1, routing):
         """Raw, kind-independent waveform stream for the requested window.
@@ -153,7 +153,7 @@ class SismoProvider(DataProvider):
         window, so caching never introduces fragment-boundary seams.
         """
         if routing.startswith("local:"):
-            return self._fetch_stream_for_meta(meta, nslc, t0, t1, routing)
+            return read_local(meta.get("path"))
         dataset_uid = f"{nslc[0]}/{nslc[1]}/{nslc[2]}.{nslc[3]}"
         counts = self._get_raw_counts(
             raw_cache_key(dataset_uid, routing), t0, t1, nslc=nslc, routing=routing,
@@ -204,13 +204,19 @@ class SismoProvider(DataProvider):
         sampling_rate_hz: float,
         routing: str = "iris-federator",
         *,
+        sensitivity: Optional[float] = None,
+        input_units: Optional[str] = None,
         defer_refresh: bool = False,
     ) -> None:
+        """`sensitivity`: counts per `input_units` (the FDSN names, such as "M/S"). Without
+        it the channel's processed products stay in counts. With `defer_refresh`, nothing
+        is saved before `update_inventory()`."""
         record = {
             "network": network, "station": station, "location": location,
             "channel": channel,
             "start_date": _to_iso_utc(start_date), "stop_date": _to_iso_utc(stop_date),
             "sampling_rate_hz": float(sampling_rate_hz), "routing": routing,
+            "sensitivity": sensitivity, "input_units": input_units,
         }
         replaced = self._upsert_record(record)
         self._invalidate_stale_route_cache(replaced, record)
@@ -237,33 +243,24 @@ class SismoProvider(DataProvider):
     def remove_channel(
         self, network: str, station: str, location: str, channel: str
     ) -> None:
-        """Drop a channel from the inventory and our live-product bookkeeping.
+        self.remove_channels([(network, station, location, channel)])
 
-        Removes local refs (pending record, VirtualProduct wrappers,
-        registration snapshots) and rebuilds the Speasy inventory, so
-        re-adding the same channel later re-registers cleanly (replace,
-        never collide).
-
-        Residual limitation: neither SciQLop's product registry
-        (`VPRegistry`: register/get only) nor its out-of-process
-        `RemoteRegistry` (register only, no remove) offers unregistration,
-        and the product-tree node added by `EasyProvider` has no Python-side
-        removal API — so the remote specs and tree nodes of a removed
-        channel persist until SciQLop restarts. They simply go unused: our
-        callbacks are dropped here and the worker never re-reads the yaml.
-        """
-        key = (network, station, location, channel)
-        self._pending_records = [
-            r for r in self._pending_records
-            if (r["network"], r["station"], r["location"], r["channel"]) != key
-        ]
-        self._persist_records()
-        # Drop our VirtualProduct refs for this channel; SciQLop will reap them.
-        prefix = f"sismo/{key[0]}/{key[1]}/{key[2]}.{key[3]}/"
-        for path in [p for p in self._virtual_products if p.startswith(prefix)]:
-            self._virtual_products.pop(path, None)
+    def remove_channels(self, keys) -> None:
+        """Drop channels, given as (network, station, location, channel), from the
+        inventory and from SciQLop's product tree."""
+        removed = set(keys)
+        self._pending_records = [r for r in self._pending_records if _nslc(r) not in removed]
+        self._unsaved = True
+        prefixes = tuple(f"sismo/{net}/{sta}/{loc}.{chan}/" for net, sta, loc, chan in removed)
+        for path in [p for p in self._virtual_products if p.startswith(prefixes)]:
+            self._virtual_products.pop(path)
             self._vp_snapshots.pop(path, None)
+            remove_virtual_product(path)
         self.update_inventory()
+
+    def channels(self) -> list[dict]:
+        """The channels of the inventory, in the order they were added."""
+        return [dict(record) for record in self._pending_records]
 
     # ----- Virtual-product registration -------------------------------------
 
@@ -332,7 +329,10 @@ class SismoProvider(DataProvider):
     # ----- Internals --------------------------------------------------------
 
     def _reload_pending_from_yaml(self) -> list[dict]:
-        """Refresh `_pending_records` from disk and return a copy. Side effect: mutates `_pending_records`."""
+        """Save pending changes if any, else refresh `_pending_records` from disk; return a copy."""
+        if self._unsaved:
+            self._persist_records()
+            return list(self._pending_records)
         path = _inventory_path()
         if path.exists():
             with path.open("r") as f:
@@ -343,26 +343,17 @@ class SismoProvider(DataProvider):
     def _persist_records(self) -> None:
         path = _inventory_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("w") as f:
-            yaml.safe_dump({"channels": self._pending_records}, f, sort_keys=False)
+        unfinished = path.with_suffix(".tmp")
+        unfinished.write_text(yaml.safe_dump({"channels": self._pending_records}, sort_keys=False))
+        unfinished.replace(path)  # whole or not at all: a cut file would stop the plugin from loading
+        self._unsaved = False
 
     def _upsert_record(self, record: dict) -> Optional[dict]:
         """Replace any stored record for this channel; return the replaced one."""
-        key = (record["network"], record["station"], record["location"], record["channel"])
-        replaced = next(
-            (
-                r
-                for r in self._pending_records
-                if (r["network"], r["station"], r["location"], r["channel"]) == key
-            ),
-            None,
-        )
-        self._pending_records = [
-            r for r in self._pending_records
-            if (r["network"], r["station"], r["location"], r["channel"]) != key
-        ]
-        self._pending_records.append(record)
-        self._persist_records()
+        key = _nslc(record)
+        replaced = next((r for r in self._pending_records if _nslc(r) == key), None)
+        self._pending_records = [r for r in self._pending_records if _nslc(r) != key] + [record]
+        self._unsaved = True
         return replaced
 
     def _invalidate_stale_route_cache(self, old: Optional[dict], new: dict) -> None:
@@ -413,8 +404,9 @@ class SismoProvider(DataProvider):
         dataset.start_date = _from_iso_utc(record["start_date"])
         dataset.stop_date = _from_iso_utc(record["stop_date"])
         sta_node.__dict__[dataset.spz_name()] = dataset
+        processed_units = physical_units(record.get("sensitivity"), record.get("input_units"))
         for kind, units_label in (
-            ("waveform", "m/s"), ("raw", "counts"), ("spectrogram", "dB"),
+            ("waveform", processed_units), ("raw", "counts"), ("spectrogram", "dB"),
         ):
             param = ParameterIndex(
                 name=kind, provider=PROVIDER_NAME,
@@ -424,42 +416,17 @@ class SismoProvider(DataProvider):
                     "routing": record["routing"], "units": units_label,
                     "sampling_rate_hz": record["sampling_rate_hz"],
                     "path": record.get("path"),
+                    "sensitivity": record.get("sensitivity"),
+                    "input_units": record.get("input_units"),
                 },
             )
             param.start_date = dataset.start_date
             param.stop_date = dataset.stop_date
             dataset.__dict__[kind] = param
 
-    def _fetch_stream_for_meta(self, meta, nslc, t0, t1, routing):
-        if routing.startswith("local:"):
-            try:
-                path = self._find_local_path_for(nslc, routing)
-            except RuntimeError:
-                return None
-            if path is None:
-                return None
-            try:
-                if not path.is_file():
-                    return None
-            except OSError:
-                return None
-            try:
-                return _read_local(path)
-            except Exception:  # noqa: BLE001
-                # Corrupt/unreadable files yield None (with a warning), never
-                # raise into the data path — matching the worker snapshot read.
-                log.warning("sismo: cannot read local file %s", path)
-                return None
-        return fetch_stream(nslc, t0, t1, routing=routing, timeout=self._settings.fetch_timeout_s)
 
-    def _find_local_path_for(self, nslc, routing):
-        for record in self._pending_records:
-            key = (record["network"], record["station"], record["location"], record["channel"])
-            if key == tuple(nslc) and record["routing"] == routing:
-                path = record.get("path")
-                if path:
-                    return Path(path)
-        raise RuntimeError(f"no local file remembered for {nslc} ({routing})")
+def _nslc(record: dict) -> tuple[str, str, str, str]:
+    return record["network"], record["station"], record["location"], record["channel"]
 
 
 def _get_or_make_child(parent: SpeasyIndex, name: str, provider: str) -> SpeasyIndex:
@@ -479,8 +446,3 @@ def _coerce_datetime(value) -> datetime:
     if isinstance(value, np.datetime64):
         value = str(value)
     return datetime.fromtimestamp(obspy.UTCDateTime(value).timestamp, tz=timezone.utc)
-
-
-def _read_local(path: Path):
-    import obspy
-    return obspy.read(str(path))

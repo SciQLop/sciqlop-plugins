@@ -9,7 +9,7 @@ description = "SciQLop plugin for FDSN/ObsPy seismic waveforms"
 requires-python = ">=3.10"
 dependencies = [
     "obspy>=1.4",
-    "speasy>=1.7",
+    "speasy>=1.10",
     "numpy",
     "scipy",
     "pydantic>=2",

@@ -38,13 +38,6 @@ def variable_to_stream(
                    for run in np.split(np.arange(len(data)), breaks) if len(run) and valid[run[0]]])
 
 
-def _pick_trace(stream: Stream, channel: str):
-    for tr in stream:
-        if tr.stats.channel == channel:
-            return tr
-    raise KeyError(f"channel {channel!r} not found in stream")
-
-
 def _merged_trace(stream: Stream, channel: str):
     """A gapped FDSN fetch comes as several traces: keeping only the first dropped the
     rest, and the fragment cache then trimmed the whole window away."""
@@ -88,44 +81,50 @@ def empty_variable(channel: str, units: str) -> SpeasyVariable:
     return SpeasyVariable(axes=[time_axis], values=values, columns=[channel])
 
 
+def _channel_pieces(stream: Stream, channel: str) -> list:
+    """The channel's traces in time order: one per run of samples without a gap."""
+    pieces = sorted(stream.select(channel=channel), key=lambda tr: tr.stats.starttime)
+    if not pieces:
+        raise KeyError(f"channel {channel!r} not found in stream")
+    return pieces
+
+
+def _power_db(tr, nperseg: int, noverlap: int):
+    """(times, frequencies, power) of one gapless trace. No power at all is NaN: its
+    logarithm would stretch the colour scale down to -3000 dB."""
+    freqs, t_rel, power = _scipy_spectrogram(
+        tr.data.astype(np.float64), fs=float(tr.stats.sampling_rate),
+        window="hann",  # SciPy's default leaks the strong low frequencies as stripes over the high ones
+        nperseg=nperseg, noverlap=noverlap, scaling="density", mode="psd",
+    )
+    epochs_ns = int(tr.stats.starttime.timestamp * 1e9) + (t_rel * 1e9).astype(np.int64)
+    return epochs_ns, freqs, 10.0 * np.log10(np.where(power > 0, power, np.nan)).T
+
+
 def spectrogram_from_stream(
     stream: Stream,
     channel: str,
     nperseg: int = 256,
     noverlap: int = 128,
+    units: str = "counts",
 ) -> SpeasyVariable:
-    """Compute STFT power spectrogram for one channel.
-
-    Returns a 2-D `SpeasyVariable` with axis[0] = time and
-    axis[1] = frequency (Hz). Power is dB (10·log10).
-    """
-    tr = _pick_trace(stream, channel)
-    sr = float(tr.stats.sampling_rate)
-    f, t_rel, sxx = _scipy_spectrogram(
-        tr.data.astype(np.float64),
-        fs=sr,
-        nperseg=nperseg,
-        noverlap=noverlap,
-        scaling="density",
-        mode="psd",
-    )
-    sxx = np.where(sxx > 0, sxx, np.finfo(np.float64).tiny)
-    sxx_db = 10.0 * np.log10(sxx)
-
-    start_ns = int(tr.stats.starttime.timestamp * 1e9)
-    epochs_ns = start_ns + (t_rel * 1e9).astype(np.int64)
-    time_axis = VariableTimeAxis(values=epochs_ns.astype("datetime64[ns]"))
-    freq_axis = VariableAxis(
-        name="frequency",
-        values=f.astype(np.float64),
-        meta={"UNITS": "Hz"},
-    )
-    nslc = ".".join(
-        (tr.stats.network, tr.stats.station, tr.stats.location, tr.stats.channel)
-    )
+    """STFT power spectrogram of one channel: axis[0] = time, axis[1] = frequency (Hz),
+    values in dB (10·log10). Each gapless piece is transformed on its own, and one too
+    short to fill a single STFT window is left out."""
+    pieces = _channel_pieces(stream, channel)
+    nperseg = min(nperseg, max(tr.stats.npts for tr in pieces))
+    parts = [_power_db(tr, nperseg, min(noverlap, nperseg // 2))
+             for tr in pieces if tr.stats.npts >= nperseg]
+    epochs_ns = np.concatenate([times for times, _, _ in parts])
     values = DataContainer(
-        values=sxx_db.T,
-        meta={"UNITS": "dB"},
-        name=f"{nslc}.spectrogram",
+        values=np.concatenate([power for _, _, power in parts]),
+        meta={"UNITS": power_units(units)},
+        name=f"{pieces[0].id}.spectrogram",
     )
-    return SpeasyVariable(axes=[time_axis, freq_axis], values=values, columns=[channel])
+    freq_axis = VariableAxis(name="frequency", values=parts[0][1].astype(np.float64), meta={"UNITS": "Hz"})
+    return SpeasyVariable(axes=[VariableTimeAxis(values=epochs_ns.astype("datetime64[ns]")), freq_axis],
+                          values=values, columns=[channel])
+
+
+def power_units(units: str) -> str:
+    return f"dB re ({units})²/Hz"

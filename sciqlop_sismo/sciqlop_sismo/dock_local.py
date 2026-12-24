@@ -12,6 +12,10 @@ from PySide6.QtWidgets import (
 
 from .local_files import import_file
 
+_SUFFIXES = ("mseed", "miniseed", "ms", "sac", "gse", "gse2", "sgy", "segy")
+SEISMIC_FILES = ("Seismic files (" + " ".join(f"*.{s} *.{s.upper()}" for s in _SUFFIXES)
+                 + ");;All files (*)")
+
 
 class LocalFilesTab(QWidget):
     def __init__(self, provider, status_sink: Callable[[str], None], parent=None):
@@ -34,7 +38,7 @@ class LocalFilesTab(QWidget):
     def _on_open_clicked(self):
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Open seismic file",
-            "", "Seismic files (*.mseed *.sac);;All files (*)",
+            "", SEISMIC_FILES,
         )
         if not paths:
             return
@@ -63,4 +67,4 @@ class LocalFilesTab(QWidget):
                 f"Imported {added} channel(s); {len(errors)} file(s) failed"
             )
         else:
-            self._status_sink(f"Imported {added} channel(s)")
+            self._status_sink(f"Imported {added} channel(s); plot them from My channels")

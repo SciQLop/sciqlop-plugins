@@ -80,7 +80,7 @@ def test_cache_still_returns_correct_units_and_shape(provider, fake_stream):
         wf = provider.get_data("G/SSB/00.HHZ/waveform", _utc(2026, 1, 1), _utc(2026, 1, 1, 0, 1))
         spec = provider.get_data("G/SSB/00.HHZ/spectrogram", _utc(2026, 1, 1), _utc(2026, 1, 1, 0, 1))
     assert raw.unit == "counts" and raw.values.shape[0] == 1000
-    assert wf.unit == "m/s" and wf.values.shape[0] == 1000
+    assert wf.unit == "counts" and wf.values.shape[0] == 1000
     assert spec.values.ndim == 2
 
 
@@ -142,7 +142,7 @@ def test_routing_change_refetches_instead_of_serving_old_route(provider):
         assert seen_routings == ["iris-federator", "eida-routing"], seen_routings
         assert float(np.asarray(raw2.values).mean()) == 2.0
         wf_units = wf.unit
-    assert wf_units == "m/s"
+    assert wf_units == "counts"
 
 
 def _get_in_other_thread(provider, uid, t0, t1, timeout_s=5.0):
