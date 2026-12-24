@@ -21,7 +21,7 @@ Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "C
 
 ## Elsewhere
 
-- [ ] SciQLopPlots, branch `feat/legend-expanded` (0ec26c74, local, worktree `../SciQLopPlots-legend`): unfolds a legend from code.
+- [ ] SciQLopPlots 0.54.0 unfolds a legend from code (merged, PR #156). Waits for SciQLop to require it: still 0.53.1 on 2026-12-24.
       Until it is released, the legends of vectors stay folded. The plugin uses it as soon as it is there.
 - [ ] Fill values of Stereo-A and B in every SciQLop plot: see `../cdaweb-master-audit/README.md`. This plugin cleans its own.
 - [ ] Speasy drops CDAWeb when NASA is down as it starts, though the cache server of the lab could still give the data.
