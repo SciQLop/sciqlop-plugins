@@ -269,7 +269,8 @@ _NUMBERS = re.compile(rf"{_NUMBER}(( / | to ){_NUMBER})*")
 def _in_a_spreadsheet(text: str) -> str:
     """In one cell, and never run as a formula: https://owasp.org/www-community/attacks/CSV_Injection"""
     line = " ".join(text.split())
-    return f"'{line}" if line[:1] in ("=", "+", "-", "@") and not _NUMBERS.fullmatch(line) else line
+    risky = line.startswith(("=", "+", "-", "@", '"', "'"))  # quotes around a cell are removed when it is pasted
+    return f"'{line}" if risky and not _NUMBERS.fullmatch(line) else line
 
 
 def as_text(titles: list[str], cells: list[list[Cell]]) -> str:
