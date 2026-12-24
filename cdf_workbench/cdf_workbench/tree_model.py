@@ -1,9 +1,11 @@
 from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
+import numpy as np
 import pycdfpp
 
 from .document import Document, attribute_lists
+from .memory import decoded_nbytes
 
 # ---------------------------------------------------------------------------
 # Conditional Qt base class: works whether PySide6 is real or mocked.
@@ -107,6 +109,10 @@ class VariableInfo:
     fieldnam: str = ""
     catdesc: str = ""
     compression: str = ""
+    is_nrv: bool = False
+    size: int = 0  # bytes, once decompressed
+    pad_value: object = None
+    records_left_out: int = 0  # by the file, to save space
     all_attributes: dict = field(default_factory=dict)
 
 
@@ -168,6 +174,10 @@ def _build_variable_info(name: str, var) -> VariableInfo:
         fieldnam=_get_attr(var, "FIELDNAM"),
         catdesc=_get_attr(var, "CATDESC"),
         compression=str(var.compression),
+        is_nrv=var.is_nrv,
+        size=decoded_nbytes(var),
+        pad_value=var.pad_value,
+        records_left_out=0 if var.virtual_records is None else int(np.count_nonzero(var.virtual_records)),
         all_attributes=attribute_lists(var),
     )
 
@@ -283,20 +293,24 @@ if _REAL_QT:
         SPARKLINE_WIDTH = 60
         SPARKLINE_HEIGHT = 14
         BADGE_WIDTH = 36
-        LABEL_WIDTH = 52
+        LABEL_WIDTH = 72
         GAP = 6
 
         def __init__(self, parent=None):
             super().__init__(parent)
             self._sparklines: dict[str, list[float]] = {}
-            self._quality: dict[str, float] = {}
+            self._badges: dict[str, Optional[tuple[str, str]]] = {}
             self._prefix = ""
 
         def set_sparkline(self, var_name: str, samples: list[float]):
             self._sparklines[var_name] = samples
 
-        def set_quality(self, var_name: str, valid_pct: float):
-            self._quality[var_name] = valid_pct
+        def set_badge(self, var_name: str, badge: Optional[tuple[str, str]]):
+            """(text, "warning" or "error"), or None when nothing is wrong."""
+            self._badges[var_name] = badge
+
+        def badge(self, var_name: str) -> Optional[tuple[str, str]]:
+            return self._badges.get(var_name)
 
         def set_prefix(self, prefix: str):
             """Drawn dimmed in front of every name, so the distinctive part stands out."""
@@ -310,7 +324,7 @@ if _REAL_QT:
             return QSize(self._right_width(), max(base.height(), 22))
 
         def paint(self, painter, option, index):
-            from .presentation import quality_badge, row_label
+            from .presentation import row_label
             model = index.model()
             node = (model.mapToSource(index) if hasattr(model, "mapToSource") else index).internalPointer()
             if node is None or node.variable_info is None:
@@ -344,7 +358,7 @@ if _REAL_QT:
                                                     self.SPARKLINE_HEIGHT), self._sparklines[node.name])
             x += self.SPARKLINE_WIDTH + self.GAP
 
-            badge = quality_badge(self._quality[node.name]) if node.name in self._quality else None
+            badge = self.badge(node.name)
             if badge is not None:
                 self._draw_badge(painter, QRect(x, mid - 8, self.BADGE_WIDTH, 16), *badge)
             painter.restore()
@@ -400,7 +414,7 @@ else:
         def set_sparkline(self, var_name: str, samples: list) -> None:
             pass
 
-        def set_quality(self, var_name: str, valid_pct: float) -> None:
+        def set_badge(self, var_name: str, badge) -> None:
             pass
 
         def set_prefix(self, prefix: str) -> None:

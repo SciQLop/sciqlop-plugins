@@ -404,7 +404,8 @@ class CdfWorkbenchPanel(QWidget):
     def compare_with_disk(self, index: int):
         view = self._view_at(index)
         if view is not None:
-            self._compare_with_path(view, view.session.source, f"{_tab_name(view.session.source)} (on disk)")
+            name = _tab_name(view.session.source)
+            self._compare_with_path(view, view.session.source, f"{name} on disk", f"{name} as opened")
 
     def _confirm(self, title: str, question: str, action: str) -> bool:
         box = QMessageBox(QMessageBox.Warning, title, question, QMessageBox.Cancel, self)
@@ -466,16 +467,16 @@ class CdfWorkbenchPanel(QWidget):
         if path:
             self._compare_with_path(view, path, _tab_name(path))
 
-    def _compare_with_path(self, view: CdfFileView, path: str, name: str):
+    def _compare_with_path(self, view: CdfFileView, path: str, other_name: str, name: str = ""):
         try:
             other, _ = open_document(path)
         except CdfLoadError as e:
             view.show_problem(str(e))
             return
-        self._open_compare(view, other, name)
+        self._open_compare(view, other, other_name, name)
 
-    def _open_compare(self, view: CdfFileView, other, other_name: str):
-        name = _tab_name(view.session.source)
+    def _open_compare(self, view: CdfFileView, other, other_name: str, name: str = ""):
+        name = name or _tab_name(view.session.source)
         compare = CompareView(view.session, other, (name, other_name))
         index = max(0, self._tabs.count() - 1)
         short_a, short_b = short_titles(name, other_name)
@@ -556,6 +557,7 @@ class CdfWorkbenchPanel(QWidget):
             widget = self._tabs.widget(i)
             if isinstance(widget, CompareView) and widget.target is session:
                 self._tabs.removeTab(i)
+                widget.release()
                 widget.deleteLater()
 
     def _close_tab(self, index: int):
@@ -571,13 +573,13 @@ class CdfWorkbenchPanel(QWidget):
         if isinstance(widget, CdfFileView):
             if widget.session is not None:
                 self._close_comparisons_of(widget.session)
-            widget.release()
+        widget.release()
         widget.deleteLater()
 
     def _release_all(self):
         for i in range(self._tabs.count()):
             w = self._tabs.widget(i)
-            if isinstance(w, CdfFileView):
+            if isinstance(w, (CdfFileView, CompareView)):
                 w.release()
 
     def closeEvent(self, event):

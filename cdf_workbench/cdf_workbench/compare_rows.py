@@ -6,6 +6,7 @@ from os.path import commonprefix
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlencode
 
+from .compare_values import ValuesDiff
 from .diff import AttributeDiff, DocumentDiff, Status, VariableDiff
 from .document import Document
 from .edits import copy_attribute, copy_variable, rename_variable
@@ -49,6 +50,12 @@ def _global_group(diff: DocumentDiff, hide_same: bool) -> Optional[Row]:
                expanded=True, children=children)
 
 
+def _values_row(target: str, values: ValuesDiff) -> Row:
+    """The summary goes where it can be read in full when there is no pair of values to show."""
+    old, note = (values.old, values.summary) if values.old else (values.summary, "")
+    return Row(f"{target}/property/values", "values", "changed", old, values.new, note=note)
+
+
 def _variable_group(var: VariableDiff, hide_same: bool) -> Row:
     """A renamed variable copies from its new name (reference) to its old one (target)."""
     target, source = var.old_name or var.name, var.name
@@ -56,9 +63,11 @@ def _variable_group(var: VariableDiff, hide_same: bool) -> Row:
     attrs = [a for a in var.attributes if whole or not (hide_same and a.status == "same")]
     can_copy = var.status in ("changed", "renamed")
     children = tuple(Row(f"{target}/property/{p}", p, "changed", old, new) for p, old, new in var.properties)
+    if var.values is not None and not var.values.same:
+        children += (_values_row(target, var.values),)
     children += tuple(_attribute_row(target, a, _action("copy-attr", t=target, s=source, a=a.name) if can_copy else None)
                       for a in attrs)
-    differing = sum(1 for a in var.attributes if a.status != "same") + len(var.properties)
+    differing = sum(1 for a in var.attributes if a.status != "same") + sum(1 for c in children if "/property/" in c.key)
     copy = (_action("copy-var", n=var.name) if var.status == "added"
             else _action("copy-all", t=target, s=source) if can_copy and any(_copyable(a) for a in var.attributes)
             else None)

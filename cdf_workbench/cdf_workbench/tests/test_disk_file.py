@@ -108,3 +108,27 @@ def test_a_new_file_gets_the_usual_permissions(tmp_path):
     usual.touch()
     disk_file.save_cdf(pycdfpp.CDF(), str(tmp_path / "new.cdf"))
     assert (tmp_path / "new.cdf").stat().st_mode == usual.stat().st_mode
+
+
+def test_a_file_being_saved_is_private_until_it_is_complete(path, tmp_path, monkeypatch):
+    """On a shared folder, others must neither read it early nor prepare a link at its name."""
+    seen, save = [], pycdfpp.save
+
+    def spy(cdf, target):
+        seen.append((target, os.stat(target).st_mode & 0o777))
+        return save(cdf, target)
+    monkeypatch.setattr(disk_file.pycdfpp, "save", spy)
+    os.chmod(path, 0o664)
+    disk_file.save_cdf(pycdfpp.CDF(), path)
+    disk_file.save_cdf(pycdfpp.CDF(), path)
+    assert [mode for _, mode in seen] == [0o600, 0o600] and seen[0][0] != seen[1][0]
+    assert os.stat(path).st_mode & 0o777 == 0o664
+
+
+def test_the_group_loses_access_when_the_group_can_not_be_kept(path, monkeypatch):
+    def refused(*_):
+        raise PermissionError
+    monkeypatch.setattr(disk_file.os, "chown", refused)
+    os.chmod(path, 0o664)
+    disk_file.save_cdf(pycdfpp.CDF(), path)
+    assert os.stat(path).st_mode & 0o777 == 0o604

@@ -7,19 +7,24 @@ from typing import Optional
 import pycdfpp
 from PySide6.QtGui import Qt
 
-from .quality import QualityReport
+from .quality import QualityReport, TimeReport
 from .tree_model import VariableInfo
 
-_DISPLAY_TYPES = {"time_series": "TS", "spectrogram": "SP", "stack_plot": "SK", "no_plot": "no plot"}
 _TEXT = {pycdfpp.DataType.CDF_CHAR, pycdfpp.DataType.CDF_UCHAR}
 _ERROR_BELOW = 50.0
 
 
+def _dimensions(info: VariableInfo) -> tuple:
+    """A text variable's string length is not a dimension."""
+    return tuple(info.shape[:-1] if info.cdf_type in _TEXT else info.shape)
+
+
 def row_label(info: VariableInfo) -> str:
-    """e.g. "2D · TS". A text variable's string length is not a dimension."""
-    ndim = len(info.shape) - (1 if info.cdf_type in _TEXT else 0)
-    display = _DISPLAY_TYPES.get(info.display_type.lower().strip(), "")
-    return " · ".join(part for part in (f"{ndim}D", display) if part)
+    """e.g. "991×3", or "NRV 32" for one record of 32 values that holds for the whole file."""
+    dims = _dimensions(info)
+    if info.is_nrv:
+        return " ".join(part for part in ("NRV", "×".join(map(str, dims[1:]))) if part)
+    return "×".join(map(str, dims))
 
 
 def _pct(value: float) -> str:
@@ -37,8 +42,30 @@ def quality_badge(valid_pct: float) -> Optional[tuple[str, str]]:
     return f"{valid_pct:.0f}%", "warning" if valid_pct > _ERROR_BELOW else "error"
 
 
-def quality_summary(report: QualityReport) -> tuple[str, str]:
+def badge_of(report: QualityReport | TimeReport) -> Optional[tuple[str, str]]:
+    if isinstance(report, TimeReport):
+        return ("time", "error") if set(report.problems) - {"gap"} else None
+    return quality_badge(report.valid_percentage)
+
+
+def time_problems(report: TimeReport) -> list[str]:
+    """e.g. ["2 gaps", "1 backwards"]."""
+    return [count_of(len(records), name) if name == "gap" else f"{len(records)} {name}"
+            for name, records in report.problems.items()]
+
+
+def _time_summary(report: TimeReport) -> tuple[str, str]:
+    step = "" if report.step is None else f", usually every {report.step:.10g} s"
+    text = " · ".join([count_of(report.total, "time") + step, *time_problems(report)])
+    if not report.problems:
+        return f"✓ {text}", "ok"
+    return text, "warning" if badge_of(report) is None else "error"
+
+
+def quality_summary(report: QualityReport | TimeReport) -> tuple[str, str]:
     """One line for the inspector, and its level: "ok", "warning" or "error"."""
+    if isinstance(report, TimeReport):
+        return _time_summary(report)
     valid = report.valid_percentage
     level = ("error" if valid <= _ERROR_BELOW
              else "ok" if _is_complete(valid) and report.epoch_gaps == 0 else "warning")
@@ -75,7 +102,7 @@ def compression_name(compression: str) -> str:
 
 def records_summary(info: VariableInfo) -> str:
     """e.g. "78 records × 140 × 140 · nT"."""
-    dims = info.shape[:-1] if info.cdf_type in _TEXT else info.shape
+    dims = _dimensions(info)
     size = " × ".join([count_of(dims[0] if dims else 0, "record"), *(str(d) for d in dims[1:])])
     return " · ".join(part for part in (size, info.units.strip()) if part)
 

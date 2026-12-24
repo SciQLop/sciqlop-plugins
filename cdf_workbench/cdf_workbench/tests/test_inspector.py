@@ -138,3 +138,73 @@ def test_errors_of_a_variable_come_first(qtbot):
     panel._current_var = "B"
 
     assert [issue.severity for issue in panel._shown_issues()] == ["ERROR", "WARNING", "INFO"]
+
+
+def _repeated_report():
+    from cdf_workbench.lint import LintIssue, LintReport
+    return LintReport([LintIssue("INFO", "B is odd", "r9", "B", "Odd variables", "https://istp.example/r9"),
+                       LintIssue("ERROR", "B misses UNITS", "r1", "B", "Data needs UNITS", "https://istp.example/r1"),
+                       LintIssue("ERROR", "V misses UNITS", "r1", "V", "Data needs UNITS", "https://istp.example/r1")])
+
+
+def test_a_problem_shared_by_variables_is_listed_once(inspector, qtbot):
+    inspector.show_global_attributes({}, {})
+    inspector.set_lint_report(_repeated_report())
+    tree = inspector._lint_tree
+    shared = tree.topLevelItem(0)
+
+    assert [tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount())] == [
+        "Error · Data needs UNITS (2)", "Info · B: B is odd"]
+    assert [shared.child(i).text(0) for i in range(2)] == ["B: B misses UNITS", "V: V misses UNITS"]
+    with qtbot.waitSignal(inspector.dependency_clicked) as signal:
+        tree.itemClicked.emit(shared.child(1), 0)
+    assert signal.args == ["V"]
+
+
+def test_a_problem_leads_to_the_page_of_its_rule(inspector, monkeypatch):
+    from cdf_workbench import inspector as module
+    opened = []
+    monkeypatch.setattr(module.QDesktopServices, "openUrl", lambda url: opened.append(url.toString()))
+    inspector.show_global_attributes({}, {})
+    inspector.set_lint_report(_repeated_report())
+    menu = inspector._issue_menu(inspector._lint_tree.topLevelItem(0))
+    {a.text(): a for a in menu.actions()}["Read about this rule"].trigger()
+    assert opened == ["https://istp.example/r1"]
+
+
+def test_only_web_pages_are_opened_from_a_rule(inspector):
+    from cdf_workbench.lint import LintIssue, LintReport
+    inspector.show_global_attributes({}, {})
+    inspector.set_lint_report(LintReport([LintIssue("ERROR", "m", "r", "", "d", "file:///etc/passwd")]))
+    menu = inspector._issue_menu(inspector._lint_tree.topLevelItem(0))
+    assert [a.text() for a in menu.actions()] == ["Copy"]
+
+
+def _texts(inspector):
+    grid = inspector._attrs_grid
+    return {grid.itemAtPosition(r, 0).widget().text(): grid.itemAtPosition(r, 1).widget().text()
+            for r in range(grid.rowCount()) if grid.itemAtPosition(r, 0)}
+
+
+def test_each_entry_of_a_global_attribute_has_its_line(inspector):
+    inspector.show_global_attributes({"TEXT": ["First line,", "second line"]}, {})
+    assert _texts(inspector)["TEXT:"] == "First line,\nsecond line"
+
+
+def test_how_the_file_stores_a_variable(inspector):
+    from dataclasses import replace
+    info = replace(_info(), size=2048, pad_value=[-1e30], records_left_out=12)
+    inspector.update_variable(info)
+    texts = _texts(inspector)
+    assert texts["Size:"] == "2.0 KiB in memory"
+    assert texts["Padding:"] == "-1e+30"
+    assert texts["Left out:"] == "12 records, filled when reading"
+    inspector.update_variable(replace(_info(), is_nrv=True))
+    assert _texts(inspector)["Records:"] == "one for the whole file (NRV)"
+    assert not {"Padding:", "Left out:"} & set(_texts(inspector))
+
+
+def test_a_padding_that_is_not_text_is_shown(inspector):
+    from dataclasses import replace
+    inspector.update_variable(replace(_info(), pad_value=b"\xf0\xf0"))
+    assert "f0" in _texts(inspector)["Padding:"]

@@ -10,7 +10,7 @@ import numpy as np
 if TYPE_CHECKING:
     from SciQLop.core.plot_hints import PlotHints
 from PySide6.QtCore import (
-    Qt, QProcess, QRunnable, QSignalBlocker, QThread, QThreadPool, QTimer, Signal, QObject, QSortFilterProxyModel,
+    QModelIndex, Qt, QProcess, QRunnable, QSignalBlocker, QThread, QThreadPool, QTimer, Signal, QObject, QSortFilterProxyModel,
 )
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTreeView, QLineEdit, QMenu, QCheckBox, QLabel,
@@ -42,8 +42,8 @@ from .reduce import Mode, axis_attribute, default_modes, needs_reduction, reduce
 from .tree_model import SEARCH_ROLE, CdfTreeModel, CdfItemDelegate, VariableInfo
 from .inspector import CdfInspectorWidget
 from .preview import CdfPreviewWidget
-from .presentation import common_prefix
-from .quality import analyze_quality, fill_mask, QualityReport
+from .presentation import badge_of, common_prefix
+from .quality import analyze_quality, analyze_times, fill_mask, QualityReport, TimeReport
 from . import lint
 from .lint import LintReport, report_from_json
 
@@ -187,7 +187,7 @@ def _seconds(times: np.ndarray) -> np.ndarray:
 class AnalysisWorker(QObject):
     """Runs quality analysis and sparkline extraction in a background thread."""
     # Use Signal(str, object) for cross-thread safety with custom types
-    quality_ready = Signal(str, object)   # var_name, QualityReport
+    quality_ready = Signal(str, object)   # var_name, QualityReport or TimeReport
     sparkline_ready = Signal(str, object) # var_name, list[float]
     done = Signal()
 
@@ -213,6 +213,9 @@ class AnalysisWorker(QObject):
             try:
                 var = self._doc[name]
                 if memory_problem(name, var, available_memory()):
+                    continue
+                if info.cdf_type in TIME_TYPES:
+                    self._analyze_time(name, var)
                     continue
                 estimated_size = np.prod(var.shape) * 8
                 values = var.values
@@ -249,6 +252,12 @@ class AnalysisWorker(QObject):
                         self.sparkline_ready.emit(name, samples)
             except Exception:
                 logger.debug("Analysis failed for %s", name, exc_info=True)
+
+
+    def _analyze_time(self, name: str, var):
+        times = _record_axis(var)
+        if times.ndim == 1 and len(times) > 1:
+            self.quality_ready.emit(name, analyze_times(times))
 
 
 _NON_PLOTTABLE_TYPES = {pycdfpp.DataType.CDF_CHAR, pycdfpp.DataType.CDF_UCHAR, pycdfpp.DataType.CDF_NONE}
@@ -385,10 +394,11 @@ class CdfFileView(QWidget):
         self._y_scales: dict[str, str] = {}
         self._previewed: Optional[VariableInfo] = None
         self._last_bundle: tuple = (None, None, None)  # document, what was chosen, bundle
+        self._filtering = False
         self._reader = LatestOnly(self)
         self._source = source
         self._main_window = main_window
-        self._quality_reports: dict[str, QualityReport] = {}
+        self._quality_reports: dict[str, QualityReport | TimeReport] = {}
         self._lint_report: LintReport | None = None
         self._setup_ui()
         session.changed.connect(self._on_document_changed)
@@ -683,8 +693,15 @@ class CdfFileView(QWidget):
         self._pages.hide()
 
     def _on_filter_changed(self, text: str):
-        self._proxy_model.setFilterFixedString(text)
-        self._tree_view.expandAll()  # groups that come back are collapsed
+        """What is shown stays, even hidden from the list: Qt would select, and read, its neighbour."""
+        self._filtering = True
+        try:
+            self._proxy_model.setFilterFixedString(text)
+            self._tree_view.expandAll()  # groups that come back are collapsed
+            shown = self._index_of(self._inspector.current_variable)
+            self._tree_view.setCurrentIndex(self._proxy_model.mapFromSource(shown))
+        finally:
+            self._filtering = False
         self._no_match.setVisible(self._proxy_model.rowCount() == 0)
 
     def _remember_page(self, index: int):
@@ -738,9 +755,11 @@ class CdfFileView(QWidget):
     def _values_model(self, info: VariableInfo) -> ValuesModel:
         values = self._read_raw_values(info.name)
         if info.cdf_type in TIME_TYPES:
-            values = datetimes(values)
-        model = ValuesModel(values, self._times_of(info), self._column_labels(info),
-                            info.fill_value, info.valid_min, info.valid_max)
+            values = _one_per_record(datetimes(values))
+        report = analyze_times(values) if values.dtype.kind == "M" and values.ndim == 1 else None
+        times = self._times_of(info) if report is None else values
+        model = ValuesModel(values, times, self._column_labels(info),
+                            info.fill_value, info.valid_min, info.valid_max, report)
         model.moveToThread(self.thread())  # it may be made in the background
         return model
 
@@ -757,6 +776,8 @@ class CdfFileView(QWidget):
         return list(self._slice_labels(info, 0))
 
     def _on_variable_selected(self, current, previous):
+        if self._filtering or not current.isValid():
+            return
         source_index = self._proxy_model.mapToSource(current)
         node = source_index.internalPointer()
         if node is None or node.variable_info is None:
@@ -960,17 +981,25 @@ class CdfFileView(QWidget):
         self._log_y.setChecked(bundle.y_scale == "log")
         self._log_y.show()
 
-    def select_variable(self, var_name: str):
+    def _index_of(self, var_name: Optional[str]) -> QModelIndex:
+        """In the list, unfiltered. None is the page of the file."""
+        if var_name is None:
+            return self._tree_model.index(0, 0)
         for group_row in range(self._tree_model.rowCount()):
             group_idx = self._tree_model.index(group_row, 0)
             for var_row in range(self._tree_model.rowCount(group_idx)):
                 var_idx = self._tree_model.index(var_row, 0, group_idx)
-                node = var_idx.internalPointer()
-                if node and node.name == var_name:
-                    if not self._proxy_model.mapFromSource(var_idx).isValid():
-                        self._search.clear()
-                    self._tree_view.setCurrentIndex(self._proxy_model.mapFromSource(var_idx))
-                    return
+                if var_idx.internalPointer().name == var_name:
+                    return var_idx
+        return QModelIndex()
+
+    def select_variable(self, var_name: str):
+        index = self._index_of(var_name)
+        if not index.isValid():
+            return
+        if not self._proxy_model.mapFromSource(index).isValid():
+            self._search.clear()
+        self._tree_view.setCurrentIndex(self._proxy_model.mapFromSource(index))
 
     def _render(self, panel, info: VariableInfo, frame_to_data: bool):
         from SciQLop.core.plot_hints import apply_plot_hints
@@ -1101,7 +1130,7 @@ class CdfFileView(QWidget):
         infos = {
             name: info
             for name, info in self._tree_model.variable_infos().items()
-            if info.var_type.lower() == "data"
+            if info.var_type.lower() == "data" or info.cdf_type in TIME_TYPES
         }
         if not infos:
             return
@@ -1111,12 +1140,12 @@ class CdfFileView(QWidget):
         self._analysis_worker.sparkline_ready.connect(self._on_sparkline_result)
         _run_analysis(self._analysis_worker)
 
-    def _on_quality_result(self, var_name: str, report: QualityReport):
+    def _on_quality_result(self, var_name: str, report: QualityReport | TimeReport):
         self._quality_reports[var_name] = report
         if var_name == self._inspector.current_variable:
             self._inspector.update_quality(report)
         if hasattr(self, "_delegate"):
-            self._delegate.set_quality(var_name, report.valid_percentage)
+            self._delegate.set_badge(var_name, badge_of(report))
             self._tree_view.viewport().update()
 
     def _on_sparkline_result(self, var_name: str, samples: list):

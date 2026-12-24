@@ -87,3 +87,17 @@ def test_a_rename_needs_the_same_type_shape_and_nrv():
     a = _doc({"B": (np.ones(3), ATTRS)})
     b = _doc({"B_GSM": (np.ones((3, 3)), ATTRS)})
     assert sorted(v.status for v in diff_documents(a, b).variables) == ["added", "removed"]
+
+
+def test_changed_values_make_a_variable_changed():
+    from cdf_workbench.compare_values import ValuesDiff
+    import numpy as np
+    import pycdfpp
+    from cdf_workbench.document import from_cdf
+    cdf = pycdfpp.CDF()
+    cdf.add_variable("B", np.ones(3))
+    doc = from_cdf(cdf)
+    assert diff_documents(doc, doc).variables[0].status == "same"
+    values = {"B": ValuesDiff("1 of 3 records differ", False, "1.0", "2.0")}
+    assert diff_documents(doc, doc, values).variables[0].status == "changed"
+    assert diff_documents(doc, doc, {"B": ValuesDiff("identical", True)}).variables[0].status == "same"

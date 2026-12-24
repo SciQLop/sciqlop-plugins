@@ -76,3 +76,7 @@ def test_a_rule_that_crashes_does_not_hide_the_others(tmp_path, monkeypatch):
     unchecked = [i for i in report.issues if i.rule == "ISTP-GA-021"]
     assert [(i.severity, i.target) for i in unchecked] == [("INFO", "")] and "bad pattern" in unchecked[0].message
     assert report.error_count > 0
+
+
+def test_a_problem_explains_its_rule(istp_report):
+    assert all(issue.description and issue.url.startswith("https://") for issue in istp_report.issues)

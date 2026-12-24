@@ -4,7 +4,6 @@ import os
 from collections import Counter
 from typing import Optional
 
-import numpy as np
 import pycdfpp
 from PySide6.QtCore import QLocale
 
@@ -12,11 +11,10 @@ from .document import Document
 from .edits import TIME_TYPES, datetimes
 from .memory import READ_AT_ONCE_BYTES, decoded_nbytes, format_bytes
 from .presentation import compression_name
+from .quality import plausible
 from .recent import without_secrets
 
 _KINDS = ("data", "support_data", "metadata")
-# A missing time is stored as year 0, 1707 or 9999, according to its type.
-_PLAUSIBLE_TIMES = np.datetime64("1950-01-01"), np.datetime64("2100-01-01")
 
 
 def _attribute_text(var, name: str) -> str:
@@ -38,7 +36,7 @@ def _time_covered(doc: Document) -> str:
     if size > READ_AT_ONCE_BYTES:
         return f"Select {name} to read it ({format_bytes(size)})"
     times = datetimes(doc[name].values)
-    times = times[(times > _PLAUSIBLE_TIMES[0]) & (times < _PLAUSIBLE_TIMES[1])]
+    times = times[plausible(times)]
     if not times.size:
         return ""
     first, last = (t.astype("datetime64[ms]") for t in (times.min(), times.max()))

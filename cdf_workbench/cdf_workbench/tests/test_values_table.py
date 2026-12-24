@@ -152,3 +152,78 @@ def test_a_long_table_shows_quickly(table):
     table.show_model(ValuesModel(np.random.rand(5000, 32)))
 
     assert time.monotonic() - start < 0.5
+
+
+def _shown(model, row=0, column=0):
+    return model.data(model.index(row, column))
+
+
+def test_flags_can_be_read_in_hexadecimal_and_binary():
+    model = ValuesModel(np.array([[5, 255]], dtype=np.uint8).repeat(2, axis=0))
+    model.set_notation("Hexadecimal")
+    assert _shown(model) == "0x05" and _shown(model, 0, 1) == "0xFF"
+    model.set_notation("Binary")
+    assert _shown(model) == "00000101" and model.text_of(0, 0, 0, 1) == "00000101\t11111111"
+    model.set_notation("Decimal")
+    assert _shown(model) == "5"
+
+
+def test_a_negative_number_shows_the_bits_the_file_holds():
+    model = ValuesModel(np.array([-1, -127], dtype=np.int16))
+    model.set_notation("Hexadecimal")
+    assert _shown(model) == "0xFFFF" and _shown(model, 1) == "0xFF81"
+
+
+def test_the_notation_is_offered_for_integers_only_and_kept(qtbot):
+    table = ValuesTable()
+    qtbot.addWidget(table)
+    table.show_model(ValuesModel(np.arange(3)))
+    assert not table.notation.isHidden()
+    table.notation.setCurrentText("Binary")
+    assert _shown(table.view.model(), 1).endswith("01")
+    table.show_model(ValuesModel(np.arange(3.0)))
+    assert table.notation.isHidden() and _shown(table.view.model(), 1) == "1.0"
+    table.show_model(ValuesModel(np.arange(3)))
+    assert _shown(table.view.model(), 2).endswith("10")
+
+
+MINUTES = np.datetime64("2020-01-01T10:00:00", "ns") + np.arange(5) * np.timedelta64(60, "s")
+
+
+@pytest.mark.parametrize("text, row", [("3", 3), ("2020-01-01T10:02:00", 2), ("2020-01-01 10:01:30", 2),
+                                       ("10:03", 3), ("9:59:30", 0), ("2019-01-01", 0)])
+def test_going_to_a_record_or_a_time(text, row):
+    assert ValuesModel(np.arange(5.0), MINUTES).record_at(text) == row
+
+
+@pytest.mark.parametrize("text, problem", [("5", "The last record is 4"), ("-1", "is neither"), ("abc", "is neither"),
+                                           ("2021-01-01", "The last time is 2020-01-01T10:04:00")])
+def test_a_place_that_does_not_exist_is_explained(text, problem):
+    with pytest.raises(ValueError, match=problem):
+        ValuesModel(np.arange(5.0), MINUTES).record_at(text)
+
+
+def test_go_to_selects_the_record(qtbot):
+    table = ValuesTable()
+    qtbot.addWidget(table)
+    table.show_model(ValuesModel(np.arange(5.0), MINUTES))
+    table.go_to.setText("10:03")
+    table.go_to.returnPressed.emit()
+    assert table.view.currentIndex().row() == 3
+    table.go_to.setText("99")
+    table.go_to.returnPressed.emit()
+    assert "last record is 4" in table.summary.text() and table.view.currentIndex().row() == 3
+
+
+def test_problems_of_times_are_marked_and_reached(qtbot):
+    from cdf_workbench.quality import analyze_times
+    times = MINUTES.copy()
+    times[3] = times[2]
+    table = ValuesTable()
+    qtbot.addWidget(table)
+    table.show_model(ValuesModel(times, times, time_report=analyze_times(times)))
+    model = table.view.model()
+    assert "1 repeated" in table.summary.text()
+    table.next_button.click()
+    assert table.view.currentIndex().row() == 3
+    assert model.data(model.index(3, 0), Qt.ToolTipRole) == "Repeated: 0 s after the previous record"

@@ -1,6 +1,6 @@
 """C1: structural comparison of two documents: variables (type, per-record shape, NRV,
-compression, attributes) and global attributes. Values are not compared: that would read
-every value of both files. Port of the CDFpp explorer's cdf-diff (411e53b…9955bf4, f3f9a4d,
+compression, attributes) and global attributes. Values are compared apart (compare_values.py),
+when asked: it reads every value of both files. Port of the CDFpp explorer's cdf-diff (411e53b…9955bf4, f3f9a4d,
 d7bf3b3)."""
 from __future__ import annotations
 import html
@@ -8,8 +8,9 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
-from typing import Literal
+from typing import Literal, Mapping, Optional
 
+from .compare_values import ValuesDiff
 from .document import Document, GlobalAttribute, Variable
 from .edits import format_value
 
@@ -34,6 +35,7 @@ class VariableDiff:
     old_name: str = ""
     properties: tuple[tuple[str, str, str], ...] = ()  # (property, old, new) that differ
     attributes: tuple[AttributeDiff, ...] = ()
+    values: Optional[ValuesDiff] = None  # None: not compared
 
 
 @dataclass(frozen=True)
@@ -73,13 +75,14 @@ def _diff_mappings(old: dict[str, str], new: dict[str, str]) -> tuple[AttributeD
     return tuple(one(n) for n in names)
 
 
-def _compare(name: str, old: Variable, new: Variable, old_name: str = "") -> VariableDiff:
+def _compare(name: str, old: Variable, new: Variable, values: Optional[ValuesDiff], old_name: str = "") -> VariableDiff:
     po, pn = _properties(old), _properties(new)
     properties = tuple((k, po[k], pn[k]) for k in po if po[k] != pn[k])
     attributes = _diff_mappings(_attribute_texts(old), _attribute_texts(new))
-    changed = bool(properties) or any(a.status != "same" for a in attributes)
+    changed = (bool(properties) or any(a.status != "same" for a in attributes)
+               or (values is not None and not values.same))
     status = "renamed" if old_name else ("changed" if changed else "same")
-    return VariableDiff(name, status, old_name, properties, attributes)
+    return VariableDiff(name, status, old_name, properties, attributes, values)
 
 
 def _features(var: Variable) -> set:
@@ -115,7 +118,8 @@ def _renames(old: Document, new: Document, removed: list[str], added: list[str])
     return renames
 
 
-def diff_documents(old: Document, new: Document) -> DocumentDiff:
+def diff_documents(old: Document, new: Document, values: Mapping[str, ValuesDiff] = {}) -> DocumentDiff:
+    """`values`: what compare_all found, by name in `old`."""
     removed = [n for n in old.keys() if n not in new]
     added = [n for n in new.keys() if n not in old]
     renames = _renames(old, new, removed, added)
@@ -123,10 +127,10 @@ def diff_documents(old: Document, new: Document) -> DocumentDiff:
 
     def entry(name: str) -> VariableDiff:
         if name in renamed_from:
-            return _compare(renamed_from[name], old[name], new[renamed_from[name]], old_name=name)
+            return _compare(renamed_from[name], old[name], new[renamed_from[name]], values.get(name), old_name=name)
         if name not in new:
             return VariableDiff(name, "removed", attributes=_diff_mappings(_attribute_texts(old[name]), {}))
-        return _compare(name, old[name], new[name])
+        return _compare(name, old[name], new[name], values.get(name))
 
     variables = [entry(n) for n in old.keys()]
     variables += [VariableDiff(n, "added", attributes=_diff_mappings({}, _attribute_texts(new[n])))

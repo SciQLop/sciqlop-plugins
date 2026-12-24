@@ -139,3 +139,73 @@ def test_copy_a_variable_only_in_the_reference(qtbot):
 def test_summary_counts():
     diff = diff_documents(_doc("nT", extra="gone"), _doc("pT", renamed=True))
     assert summary_text(diff) == "Variables: 1 changed, 1 renamed, 1 removed, 1 identical · global attributes changed: 0"
+
+
+def _with_b(values, units="nT"):
+    cdf = pycdfpp.CDF()
+    cdf.add_variable("B", values=np.asarray(values, dtype=float))
+    cdf["B"].add_attribute("UNITS", units)
+    return from_cdf(cdf)
+
+
+@pytest.fixture
+def other_values(qtbot):
+    session = DocumentSession(_with_b([1, 2, 3]))
+    view = CompareView(session, _with_b([1, 2, 4]), ("a.cdf", "b.cdf"))
+    qtbot.addWidget(view)
+    return session, view
+
+
+def test_values_are_compared_when_asked(other_values, qtbot):
+    session, view = other_values
+    assert view.rows() == [] and "values not compared" in view._summary.text()
+
+    view.compare_values_button.click()
+    qtbot.waitUntil(lambda: _row(view, "values") is not None)
+
+    row = _row(view, "values")
+    assert row.note == "1 of 3 records differ" and (row.old, row.new) == ("3.0 at record 2", "4.0 at record 2")
+    assert "values not compared" not in view._summary.text()
+
+
+def test_editing_an_attribute_keeps_the_comparison_of_values(other_values, qtbot):
+    session, view = other_values
+    view.compare_values_button.click()
+    qtbot.waitUntil(lambda: _row(view, "values") is not None)
+    session.apply(lambda d: set_variable_attribute(d, "B", "UNITS", "UNITS", Attribute("pT", pycdfpp.DataType.CDF_CHAR)))
+    assert _row(view, "values") is not None and _row(view, "UNITS") is not None
+
+
+def test_editing_values_forgets_their_comparison(other_values, qtbot):
+    from cdf_workbench.edits import set_variable_values
+    session, view = other_values
+    view.compare_values_button.click()
+    qtbot.waitUntil(lambda: _row(view, "values") is not None)
+    session.apply(lambda d: set_variable_values(d, "B", np.array([1.0, 2.0, 4.0])))
+    assert _row(view, "values") is None and "values not compared" in view._summary.text()
+
+
+def _daily(values):
+    cdf = pycdfpp.CDF()
+    cdf.add_variable("Epoch", np.datetime64("2020-01-01", "ns") + np.arange(len(values)) * np.timedelta64(1, "s"),
+                     pycdfpp.DataType.CDF_TIME_TT2000)
+    for name, column in (("B", values), ("V", np.ones(len(values)))):
+        cdf.add_variable(name, np.asarray(column, dtype=float), attributes={"DEPEND_0": "Epoch"})
+    return from_cdf(cdf)
+
+
+def test_missing_records_are_not_changed_values(qtbot):
+    view = CompareView(DocumentSession(_daily([1, 2, 3])), _daily([1, 5]), ("a.cdf", "b.cdf"))
+    qtbot.addWidget(view)
+    view.compare_values_button.click()
+    qtbot.waitUntil(lambda: "values changed" in view._summary.text())
+    assert "values changed in B · 2 others have other records" in view._summary.text()
+    only_records = next(r for r in view.rows() if r.name == "V").children[0]
+    assert only_records.old == "the 2 common records are identical, 1 only in the first file"
+
+
+def test_identical_values_are_said(qtbot):
+    view = CompareView(DocumentSession(_with_b([1, 2])), _with_b([1, 2]), ("a.cdf", "b.cdf"))
+    qtbot.addWidget(view)
+    view.compare_values_button.click()
+    qtbot.waitUntil(lambda: "all values identical" in view._summary.text())

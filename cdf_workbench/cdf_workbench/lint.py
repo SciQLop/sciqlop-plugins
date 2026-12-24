@@ -7,7 +7,7 @@ though SciQLop loads plugins by file path. Keep it that way.
 from __future__ import annotations
 import json
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Iterator, Optional
 
 
@@ -17,6 +17,8 @@ class LintIssue:
     message: str
     rule: str
     target: str  # variable name or "" for file-level
+    description: str = ""  # what the rule asks for
+    url: str = ""  # the page about it
 
 
 @dataclass
@@ -56,9 +58,15 @@ def run_lint(source: str | bytes) -> LintReport | None:
 
     var_names = set(file_model.variables.keys())
     try:
-        return LintReport(list(_issues(suite.run(file_model), "", var_names)))
+        issues = list(_issues(suite.run(file_model), "", var_names))
     except Exception:
-        return LintReport([issue for rule in suite.rules for issue in _issues_of_rule(suite, rule, file_model, var_names)])
+        issues = [issue for rule in suite.rules for issue in _issues_of_rule(suite, rule, file_model, var_names)]
+    rules = {rule.reference: rule for rule in suite.rules}
+    return LintReport([_explained(issue, rules.get(issue.rule)) for issue in issues])
+
+
+def _explained(issue: LintIssue, rule) -> LintIssue:
+    return issue if rule is None else replace(issue, description=rule.description or "", url=str(rule.url or ""))
 
 
 def _issues_of_rule(suite, rule, file_model, var_names: set[str]) -> list[LintIssue]:

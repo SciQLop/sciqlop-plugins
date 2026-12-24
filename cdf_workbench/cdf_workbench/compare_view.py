@@ -1,16 +1,18 @@
 """C1: a tab comparing the target tab's document (A) with a reference (B), and copying from B into A."""
 from __future__ import annotations
 from html import escape
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QTextDocument, QTextOption
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QSplitter,
-    QStyle, QStyledItemDelegate, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QStyle, QStyledItemDelegate, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .presentation import tooltip
+from .background import LatestOnly
+from .compare_values import ValuesDiff, compare_all
 from .compare_rows import Row, build_rows, copy_edit, short_titles
 from .diff import DocumentDiff, diff_documents, similar_text, word_diff
 from .document import Document, DocumentSession
@@ -26,6 +28,7 @@ _WORD_INS = "rgba(76, 175, 80, 0.45)"
 _CELL_TINT = {"removed": QColor(233, 69, 96, 40), "added": QColor(76, 175, 80, 40)}
 _SUMMARY_ORDER = ("changed", "renamed", "added", "removed", "same")
 _SUMMARY_WORD = {"same": "identical"}
+_NAMED = 3
 
 
 def summary_text(diff: DocumentDiff) -> str:
@@ -33,6 +36,16 @@ def summary_text(diff: DocumentDiff) -> str:
     changed_globals = sum(1 for a in diff.attributes if a.status != "same")
     parts = [f"{counts[s]} {_SUMMARY_WORD.get(s, s)}" for s in _SUMMARY_ORDER if counts.get(s)]
     return f"Variables: {', '.join(parts) or 'none'} · global attributes changed: {changed_globals}"
+
+
+def values_state(found: dict[str, ValuesDiff]) -> str:
+    """Missing records are told apart: a day cut short is not a change of what was measured."""
+    changed = [name for name, diff in found.items() if not diff.same and not diff.records_only]
+    others = sum(diff.records_only for diff in found.values())
+    named = ", ".join(changed[:_NAMED]) + (f" and {len(changed) - _NAMED} more" if len(changed) > _NAMED else "")
+    parts = [f"values changed in {named}" if changed else "no value changed",
+             f"{others} {'others ' if changed else ''}have other records" if others else ""]
+    return " · ".join(part for part in parts if part) if changed or others else "all values identical"
 
 
 def _marked_html(marked: str) -> str:
@@ -63,7 +76,7 @@ def detail_html(row: Row, titles: tuple[str, str]) -> str:
     """The selected row in full, values wrapped, for the pane under the tree."""
     old, new = (v.replace("\n", "<br>") for v in _values_html(row))
     status = f"<span style='color: {_STATUS_COLOR[row.status]};'>{row.status}</span>"
-    return (f"<p><b>{escape(row.name)}</b> &nbsp; {status}</p>"
+    return (f"<p><b>{escape(row.name)}</b> &nbsp; {status} &nbsp; {escape(row.note)}</p>"
             f"<table width='100%' cellspacing='0' cellpadding='4'><tr>"
             f"<th align='left' width='50%'>{escape(titles[0])}</th><th align='left'>{escape(titles[1])}</th></tr>"
             f"<tr><td valign='top'>{old}</td><td valign='top'>{new}</td></tr></table>")
@@ -164,6 +177,10 @@ class CompareView(QWidget):
         self._titles = short_titles(*titles)
         self._expanded: dict[str, bool] = {}
         self._rows: list[Row] = []
+        # name in A -> how its values were read (editing them replaces that), and what was found
+        self._values: dict[str, tuple[Callable, ValuesDiff]] = {}
+        self._reader = LatestOnly(self)
+        self._closed = False
 
         self._summary = QLabel()
         self._filter = QLineEdit()
@@ -174,6 +191,9 @@ class CompareView(QWidget):
         self._hide_same = QCheckBox("Hide identical")
         self._hide_same.setChecked(True)
         self._hide_same.toggled.connect(self._render)
+        self.compare_values_button = QPushButton("Compare values")
+        self.compare_values_button.setToolTip("Read both files whole, and find the records that differ")
+        self.compare_values_button.clicked.connect(self._compare_values)
         self._message = QLabel()
         self._message.setStyleSheet("color: #e94560;")
         self._message.hide()
@@ -189,6 +209,7 @@ class CompareView(QWidget):
 
         bar = QHBoxLayout()
         bar.addWidget(self._summary, 1)
+        bar.addWidget(self.compare_values_button)
         bar.addWidget(self._filter)
         bar.addWidget(self._hide_same)
         layout = QVBoxLayout(self)
@@ -233,8 +254,8 @@ class CompareView(QWidget):
     def _render(self, *_):
         current = self._tree.currentItem()
         current_key = current.data(NAME, _ROW).key if current is not None else None
-        self._diff = diff_documents(self._target.document, self._reference)
-        self._summary.setText(summary_text(self._diff))
+        self._diff = diff_documents(self._target.document, self._reference, self._known_values())
+        self._show_values_state()
         self._rows = build_rows(self._diff, self._hide_same.isChecked(), self._filter.text())
         scroll = self._tree.verticalScrollBar().value()
         self._tree.clear()
@@ -244,10 +265,45 @@ class CompareView(QWidget):
         if self._tree.currentItem() is None:
             self._detail.clear()
 
+    def _pairs(self) -> dict[str, str]:
+        """Name in A -> name in B, of the variables both files have."""
+        return {v.old_name or v.name: v.name for v in self._diff.variables if v.status not in ("added", "removed")}
+
+    def _known_values(self) -> dict[str, ValuesDiff]:
+        """Without those of values edited since."""
+        document = self._target.document
+        return {name: diff for name, (old, diff) in self._values.items()
+                if name in document and document[name].load_values is old}
+
+    def _show_values_state(self):
+        known = self._known_values()
+        missing = [name for name in self._pairs() if name not in known]
+        state = "values not compared" if missing else values_state(known)
+        self._summary.setText(f"{summary_text(self._diff)} · {state}")
+        self.compare_values_button.setEnabled(bool(missing))
+
+    def _compare_values(self):
+        document, reference, names = self._target.document, self._reference, self._pairs()
+
+        def deliver(results, _error):  # compare_all reports errors per variable
+            self.compare_values_button.setText("Compare values")
+            self._values = {name: (document[name].load_values, diff) for name, diff in (results or {}).items()}
+            self._render()
+
+        self._reader.run(lambda: compare_all(document, reference, names, cancelled=lambda: self._closed), deliver)
+        self.compare_values_button.setText("Comparing…")
+        self.compare_values_button.setEnabled(False)
+
+    def release(self):
+        """A comparison of values still running stops after its current variable."""
+        self._closed = True
+        self._reader.cancel()
+
     def _add_item(self, parent: QTreeWidgetItem, row: Row, current_key: Optional[str]):
         item = QTreeWidgetItem(parent)
         for column in (NAME, OLD, GUTTER, NEW):
             item.setData(column, _ROW, row)
+        item.setToolTip(NAME, tooltip(row.note))
         item.setToolTip(OLD, tooltip(row.old[:2000]))
         item.setToolTip(NEW, tooltip(row.new[:2000]))
         if row.copy is not None:
@@ -265,7 +321,7 @@ class CompareView(QWidget):
 
     def _show_detail(self, item: Optional[QTreeWidgetItem], _previous=None):
         row = item.data(NAME, _ROW) if item is not None else None
-        if row is None or not (row.old or row.new):
+        if row is None or _is_group(row):
             self._detail.clear()
             return
         self._detail.setHtml(detail_html(row, self._full_titles))

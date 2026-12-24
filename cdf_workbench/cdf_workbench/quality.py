@@ -92,3 +92,32 @@ def _count_epoch_gaps(epochs: np.ndarray) -> int:
         return 0
     # A gap is any interval > 3x the median cadence
     return int(np.sum(diffs > 3 * median_diff))
+
+
+# A missing time is stored as year 0, 1707 or 9999, according to its type.
+_PLAUSIBLE_TIMES = np.datetime64("1950-01-01"), np.datetime64("2100-01-01")
+
+
+def plausible(times: np.ndarray) -> np.ndarray:
+    return (times > _PLAUSIBLE_TIMES[0]) & (times < _PLAUSIBLE_TIMES[1])
+
+
+@dataclass(frozen=True)
+class TimeReport:
+    total: int
+    step: Optional[float]  # seconds between most records; None with less than two times
+    problems: dict[str, np.ndarray]  # "missing", "gap", "repeated", "backwards" -> records
+
+
+def analyze_times(times: np.ndarray) -> TimeReport:
+    """A gap is a step over 3 times the usual one, as in analyze_quality."""
+    ok = plausible(times)
+    records = np.flatnonzero(ok)
+    steps = np.diff(times[ok].astype("datetime64[ns]").astype(np.int64))
+    usual = float(np.median(steps)) if steps.size else None
+    found = {"missing": np.flatnonzero(~ok),
+             "gap": records[1:][steps > 3 * usual] if usual and steps.size > 1 else np.array([], dtype=int),
+             "repeated": records[1:][steps == 0],
+             "backwards": records[1:][steps < 0]}
+    return TimeReport(len(times), None if usual is None else usual / 1e9,
+                      {name: where for name, where in found.items() if where.size})

@@ -1,15 +1,17 @@
 from __future__ import annotations
 from html import escape
-from PySide6.QtCore import Signal, Qt
-from PySide6.QtGui import QColor, QGuiApplication
+from itertools import groupby
+from PySide6.QtCore import QUrl, Signal, Qt
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
     QPushButton, QScrollArea, QMenu, QToolButton,
     QTreeWidget, QTreeWidgetItem,
 )
 from .edits import format_value
+from .memory import format_bytes
 from .tree_model import VariableInfo
-from .quality import QualityReport
+from .quality import QualityReport, TimeReport
 from .lint import LintReport, LintIssue
 from .presentation import compression_name, count_of, quality_summary, tooltip
 
@@ -17,6 +19,7 @@ from .presentation import compression_name, count_of, quality_summary, tooltip
 # Room for a menu tool button's padding and arrow beside its text.
 _MENU_BUTTON_EXTRA_WIDTH = 48
 _USERS_SHOWN = 5
+_ISSUE = Qt.UserRole + 1
 _SEVERITIES = {"ERROR": ("Error", "#e94560"), "WARNING": ("Warning", "#d18a1f"), "INFO": ("Info", "#888888")}
 
 
@@ -27,8 +30,22 @@ def _wrapping(label: QLabel) -> QLabel:
     return label
 
 
+def _storage_facts(info: VariableInfo) -> dict[str, str]:
+    """Only what is not usual."""
+    facts = {"Size": f"{format_bytes(info.size)} in memory" if info.size else "",
+             "Records": "one for the whole file (NRV)" if info.is_nrv else "",
+             "Padding": "" if info.pad_value is None else format_value(info.pad_value),
+             "Left out": f"{count_of(info.records_left_out, 'record')}, filled when reading"
+                         if info.records_left_out else ""}
+    return {name: text for name, text in facts.items() if text}
+
+
 def _links(names: list[str]) -> str:
     return ", ".join(f'<a href="{escape(name)}">{escape(name)}</a>' for name in names)
+
+
+def _with_children(item: QTreeWidgetItem) -> str:
+    return "\n".join([item.text(0), *(f"  {item.child(i).text(0)}" for i in range(item.childCount()))])
 
 
 class _AttributeLabel(QLabel):
@@ -125,9 +142,10 @@ class CdfInspectorWidget(QWidget):
 
         self._lint_tree = QTreeWidget()
         self._lint_tree.setHeaderHidden(True)
-        self._lint_tree.setRootIsDecorated(False)
         self._lint_tree.setVisible(False)
         self._lint_tree.itemClicked.connect(self._on_issue_clicked)
+        self._lint_tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self._lint_tree.customContextMenuRequested.connect(self._show_issue_menu)
         layout.addWidget(self._lint_tree, stretch=1)
 
         self._current_var = None
@@ -163,6 +181,7 @@ class CdfInspectorWidget(QWidget):
     def _populate_attributes(self, info: VariableInfo):
         rows = [self._fact("Shape", str(info.shape)), self._fact("Type", str(info.cdf_type).rpartition(".")[2]),
                 self._fact("Compression", compression_name(info.compression))]
+        rows += [self._fact(name, text) for name, text in _storage_facts(info).items()]
         if self.used_by:
             rows.append((QLabel("Used by:"), self._users_label()))
         self._show_rows(rows + self._attribute_rows(info.all_attributes))
@@ -193,7 +212,7 @@ class CdfInspectorWidget(QWidget):
 
     def _attribute_rows(self, attributes: dict[str, list]) -> list[tuple[QWidget, QWidget]]:
         return [(self._editable(_AttributeLabel(f"{key}:"), key),
-                 self._editable(self._value_label(key, ", ".join(format_value(v) for v in values)), key))
+                 self._editable(self._value_label(key, "\n".join(format_value(v) for v in values)), key))
                 for key, values in attributes.items()]
 
     def _value_label(self, key: str, text: str) -> _AttributeLabel:
@@ -212,7 +231,7 @@ class CdfInspectorWidget(QWidget):
 
     _QUALITY_COLORS = {"ok": "#3aa76d", "warning": "#d18a1f", "error": "#e94560"}
 
-    def update_quality(self, report: QualityReport):
+    def update_quality(self, report: QualityReport | TimeReport):
         text, level = quality_summary(report)
         self._quality_line.setText(text)
         self._quality_line.setProperty("level", level)
@@ -266,7 +285,9 @@ class CdfInspectorWidget(QWidget):
         self._lint_toggle.setVisible(bool(issues) or (self._lint_done and not self._current_var))
         self._lint_tree.setVisible(is_open)
         self._lint_tree.clear()
-        self._lint_tree.addTopLevelItems([self._issue_item(issue) for issue in issues])
+        items = self._items_by_rule(issues) if self._current_var is None else [self._issue_item(i) for i in issues]
+        self._lint_tree.setRootIsDecorated(any(item.childCount() for item in items))
+        self._lint_tree.addTopLevelItems(items)
 
     def _lint_title(self, issues: list[LintIssue]) -> str:
         if self._lint_report is None:
@@ -278,6 +299,38 @@ class CdfInspectorWidget(QWidget):
         arrow = "▼" if self._lint_toggle.isChecked() else "▶"
         return f"{arrow} ISTP: " + ", ".join(count_of(number, noun) for number, noun in counts if number)
 
+    def _items_by_rule(self, issues: list[LintIssue]) -> list[QTreeWidgetItem]:
+        """`issues`, sorted by severity, with one line for a problem many variables share."""
+        rules = list(dict.fromkeys((issue.severity, issue.rule) for issue in issues))
+        together = sorted(issues, key=lambda issue: rules.index((issue.severity, issue.rule)))
+        groups = (list(group) for _, group in groupby(together, key=lambda issue: (issue.severity, issue.rule)))
+        return [self._issue_item(group[0]) if len(group) == 1 else self._rule_item(group) for group in groups]
+
+    def _rule_item(self, issues: list[LintIssue]) -> QTreeWidgetItem:
+        severity, color = _SEVERITIES[issues[0].severity]
+        item = QTreeWidgetItem([f"{severity} · {issues[0].description or issues[0].rule} ({len(issues)})"])
+        item.setForeground(0, QColor(color))
+        item.setToolTip(0, issues[0].rule)
+        item.setData(0, _ISSUE, issues[0])
+        for issue in issues:
+            child = QTreeWidgetItem([f"{issue.target}: {issue.message}" if issue.target else issue.message])
+            child.setToolTip(0, tooltip(f"{issue.message}\n{issue.rule}"))
+            child.setData(0, Qt.UserRole, issue.target)
+            child.setData(0, _ISSUE, issue)
+            item.addChild(child)
+        return item
+
+    def _issue_menu(self, item: QTreeWidgetItem) -> QMenu:
+        menu, url = QMenu(self), item.data(0, _ISSUE).url
+        menu.addAction("Copy", lambda: QGuiApplication.clipboard().setText(_with_children(item)))
+        if url.startswith("https://"):
+            menu.addAction("Read about this rule", lambda: QDesktopServices.openUrl(QUrl(url)))
+        return menu
+
+    def _show_issue_menu(self, pos):
+        if (item := self._lint_tree.itemAt(pos)) is not None:
+            self._issue_menu(item).exec(self._lint_tree.viewport().mapToGlobal(pos))
+
     def _issue_item(self, issue: LintIssue) -> QTreeWidgetItem:
         severity, color = _SEVERITIES[issue.severity]
         where = f"{issue.target}: " if issue.target and not self._current_var else ""
@@ -285,12 +338,15 @@ class CdfInspectorWidget(QWidget):
         item.setForeground(0, QColor(color))
         item.setToolTip(0, tooltip(f"{issue.message}\n{issue.rule}"))
         item.setData(0, Qt.UserRole, issue.target)
+        item.setData(0, _ISSUE, issue)
         return item
 
     def _on_issue_clicked(self, item: QTreeWidgetItem, _column: int):
         target = item.data(0, Qt.UserRole)
         if target and target != self._current_var:
             self.dependency_clicked.emit(target)
+        elif item.childCount():
+            item.setExpanded(not item.isExpanded())
 
     def show_global_attributes(self, attrs: dict, facts: dict[str, str] | None = None):
         self._current_var, self.links, self.used_by = None, {}, []

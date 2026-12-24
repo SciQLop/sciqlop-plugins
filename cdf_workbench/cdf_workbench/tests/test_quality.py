@@ -107,3 +107,35 @@ def test_nan_is_missing_whatever_the_fillval():
     report = analyze_quality(np.array([1.0, np.nan, -1e31, 4.0]), fill_value=-1e31, valid_min=0.0)
 
     assert report.fill_percentage == 50.0 and report.out_of_range_percentage == 0.0
+
+
+T0 = np.datetime64("2020-01-01T00:00:00", "ns")
+
+
+def _times(*seconds):
+    return T0 + (np.array(seconds) * 1e9).astype("timedelta64[ns]")
+
+
+def test_a_regular_time_has_no_problem():
+    from cdf_workbench.quality import analyze_times
+    report = analyze_times(_times(0, 2, 4, 6))
+    assert (report.total, report.step, report.problems) == (4, 2.0, {})
+
+
+def test_gaps_repeated_and_backward_times_are_found_where_they_are():
+    from cdf_workbench.quality import analyze_times
+    report = analyze_times(_times(0, 1, 2, 2, 3, 20, 21, 19, 22))
+    assert {k: list(v) for k, v in report.problems.items()} == {"gap": [5], "repeated": [3], "backwards": [7]}
+
+
+@pytest.mark.parametrize("filler", ["0000-01-01", "1707-09-22", "9999-12-31", "NaT"])
+def test_a_missing_time_is_not_a_jump(filler):
+    from cdf_workbench.quality import analyze_times
+    times = _times(0, 1, 2, 3, 4).astype("datetime64[ms]")
+    times[2] = np.datetime64(filler)
+    assert {k: list(v) for k, v in analyze_times(times).problems.items()} == {"missing": [2]}
+
+
+def test_no_time_or_a_single_one():
+    from cdf_workbench.quality import analyze_times
+    assert analyze_times(_times()).problems == {} and analyze_times(_times(1)).step is None

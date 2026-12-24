@@ -1154,3 +1154,42 @@ def test_the_end_of_a_lint_process_does_not_crash(tmp_path):
     result = subprocess.run([sys.executable, "-c", _MANY_LINTS, plugin_dir], capture_output=True, text=True,
                             timeout=60, env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
     assert result.returncode == 0 and "survived" in result.stdout, result.stderr[:2000]
+
+
+def test_a_time_going_backwards_is_told(qtbot):
+    import numpy as np
+    from cdf_workbench.document import DocumentSession, from_cdf
+    from cdf_workbench.file_view import CdfFileView
+    cdf = pycdfpp.CDF()
+    seconds = np.array([0, 1, 2, 3, 2, 4, 5])
+    cdf.add_variable("Epoch", np.datetime64("2020-01-01", "ns") + seconds * np.timedelta64(1, "s"),
+                     pycdfpp.DataType.CDF_TIME_TT2000, attributes={"VAR_TYPE": "support_data"})
+    view = CdfFileView(DocumentSession(from_cdf(cdf)))
+    qtbot.addWidget(view)
+    view.select_variable("Epoch")
+    qtbot.waitUntil(lambda: "1 backwards" in view._inspector._quality_line.text())
+    assert view._delegate.badge("Epoch") == ("time", "error")
+    view._pages.setCurrentWidget(view._values)
+    assert "1 backwards" in view._values.summary.text()
+
+
+def test_a_filter_hiding_the_selected_variable_reads_no_other(qtbot, monkeypatch):
+    import numpy as np
+    from cdf_workbench.document import DocumentSession, from_cdf
+    from cdf_workbench.file_view import CdfFileView
+    cdf = pycdfpp.CDF()
+    for name in ("alpha", "beta", "gamma"):
+        cdf.add_variable(name, np.arange(5.0), attributes={"VAR_TYPE": "data"})
+    view = CdfFileView(DocumentSession(from_cdf(cdf)))
+    qtbot.addWidget(view)
+    view.select_variable("beta")
+    read = []
+    monkeypatch.setattr(view, "_show_page", lambda *a: read.append(view._inspector.current_variable))
+
+    view._search.setText("gam")
+    assert view._inspector.current_variable == "beta" and read == []
+    view._search.setText("a")
+    assert view._tree_view.currentIndex().data() == "beta" and read == []
+    view._search.setText("gam")
+    view._tree_view.setCurrentIndex(view._proxy_model.index(0, 0, view._proxy_model.index(0, 0)))
+    assert read == ["gamma"]
