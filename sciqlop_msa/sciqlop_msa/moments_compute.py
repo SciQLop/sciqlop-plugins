@@ -79,7 +79,8 @@ _cached_fit_day = None
 # Bump when DayFits changes shape: cached entries live 30 days and an old pickle
 # would come back without the new fields.
 # 3: alphas are fitted on kinetic energy (q*E), version 2 entries hold T/q, n/q^1.5.
-_FIT_CACHE_VERSION = 3
+# 4: records are in time order with their exact time; no fit with as many parameters as points.
+_FIT_CACHE_VERSION = 4
 
 
 def _make_cached_fit_day():

@@ -148,7 +148,7 @@ def test_alpha_moments_are_recovered_from_their_kinetic_energy():
 
 
 def _low_flux_day_spectra():
-    """A real-looking plasma whose flux stays under the original 10^5 floor (under 100 counts)."""
+    """A real-looking plasma whose flux stays under the original 10^5 floor (under 117 counts)."""
     A, q = moments_fit.SPECIES_MASS_TABLE["h_plus"]
     energy = np.logspace(0, np.log10(39200), 64)
     f_true = moments_fit.maxwellian(energy, 0.05, 300.0, A)

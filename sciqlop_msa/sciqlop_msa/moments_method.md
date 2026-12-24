@@ -90,29 +90,31 @@ Densities are bounded to 10⁻³ – 10⁴ cm⁻³, and 10⁻⁴ – 10³ cm⁻�
 
 A fit is thrown away when:
 
+- it has as many parameters as points, or more: it would go through them whatever they are;
 - `curve_fit` does not converge;
 - a halo or hot temperature ends above 20 keV;
 - κ ends at 11.9 or more: it is stuck at its bound, so the population is really a Maxwellian.
 
 ## Noise floor and weighting
 
-The flux of one count is the same on every energy step, because the steps are a fixed fraction of their energy. Comparing the L1 counts with the L2pre flux of the same records gives about **10³** of energy flux per count (9·10² – 1.2·10³ over energies, for H⁺ and alphas, on the 2024-09-04 and 2025-01-08 flybys).
+One count is worth the same energy flux on every energy step, because the steps are a fixed fraction of their energy: about **10³** (9·10² – 1.2·10³ over energies, for H⁺ and alphas, on the 2024-09-04 and 2025-01-08 flybys).
 
-So the original floor of 10⁵ keeps only points with about **100 counts** or more. Most of the signal is below that: this floor is the main reason the moments have gaps.
+MSA compresses its counts with a square root before sending them. Only some numbers of counts can come out: 13 n², that is 13, 52, 117, 208 and so on. The weakest signal in the data is therefore 13 counts, a flux of about 1.4·10⁴.
+
+So the original floor of 10⁵ keeps the points with **117 counts** or more. Two thirds or more of the detected points are below it: this floor is the main reason the moments have gaps.
 
 The **Noise floor** choice, on each moment product and in the Inspector, offers:
 
 | Choice | Points used | Fit |
 |---|---|---|
-| 10⁵ flux, unweighted (original) | flux ≥ 10⁵ (about 100 counts) | every point weighs the same |
-| 1 count, Poisson-weighted | ≥ 1 count | each point weighted by its Poisson error |
-| 2 counts, Poisson-weighted | ≥ 2 counts | same |
-| 5 counts, Poisson-weighted | ≥ 5 counts | same |
-| 10 counts, Poisson-weighted | ≥ 10 counts | same |
+| 10⁵ flux, unweighted (original) | 117 counts or more | every point weighs the same |
+| Every detected point, weighted | 13 counts or more | each point weighted by its Poisson error |
 
-Counts are derived from the flux with the 10³ factor. A point of C counts has a relative error of 1/√C, which is the error of ln f used to weight it: a 2-count point has an error about 7 times larger than a 100-count point, so about 50 times less weight in χ².
+Versions before 0.8 offered floors of 1, 2, 5 and 10 counts. They all kept every detected point, and gave the same moments.
 
-On 2024-09-04, the 2-count floor accepts 757 of 948 H⁺ records, against 184 with the original floor. On the records both accept, the density agrees (median ratio 0.99) but the core temperature comes out much colder (median ratio 0.12), and a different model wins in about 60 % of them. The low-count points at the lowest energies pull the core down. Whether they are real cold plasma or contamination is not settled: check records in the Inspector before relying on these values.
+Counts are derived from the flux with the 10³ factor. A point of C counts has a relative error of 1/√C, which is the error of ln f used to weight it. The rounding made by the compression is not included. It adds an error of a similar size, in the same proportion on every point: that does not change the fitted moments, but it makes χ² larger than 1 even for a good fit.
+
+On 2024-09-04, fitting every detected point accepts 757 of 948 H⁺ records, against 184 with the original floor. On the records both accept, the density is close but the core temperature comes out much colder (median ratio 0.12), and a different model wins in about 60 % of them. About half of the points it adds hold the smallest signal there is, 13 counts, and those at the lowest energies pull the core down. Whether they are real cold plasma or contamination is not settled: check records in the Inspector before relying on these values.
 
 ## Goodness of fit and model choice
 
@@ -120,7 +122,7 @@ Each fit gets a reduced χ² computed in log space:
 
 **χ² = Σ (ln f_obs − ln f_model)² / (N − p)**
 
-where N is the number of used points and p the number of fitted parameters. With the original floor all points weigh the same. With a counts floor each residual is divided by its Poisson error, so χ² is in units of the expected noise.
+where N is the number of used points and p the number of fitted parameters. With the original floor all points weigh the same. With every detected point each residual is divided by its Poisson error, so χ² is in units of the expected noise.
 
 The **Model** choice, on each moment product and in the Inspector, decides which models are tried:
 
@@ -130,9 +132,9 @@ The **Model** choice, on each moment product and in the Inspector, decides which
 A record whose best χ² is above the limit is rejected:
 
 - with the original floor, above **1**: real spectra fit at χ² ≈ 0.002 – 0.09, fits to pure noise around 3.7 – 4.4;
-- with a counts floor, above **50**: real records fit at a median of 12 – 22, fits to random counts with no plasma shape at 97 and more.
+- with every detected point, above **50**: real records fit at a median of 12 – 22, fits to random counts with no plasma shape at 97 and more.
 
-A weighted χ² well above 1 for real records means the models do not capture everything at the precision of the counts.
+A weighted χ² above 1 is expected for real records: see the compression above.
 
 ## The moments
 

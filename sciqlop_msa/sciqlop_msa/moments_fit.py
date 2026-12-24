@@ -22,7 +22,8 @@ NOISE_FLUX_THRESHOLD = 1e5  # cm^-2 s^-1 sr^-1 eV^-1
 # simplify: one count is worth ~1e3 of differential energy flux on every energy step
 # (median of L2pre flux / L1 corrected counts, H+ and alphas, 2024-09-04 and 2025-01-08,
 # 5-95% spread 9e2-1.2e3). Counts are derived from the flux with this constant; reading
-# the L1 counts themselves would be exact.
+# the L1 counts themselves would be exact. The onboard square-root compression only leaves
+# 13 n^2 counts (13, 52, 117, 208...), so the weakest flux that exists is about 1.4e4.
 FLUX_PER_COUNT = 1.0e3
 # Real spectra fit to reduced chi2 ~ 0.002-0.09; pure-noise "fits" land at ~3.7-4.4.
 # Reject anything above this ceiling as an unconverged/noise fit rather than a real one.
@@ -49,6 +50,10 @@ class FitResult:
     model: str
     chi2: float
     params: dict
+
+    @property
+    def parameter_count(self) -> int:
+        return len(self.params) - 1  # "model" is not a parameter
 
 
 def ion_mass_kg(A: float) -> float:
@@ -435,13 +440,11 @@ def poisson_sigma(flux: np.ndarray) -> np.ndarray:
 
 
 # label -> key; "legacy" is the original fixed flux floor with an unweighted fit, a number
-# is a floor in counts with a Poisson-weighted fit.
+# is a floor in counts with a Poisson-weighted fit. Panels saved before 0.8 may hold 2, 5 or
+# 10, which all keep every detected point, like 1.
 FLOOR_CHOICES = {
     "10⁵ flux, unweighted (original)": "legacy",
-    "1 count, Poisson-weighted": "1",
-    "2 counts, Poisson-weighted": "2",
-    "5 counts, Poisson-weighted": "5",
-    "10 counts, Poisson-weighted": "10",
+    "Every detected point, weighted": "1",
 }
 
 
@@ -484,7 +487,8 @@ def fit_candidates(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
     """Every candidate model that converged, best (lowest reduced chi-squared) first."""
     names = AUTO_MODELS if model == "auto" else (model,)
     results = (FIT_MODELS[name](energy, f_obs, mask, A, sigma) for name in names)
-    return sorted((r for r in results if r is not None), key=lambda r: r.chi2)
+    points = int(mask.sum())
+    return sorted((r for r in results if r is not None and points > r.parameter_count), key=lambda r: r.chi2)
 
 
 def best_fit(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,

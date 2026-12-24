@@ -335,3 +335,32 @@ def test_weighted_fit_of_poisson_counts_recovers_the_plasma_with_chi2_near_one()
     assert result.params["nc"] == pytest.approx(45.0, rel=0.05)
     assert result.params["Tc"] == pytest.approx(280.0, rel=0.05)
     assert 0.3 < result.chi2 < 3.0
+
+
+def test_a_model_with_as_many_parameters_as_points_is_not_a_fit():
+    """Seven parameters go through seven points whatever they are: chi2 says nothing."""
+    A = moments_fit.SPECIES_MASS_TABLE["h_plus"][0]
+    energy = np.array([20.0, 60.0, 150.0, 400.0, 900.0, 1400.0, 5000.0])
+    f_obs = (moments_fit.maxwellian(energy, 5.0, 40.0, A) + moments_fit.maxwellian(energy, 1.0, 400.0, A)
+             + moments_fit.kappa_distribution(energy, 0.2, 5000.0, 3.0, A))
+
+    for used in (5, 6, 7):
+        mask = np.arange(7) < used
+        for candidate in moments_fit.fit_candidates(energy, f_obs, mask, A):
+            assert used > len(candidate.params) - 1, candidate.model
+
+
+@pytest.mark.parametrize("species", ["h_plus", "alphas"])
+def test_every_noise_floor_choice_keeps_different_points(species):
+    """Onboard compression only leaves 13 n² counts: a floor below 13 counts drops nothing."""
+    counts = 13.0 * np.arange(1, 40) ** 2
+    flux = counts * moments_fit.FLUX_PER_COUNT
+    kept = [tuple(moments_fit.usable_points(flux, flux, moments_fit.noise_floor(key)[0]))
+            for key in moments_fit.FLOOR_CHOICES.values()]
+
+    assert len(set(kept)) == len(kept)
+
+
+def test_floors_saved_by_older_versions_still_work():
+    for key in ("1", "2", "5", "10"):
+        assert moments_fit.noise_floor(key)[1]

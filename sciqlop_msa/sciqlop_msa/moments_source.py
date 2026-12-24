@@ -47,5 +47,6 @@ def fetch_day(species: str, day: date) -> "DaySpectra | None":
         energy = energy[0]
     flux = np.asarray(var.values, dtype=float)
 
-    time_epoch = var.time.astype("datetime64[s]").astype("int64").astype(float)
-    return DaySpectra(time=time_epoch, energy=energy, flux=flux)
+    time_epoch = var.time.astype("datetime64[ns]").astype("int64") / 1e9
+    order = np.argsort(time_epoch, kind="stable")  # the archive swaps two neighbouring records now and then
+    return DaySpectra(time=time_epoch[order], energy=energy, flux=flux[order])

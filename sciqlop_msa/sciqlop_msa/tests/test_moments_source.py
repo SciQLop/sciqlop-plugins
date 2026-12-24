@@ -65,3 +65,19 @@ def test_species_variable_keys_match_species_mass_table():
     from sciqlop_msa import moments_fit, moments_source
 
     assert set(moments_source._SPECIES_VARIABLE) == set(moments_fit.SPECIES_MASS_TABLE)
+
+
+def test_fetch_day_puts_records_in_time_order_and_keeps_fractions_of_a_second(monkeypatch):
+    """The archive swaps two neighbouring records now and then."""
+    from sciqlop_msa import moments_source
+    import speasy
+
+    times = np.array(["2025-01-08T00:02:12.400", "2025-01-08T00:01:06.250"], dtype="datetime64[ms]")
+    late_then_early = _make_fake_variable(np.array([[2e6, 2e6], [1e6, 1e6]]), np.array([10.0, 100.0]), times)
+    monkeypatch.setattr(speasy, "get_data", lambda *a, **kw: late_then_early)
+
+    result = moments_source.fetch_day("h_plus", date(2025, 1, 8))
+
+    midnight = 1736294400.0
+    assert (result.time - midnight).tolist() == pytest.approx([66.25, 132.4], abs=1e-3)
+    assert result.flux[:, 0].tolist() == [1e6, 2e6]
