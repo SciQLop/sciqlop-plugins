@@ -134,7 +134,7 @@ def test_text_from_a_file_is_not_a_formula_for_a_spreadsheet(tmp_path):
     assert path.read_text().splitlines()[1] == "ERROR,'@evil,'=HYPERLINK(1),r"
 
 
-@pytest.mark.parametrize("text", ["B;=1+1", "B\t@x", "B\n-1"])
+@pytest.mark.parametrize("text", ["B;=1+1", "B\t@x", "B\n-1", 'B;"=1+1;', "B; =1+1", 'B;" "=1'])
 def test_a_formula_after_a_separator_is_text_too(text):
     """Where the decimal mark is a comma, spreadsheets split columns at semicolons."""
     from cdf_workbench.export import _not_a_formula

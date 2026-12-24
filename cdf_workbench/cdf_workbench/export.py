@@ -83,8 +83,8 @@ def _column_names(bundle: "PlotBundle") -> list[str]:
 def _not_a_formula(text: str) -> str:
     """Names and messages come from the file: a spreadsheet would run "=…" when the CSV is opened.
 
-    Some split at semicolons, so a cell may also start after one."""
-    return re.sub(r"(^|[;\t\r\n])(?=[=+\-@\t\r])", r"\1'", text)
+    Some split at semicolons, so a cell may also start after one, with quotes or spaces before the formula."""
+    return re.sub(r"(^|[;\t\r\n])(?=[\" ]*[=+\-@\t\r])", r"\1'", text)
 
 
 def write_csv(path: str, bundle: "PlotBundle") -> None:
