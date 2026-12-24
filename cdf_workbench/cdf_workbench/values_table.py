@@ -196,6 +196,7 @@ class ValuesTable(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.summary = QLabel()
+        self.summary.setTextFormat(Qt.PlainText)
         self.next_button = QPushButton("Next problem")
         self.next_button.setToolTip("Go to the next missing or out-of-range value")
         self.next_button.clicked.connect(self._go_to_next_problem)

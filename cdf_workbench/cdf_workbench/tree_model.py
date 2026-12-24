@@ -155,7 +155,7 @@ def _get_limit(var, name: str) -> Optional[float | tuple[float, ...]]:
     return _get_numeric_attr(var, name)
 
 
-def _build_variable_info(name: str, var) -> VariableInfo:
+def build_variable_info(name: str, var) -> VariableInfo:
     return VariableInfo(
         name=name,
         shape=var.shape,
@@ -205,7 +205,7 @@ class CdfTreeModel(_Base):  # type: ignore[misc]
         self._build_tree(doc)
 
     def _build_tree(self, doc: Document) -> None:
-        self._variable_map = {name: _build_variable_info(name, var) for name, var in doc.items()}
+        self._variable_map = {name: build_variable_info(name, var) for name, var in doc.items()}
         self._append(self._root, FILE_NODE)
         for label in _GROUP_ORDER:
             members = [info for info in self._variable_map.values()

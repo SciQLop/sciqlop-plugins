@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
 from .loader import load_cdf, open_document, CdfLoadError, DownloadCancelled
+from .attribute_table import AttributeTable
 from .codec_dialog import CodecDialog
 from .compare_view import CompareView
 from .compare_rows import short_titles
@@ -33,6 +34,12 @@ def _tab_name(source: str) -> str:
         return PurePosixPath(source).name
     url = urlparse(source)
     return parse_qs(url.query).get("file", [PurePosixPath(url.path).name])[0]
+
+
+def _edited_session(tab: QWidget) -> Optional[DocumentSession]:
+    if isinstance(tab, CompareView):
+        return tab.target
+    return tab.session if isinstance(tab, (CdfFileView, AttributeTable)) else None
 
 
 class _LoadSignals(QObject):
@@ -124,7 +131,7 @@ class CdfWorkbenchPanel(QWidget):
         """What used to hide in right-click menus, acting on the current tab."""
         toolbar = QToolBar()
         toolbar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        current = self._tabs.currentIndex
+        current = self._file_index
         self._actions = {
             "open": self._action("Open…", "document-open", self.open_file_dialog, QKeySequence.Open),
             "save": self._action("Save", "document-save", lambda: self.save_tab(current()), QKeySequence.Save),
@@ -135,6 +142,7 @@ class CdfWorkbenchPanel(QWidget):
             "redo": self._action("Redo", "edit-redo", self.redo_current, QKeySequence.Redo),
             "compare": self._menu_action("Compare with", self._compare_menu),
             "export": self._menu_action("Export", self._export_menu),
+            "attributes": self._action("All attributes", "", lambda: self.show_attribute_table(current())),
             "compression": self._action("Compare compression…", "", lambda: self.compare_codecs(current())),
             "new_variable": self._action("New variable…", "list-add", self._new_variable_in_current),
         }
@@ -163,7 +171,7 @@ class CdfWorkbenchPanel(QWidget):
         return action
 
     def _update_actions(self, *_):
-        view = self._view_at(self._tabs.currentIndex())
+        view = self._view_at(self._file_index())
         session = view.session if view is not None else None
         for name, action in self._actions.items():
             action.setEnabled(session is not None or name == "open")
@@ -184,12 +192,12 @@ class CdfWorkbenchPanel(QWidget):
     def _compare_menu(self) -> QMenu:
         menu = self._actions["compare"].menu()
         menu.clear()
-        return self._fill_compare_menu(menu, self._tabs.currentIndex())
+        return self._fill_compare_menu(menu, self._file_index())
 
     def _export_menu(self) -> QMenu:
         menu = self._actions["export"].menu()
         menu.clear()
-        index = self._tabs.currentIndex()
+        index = self._file_index()
         menu.addAction("Structure as YAML…", lambda: self.export_structure(index))
         menu.addAction("Subset of variables…", lambda: self.save_subset(index))
         menu.addAction("Data of the selected variable…", self._export_selected_variable)
@@ -197,11 +205,11 @@ class CdfWorkbenchPanel(QWidget):
         return menu
 
     def _export_selected_variable(self):
-        if (view := self._view_at(self._tabs.currentIndex())) is not None:
+        if (view := self._view_at(self._file_index())) is not None:
             view.export_selected()
 
     def _new_variable_in_current(self):
-        if (view := self._view_at(self._tabs.currentIndex())) is not None:
+        if (view := self._view_at(self._file_index())) is not None:
             view._new_variable()
 
     def _add_open_tab(self):
@@ -325,6 +333,35 @@ class CdfWorkbenchPanel(QWidget):
             self._tabs.setTabText(index, f"{name} •" if session.is_modified else name)
             self._tabs.setTabToolTip(index, tooltip(without_secrets(session.source)))
 
+    def _file_index(self) -> int:
+        """Of the file the current tab is about: a comparison or a table of attributes edits one too."""
+        widget = self._tabs.currentWidget()
+        session = _edited_session(widget)
+        if session is None or isinstance(widget, CdfFileView):
+            return self._tabs.currentIndex()
+        return next((i for i in range(self._tabs.count())
+                     if (view := self._view_at(i)) is not None and view.session is session), -1)
+
+    def show_attribute_table(self, index: int):
+        view = self._view_at(index)
+        if view is None:
+            return
+        for i in range(self._tabs.count()):
+            widget = self._tabs.widget(i)
+            if isinstance(widget, AttributeTable) and widget.session is view.session:
+                self._tabs.setCurrentIndex(i)
+                return
+        table = AttributeTable(view.session)
+        table.variable_chosen.connect(lambda name: self._show_variable(view, name))
+        name = _tab_name(view.session.source)
+        position = self._tabs.insertTab(self._tabs.indexOf(view) + 1, table, f"Attributes of {name}")
+        self._tabs.setTabToolTip(position, tooltip(f"Attributes of all variables of {name}"))
+        self._tabs.setCurrentIndex(position)
+
+    def _show_variable(self, view: CdfFileView, name: str):
+        self._tabs.setCurrentWidget(view)
+        view.select_variable(name)
+
     def _view_at(self, index: int) -> Optional[CdfFileView]:
         widget = self._tabs.widget(index)
         return widget if isinstance(widget, CdfFileView) and widget.session is not None else None
@@ -333,17 +370,17 @@ class CdfWorkbenchPanel(QWidget):
                      data_type=None):
         """Add a variable to the current tab, e.g. from the console:
         plugins.cdf_workbench.add_variable("Bmag", np.linalg.norm(b, axis=1), {"DEPEND_0": "Epoch"})"""
-        view = self._view_at(self._tabs.currentIndex())
+        view = self._view_at(self._file_index())
         if view is None:
             raise ValueError("Open a CDF file in the CDF Workbench first")
         view.add_variable(name, values, attributes, is_nrv, data_type)
 
     def undo_current(self):
-        if (view := self._view_at(self._tabs.currentIndex())) is not None:
+        if (view := self._view_at(self._file_index())) is not None:
             view.session.undo()
 
     def redo_current(self):
-        if (view := self._view_at(self._tabs.currentIndex())) is not None:
+        if (view := self._view_at(self._file_index())) is not None:
             view.session.redo()
 
     def _show_tab_menu(self, pos):
@@ -551,11 +588,11 @@ class CdfWorkbenchPanel(QWidget):
             QMessageBox.SaveAll | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.SaveAll)
         return {QMessageBox.SaveAll: "save", QMessageBox.Discard: "discard"}.get(answer, "cancel")
 
-    def _close_comparisons_of(self, session: DocumentSession):
-        """A comparison edits its target tab: it can't outlive it."""
+    def _close_tabs_editing(self, session: DocumentSession):
+        """A comparison or a table of attributes edits the file of another tab: it can't outlive it."""
         for i in reversed(range(self._tabs.count())):
             widget = self._tabs.widget(i)
-            if isinstance(widget, CompareView) and widget.target is session:
+            if not isinstance(widget, CdfFileView) and _edited_session(widget) is session:
                 self._tabs.removeTab(i)
                 widget.release()
                 widget.deleteLater()
@@ -572,14 +609,14 @@ class CdfWorkbenchPanel(QWidget):
         self._tabs.removeTab(index)
         if isinstance(widget, CdfFileView):
             if widget.session is not None:
-                self._close_comparisons_of(widget.session)
+                self._close_tabs_editing(widget.session)
         widget.release()
         widget.deleteLater()
 
     def _release_all(self):
         for i in range(self._tabs.count()):
             w = self._tabs.widget(i)
-            if isinstance(w, (CdfFileView, CompareView)):
+            if isinstance(w, (CdfFileView, CompareView, AttributeTable)):
                 w.release()
 
     def closeEvent(self, event):

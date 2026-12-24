@@ -209,3 +209,18 @@ def test_identical_values_are_said(qtbot):
     qtbot.addWidget(view)
     view.compare_values_button.click()
     qtbot.waitUntil(lambda: "all values identical" in view._summary.text())
+
+
+def test_names_from_a_file_are_not_markup(qtbot):
+    from PySide6.QtCore import Qt
+    name = "<img src='x'>"
+    docs = []
+    for value in (1.0, 2.0):
+        cdf = pycdfpp.CDF()
+        cdf.add_variable(name, np.full(3, value))
+        docs.append(from_cdf(cdf))
+    view = CompareView(DocumentSession(docs[0]), docs[1], ("a.cdf", "b.cdf"))
+    qtbot.addWidget(view)
+    view.compare_values_button.click()
+    qtbot.waitUntil(lambda: name in view._summary.text())
+    assert view._summary.textFormat() == view._message.textFormat() == Qt.PlainText

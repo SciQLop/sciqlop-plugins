@@ -14,23 +14,31 @@ inspect ISTP metadata, and plot straight onto a panel:
 Open a CDF (local path, URL, or raw bytes via `pycdfpp`) and get a
 workbench dock for it:
 
-- **Variables**: the list shows each variable with its rank, a small curve and, when something is
+- **Variables**: the list shows each variable with its size (`NRV`: one record for the whole file), a small curve and, when something is
   missing, the share of valid values. The filter also reads descriptions and units.
 - **Global attributes**: the page of the file. Where it is, its size, the time it covers, how it is
-  stored, its attributes, and every ISTP problem found by AstraLint. Click a problem to go to its
-  variable. *Export > ISTP problems as CSV…* writes the list to a file.
+  stored, its attributes, and every ISTP problem found by AstraLint, grouped by rule. Click a problem
+  to go to its variable, right-click it to read about the rule. *Export > ISTP problems as CSV…*
+  writes the list to a file.
 - **Attributes of a variable**: names of other variables are links, in both directions (*Used by*).
   Double-click to edit, right-click to copy or delete.
+- **All attributes**: a table of every variable and every attribute. What is absent (`—`) or empty is
+  seen at once. Edit a cell, set several at once, or copy to a spreadsheet and paste back.
 - **Preview**: lines or spectrogram. A distribution has one menu per dimension (plot, sum, mean, or
-  one value). A time variable shows the step between its records, so gaps and jitter are visible.
+  one value). A time variable shows the step between its records, so gaps and jitter are visible, and
+  says how many times are repeated, backwards or missing.
   Big variables are read in the background.
 - **Values**: every variable as the file holds it, text and labels included, one row per record with
   its time. Missing values are grey, out-of-range values orange, and *Next problem* goes to the next
-  ones. Ctrl+C copies the selection for a spreadsheet.
+  ones. *Go to* finds a record number or a time. Flags and status words can be read in hexadecimal or
+  binary. Ctrl+C copies the selection for a spreadsheet.
 - **Plot, console, export**: the menu beside *Plot* sends a variable to a panel, to the notebook
   console, or to a CSV or NumPy file.
-- **Edit, compare, save**: change attributes and values with undo, compare two files, save a subset,
-  compare compressions.
+- **Edit, save**: change attributes and values with undo, save a subset, compare compressions.
+- **Compare**: two files, or a file with its new version. *Compare values* also finds which records
+  differ, matched by time, and the largest change.
+- **Files made again by a pipeline**: a bar tells when the open file changed on disk, with *Reload*
+  (F5) and *See what changed*. Saving asks before replacing a newer version.
 
 ## Usage
 

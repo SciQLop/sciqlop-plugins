@@ -183,6 +183,7 @@ class CompareView(QWidget):
         self._closed = False
 
         self._summary = QLabel()
+        self._summary.setTextFormat(Qt.PlainText)  # it names variables of the file
         self._filter = QLineEdit()
         self._filter.setPlaceholderText("Filter attributes and variables…")
         self._filter.setClearButtonEnabled(True)
@@ -195,6 +196,7 @@ class CompareView(QWidget):
         self.compare_values_button.setToolTip("Read both files whole, and find the records that differ")
         self.compare_values_button.clicked.connect(self._compare_values)
         self._message = QLabel()
+        self._message.setTextFormat(Qt.PlainText)
         self._message.setStyleSheet("color: #e94560;")
         self._message.hide()
 

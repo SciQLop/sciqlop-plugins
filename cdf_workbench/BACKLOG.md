@@ -102,7 +102,7 @@ So we don't edit it. We load it into our own model, edit the model, and build a 
   Inline and side-by-side views; "hide identical" filter on by default.
   Entry: "Compare with…" in the tab context menu, picking another open tab or a file.
   Port of CDFpp `411e53b`…`9955bf4`, `f3f9a4d`, `d7bf3b3`. Use stdlib `difflib`.
-  Done: structure only, not values (that would read both files whole). Shapes are compared per record,
+  Done: structure first; values on demand since 2026-12-25 (that reads both files whole). Shapes are compared per record,
   so two days of one product match. A rename needs a shared attribute, not just the same type and shape.
 - [x] **C2 — Copy across** (M) — depends on C1, E4
   From the diff, copy an attribute / attribute set from the reference file into the edited one.
@@ -140,7 +140,7 @@ used only the first one, NaN was not counted as missing, plots failed after edit
 not UTF-8 prevented opening a file.
 Every variable of 34 files of the compression corpus was previewed and listed without an error.
 
-- [ ] **U1** (S) Typing a filter that hides the selected variable selects another one, and reads it.
+- [x] **U1** Typing a filter that hides the selected variable no longer selects and reads another one.
 - [x] **U2** Real AstraLint reports (0.10.0, 40 files): problems of an attribute now belong to their variable, the rule
   number is no longer empty, one crashing rule no longer hides the whole report. Rare crash of SciQLop at the end of a
   check fixed (`QProcess` freed twice).
@@ -149,7 +149,29 @@ Every variable of 34 files of the compression corpus was previewed and listed wi
   (rbspa_rel04_ect-hope-sci-l2sa_20180101_v6.2.0.cdf, `Detector_LABL`). Saving then writes the default padding.
   Reported to the CDFpp session on 2026-12-24. There, on the unmerged branch `fix/text-not-utf8`: text values that are
   not UTF-8 are readable, a text padding can be set. Chosen by the user on 2026-12-24: `pad_value` returns `bytes` when
-  the padding is not valid UTF-8, asked to that session the same day. Once a pycdfpp release has it, require that
+  the padding is not valid UTF-8, done there in 7758c8d, not
+  released. Once a pycdfpp release has it, require that
   version, drop the workaround `pad_value_of` in `document.py`, and check that a `bytes` padding is shown and saved.
 - [ ] **U5** (S) `lint.py` runs the rules one by one when AstraLint crashes. Fixed in AstraLint by its commit bedcc9f, not
   released on 2026-12-24. Once a release has it, require that version and drop `_issues_of_rule`.
+
+## Files made by pipelines, 2026-12-25 (local, not released)
+
+Asked for engineers who make CDF files or dig into them, and scientists of the ground segment.
+Done:
+
+- A file rewritten shorter while open killed SciQLop (mapped file read past its end). Files up to 30 MiB are now read
+  whole when opened (`loader.open_document`), bigger ones are checked before each read. Bar, Reload (F5), See what
+  changed. Saving goes through a private file beside the target (`disk_file.save_cdf`).
+- Compare values (`compare_values.py`), time checks (`quality.analyze_times`), Go to, hexadecimal and binary, ISTP
+  problems by rule, table of all attributes (`attribute_table.py`).
+
+Next, not started:
+
+- [ ] **P1** (M) Check a whole folder: ISTP problems and time problems of every file of a pipeline run, in one table,
+  exported as CSV. `lint.py` already runs in its own process per file.
+- [ ] **P2** (M) New file from a model: structure and attributes of an open file or of a YAML structure, without its
+  records. The YAML export exists, the way back does not.
+- [ ] **P3** (S) Plot the same variable of two files, or old and new values, on one panel from the comparison.
+- [ ] **P4** (S) A big file (over 30 MiB) cut short exactly while a variable is being read can still kill SciQLop: the
+  check is made before the read. Needs a safe read in pycdfpp.

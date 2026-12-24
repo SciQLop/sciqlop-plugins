@@ -420,7 +420,7 @@ def _enabled(panel):
 
 
 def test_toolbar_follows_the_current_tab(panel, cdf_file, qtbot):
-    assert set(panel._actions) == {"open", "save", "save_as", "reload", "undo", "redo", "compare", "export", "compression", "new_variable"}
+    assert set(panel._actions) == {"open", "save", "save_as", "reload", "undo", "redo", "compare", "export", "attributes", "compression", "new_variable"}
     assert [name for name, enabled in _enabled(panel).items() if enabled] == ["open"]
 
     panel.open_file(cdf_file)
@@ -600,3 +600,31 @@ def test_a_deleted_file_is_announced_and_cannot_be_reloaded(panel, cdf_file):
     os.remove(cdf_file)
     _seen_twice(view)
     assert "deleted" in view.disk_bar.text and not view.disk_bar.reload_button.isEnabled()
+
+
+def test_the_table_of_attributes_belongs_to_its_file(panel, cdf_file):
+    from cdf_workbench.attribute_table import AttributeTable
+    panel.open_file(cdf_file)
+    view = panel._tabs.widget(0)
+    panel.show_attribute_table(0)
+    table = panel._tabs.currentWidget()
+    assert isinstance(table, AttributeTable)
+
+    panel._tabs.setCurrentWidget(view)
+    panel.show_attribute_table(0)
+    assert panel._tabs.currentWidget() is table and panel._tabs.count() == 3  # not a second one
+
+    table.variable_chosen.emit("Bt")
+    assert panel._tabs.currentWidget() is view and view._inspector.current_variable == "Bt"
+    panel._close_tab(0)
+    assert panel._tabs.count() == 1
+
+
+def test_undo_and_save_work_from_the_table_and_the_comparison(panel, cdf_file):
+    panel.open_file(cdf_file)
+    session = panel._tabs.widget(0).session
+    panel.show_attribute_table(0)
+    _modify(panel._tabs.widget(0))
+    assert panel._actions["undo"].isEnabled() and panel._actions["save"].isEnabled()
+    panel._actions["undo"].trigger()
+    assert not session.is_modified
