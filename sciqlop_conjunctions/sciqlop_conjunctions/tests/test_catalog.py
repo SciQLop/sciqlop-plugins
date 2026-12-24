@@ -43,6 +43,7 @@ def read(path):
     events = list(catalogs.get(path))
     for event in events:
         event.meta.pop("__sciqlop_uuid__")
+        event.meta.pop(catalog.SEARCH, None)
     return events
 
 
@@ -149,3 +150,78 @@ def test_a_catalog_that_did_not_load_is_not_an_empty_answer(provider, monkeypatc
 def test_a_catalog_whose_name_sciqlop_cannot_read_is_explained(provider):
     with pytest.raises(ConjunctionError, match="cannot read the catalog 'In memory//ACE/Wind list'"):
         catalog.intervals("In memory//ACE/Wind list")
+
+
+def found_by(c, **kwargs):
+    from .test_api import ORBITS, search
+    return c.find(search(c, stop="2027-01-01", **kwargs), orbits=ORBITS)
+
+
+@pytest.fixture
+def conjunctions(qapp):
+    from sciqlop_conjunctions.api import ConjunctionsApi
+    from sciqlop_conjunctions.conditions import BUILTIN
+    from .test_api import Conditions
+    return ConjunctionsApi(Conditions(*BUILTIN))
+
+
+def test_a_saved_catalog_can_be_opened_again(cocat_project, conjunctions):
+    from .test_api import ORBITS
+    first = found_by(conjunctions)
+    again = conjunctions.load(first.save(f"{cocat_project}//mine"), orbits=ORBITS)
+    assert again.search == first.search and again.warnings == ()
+    assert [(e.start, e.stop, e.partners) for e in again.events] == [(e.start, e.stop, e.partners) for e in first.events]
+    assert again.events[0].attributes == first.events[0].attributes
+    assert set(again.curves) == set(first.curves)
+
+
+def test_what_was_changed_by_hand_is_kept(provider, conjunctions):
+    from SciQLop.user_api.catalogs import catalogs
+    from .test_api import ORBITS
+    path = found_by(conjunctions).save("In memory//mine")
+    events = list(catalogs.get(path))
+    count = len(events)
+    assert count > 2
+    shorter = events[1].start_time + timedelta(hours=1)
+    catalogs.save(path, [(e.start_time if i else shorter, e.stop_time, {**e.meta, "comment": "nice shock"}) for i, e in enumerate(events[1:])])
+    again = conjunctions.load(path, orbits=ORBITS)
+    assert len(again.events) == count - 1 and again.events[0].start == shorter.replace(tzinfo=timezone.utc)
+    assert again.events[0].attributes["comment"] == "nice shock"
+
+
+def test_events_from_elsewhere_are_not_lost_silently(provider, conjunctions):
+    from SciQLop.user_api.catalogs import catalogs
+    from .test_api import ORBITS
+    path = found_by(conjunctions).save("In memory//mine")
+    count = len(catalogs.get(path))
+    catalogs.save(path, [*catalogs.get(path), (START, START + timedelta(days=1), {"by": "hand"})])
+    again = conjunctions.load(path, orbits=ORBITS)
+    assert len(again.events) == count
+    assert again.warnings == ("1 event of this catalog comes from elsewhere: it is not shown, and replacing the catalog would remove it",)
+
+
+def test_a_catalog_from_elsewhere_cannot_be_opened(provider, conjunctions):
+    from SciQLop.user_api.catalogs import catalogs
+    catalogs.save("In memory//CMEs", [(START, START + timedelta(days=1), {"by": "hand"})])
+    with pytest.raises(ConjunctionError, match="'In memory//CMEs' was not saved by a search of conjunctions"):
+        conjunctions.load("In memory//CMEs")
+
+
+def test_a_catalog_whose_search_was_damaged_is_explained(provider, conjunctions):
+    from SciQLop.user_api.catalogs import catalogs
+    catalogs.save("In memory//bad", [(START, START + timedelta(days=1), {catalog.SEARCH: "{}", "partners": "Earth"})])
+    with pytest.raises(ConjunctionError, match="cannot read the search of 'In memory//bad'"):
+        conjunctions.load("In memory//bad")
+
+
+def test_an_orbit_that_is_gone_is_named(provider, conjunctions):
+    from .test_api import ORBITS
+    result = found_by(conjunctions)
+    lost = result.events[0].partners[0]
+
+    def gone(times, frame):
+        from sciqlop_conjunctions.model import OrbitError
+        raise OrbitError(lost, "no more")
+    path = result.save("In memory//mine")
+    with pytest.raises(ConjunctionError, match=lost):
+        conjunctions.load(path, orbits={**ORBITS, lost: gone})

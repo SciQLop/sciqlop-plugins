@@ -46,3 +46,11 @@ def test_without_a_path_nothing_is_written():
     history = History()
     history.remember(remembered())
     assert history.all() == [remembered()]
+
+
+def test_saved_catalogs_are_remembered_too(tmp_path):
+    from sciqlop_conjunctions.history import SavedCatalogs
+    path = tmp_path / "c.json"
+    for name in ("P//a", "P//b", "P//a"):
+        SavedCatalogs(path).remember(name)
+    assert SavedCatalogs(path).all() == ["P//a", "P//b"]

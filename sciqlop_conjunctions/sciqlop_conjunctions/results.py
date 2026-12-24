@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
-                               QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import catalog, plot_panels
 from .background import Task
@@ -46,7 +46,7 @@ class _Item(QTableWidgetItem):
     """Sorts on its value, not on its text."""
 
     def __init__(self, cell: Cell):
-        super().__init__(cell.text)
+        super().__init__(f"⚠ {cell.text}" if cell.warning else cell.text)
         self.setData(_SORT_KEY, cell.key)
         self.setToolTip(f"{cell.text}: {cell.warning.lower()}" if cell.warning else cell.text)
         if cell.warning:
@@ -56,21 +56,10 @@ class _Item(QTableWidgetItem):
         return self.data(_SORT_KEY) < other.data(_SORT_KEY)
 
 
-class _KeepsWarnings(QStyledItemDelegate):
-    """A selected cell would otherwise lose its color."""
-
-    def initStyleOption(self, option: QStyleOptionViewItem, index) -> None:
-        super().initStyleOption(option, index)
-        color = index.data(Qt.ForegroundRole)
-        if color is not None:
-            option.palette.setBrush(QPalette.HighlightedText, color)
-
-
 class EventTable(QTableWidget):
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setAccessibleName("Events found")
-        self.setItemDelegate(_KeepsWarnings(self))
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setSelectionMode(QAbstractItemView.SingleSelection)
         self.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -234,9 +223,13 @@ class CurvesView(QScrollArea):
 
 
 class SaveBar(QWidget):
+    saved = Signal(str)
+    """The path of the catalog."""
+
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self._result: Optional[SearchResult] = None
+        self._opened: Optional[str] = None  # the catalog these events come from
         self._asked: Optional[SearchResult] = None  # the one "replace?" is about, whatever the name became since
         self._saving = False
         self.name = QLineEdit()
@@ -260,8 +253,8 @@ class SaveBar(QWidget):
             layout.addLayout(row)
         self._say("")
 
-    def offer(self, result: SearchResult, name: str) -> None:
-        self._result = result
+    def offer(self, result: SearchResult, name: str, opened: Optional[str] = None) -> None:
+        self._result, self._opened = result, opened
         self.name.setText(name)
         self._say("")
 
@@ -294,6 +287,10 @@ class SaveBar(QWidget):
         self.save.setEnabled(not saving)
         self.name.setReadOnly(saving)
 
+    def _path(self, name: str) -> Optional[str]:
+        """Back where it was opened from, unless it has another name: that one may not be mine to change."""
+        return self._opened if self._opened and self._opened.rsplit("//", 1)[-1] == name else None
+
     def _save(self, result: SearchResult, replace: bool) -> None:
         if self._saving:
             return
@@ -301,13 +298,14 @@ class SaveBar(QWidget):
         self._show_saving(True)
         self._say("Saving…")
         # in a thread, because saving waits there for a catalog that is still loading
-        task = Task(self).start(catalog.save_result, result, replace=replace)
+        task = Task(self).start(catalog.save_result, result, self._path(result.search.name), replace=replace)
         task.succeeded.connect(self._on_saved)
         task.failed.connect(self._on_not_saved)
 
     def _on_saved(self, path: str) -> None:
         self._show_saving(False)
         self._say(f"Saved in {path.replace('//', ' › ')}")
+        self.saved.emit(path)
 
     def _on_not_saved(self, error: Exception) -> None:
         self._show_saving(False)
@@ -409,7 +407,8 @@ class ResultsView(QWidget):
             self.examples.append(button)
         self._offered.show()
 
-    def show_result(self, result: SearchResult, conditions: Mapping[str, Condition]) -> None:
+    def show_result(self, result: SearchResult, conditions: Mapping[str, Condition], opened: Optional[str] = None) -> None:
+        """What a search found, or what is in the catalog `opened`."""
         self.result = result
         self._offered.hide()
         self.title.setText(f"{summary(result)} - {search_text(result.search, conditions)}")
@@ -429,7 +428,7 @@ class ResultsView(QWidget):
         self.save_bar.setVisible(bool(result.events))
         self._actions.setVisible(bool(result.events))
         if result.events:
-            self.save_bar.offer(result, default_name(result.search, conditions))
+            self.save_bar.offer(result, opened.rsplit("//", 1)[-1] if opened else default_name(result.search, conditions), opened)
             self._follow_ticks()
             self.table.selectRow(0)
             self._show_selected()

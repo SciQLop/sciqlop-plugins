@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Callable, Mapping, Optional
 import numpy as np
 
 from . import catalog, engine, measurements
-from .model import Cancelled, Condition, ConditionUse, Evaluation, InvalidSearch, Limit, OrbitLike, Search, SearchResult
+from .model import Cancelled, Condition, ConditionUse, ConjunctionError, Evaluation, InvalidSearch, Limit, OrbitLike, Search, SearchResult
 from .orbits import CHUNK, CircularOrbit, ThreeDViewOrbits, bodies_3dview
 from .places import with_places
 
@@ -162,6 +162,19 @@ class ConjunctionsApi:
         if progress is not None:
             progress(1.0)
         return result
+
+    def load(self, path: str, orbits: Optional[MockOrbits] = None, progress: Optional[Callable[[float], None]] = None,
+             cancel: Optional[Callable[[], bool]] = None) -> SearchResult:
+        """The events of a catalog saved by a search, as they are now, with that search and its curves.
+        What was changed by hand since is kept. Blocks, like find."""
+        saved = catalog.saved_result(path)
+        source = _mock_source(orbits) if orbits is not None else ThreeDViewOrbits(
+            on_chunk=_after_each_chunk(_expected_chunks(saved.search), progress, cancel))
+        curves, warnings = engine.values(saved.search, self._by_id(), _cancellable(source, cancel))
+        lost = {partner for event in saved.events for partner in event.partners} - set(curves)
+        if lost or not curves:
+            raise ConjunctionError(f"cannot show {path!r} without its orbits: {'; '.join(warnings)}")
+        return dataclasses.replace(saved, curves=curves, warnings=(*saved.warnings, *_logged(warnings, source)))
 
     def with_measured_wind(self, result: SearchResult, orbits: Optional[MockOrbits] = None,
                            cancel: Callable[[], bool] = lambda: False) -> SearchResult:

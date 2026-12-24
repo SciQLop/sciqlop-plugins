@@ -3,16 +3,19 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from functools import partial
+from typing import Callable, Optional
 
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
                                QWidget)
 
+from . import catalog
 from .api import ConjunctionsApi
 from .background import Task
+from .chooser import CatalogChooser
 from .examples import Example, examples
 from .form import SearchForm
-from .history import History, Remembered
+from .history import History, Remembered, SavedCatalogs
 from .model import ConjunctionError, InvalidSearch, Search, SearchResult
 from .presentation import search_text, summary
 from .results import ResultsView
@@ -20,17 +23,20 @@ from .results import ResultsView
 log = logging.getLogger(__name__)
 
 
-def _found(api: ConjunctionsApi, search: Search, measured_wind: bool, task: Task) -> SearchResult:
-    result = api.find(search, progress=task.progress, cancel=task.abandoned)
-    return api.with_measured_wind(result, cancel=task.abandoned) if measured_wind else result
+def _found(api: ConjunctionsApi, search: Search, measured_wind: bool, progress: Callable[[float], None],
+           cancel: Callable[[], bool]) -> SearchResult:
+    result = api.find(search, progress=progress, cancel=cancel)
+    return api.with_measured_wind(result, cancel=cancel) if measured_wind else result
 
 
 class ConjunctionsPanel(QWidget):
-    def __init__(self, api: ConjunctionsApi, history: Optional[History] = None, parent: Optional[QWidget] = None):
+    def __init__(self, api: ConjunctionsApi, history: Optional[History] = None, saved: Optional[SavedCatalogs] = None,
+                 parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.setWindowTitle("Conjunctions")
         self._api = api
         self._history = history or History()
+        self._saved = saved or SavedCatalogs()
         self._task: Optional[Task] = None
         self._has_bodies = False
         self.form = SearchForm(api.conditions)
@@ -39,6 +45,11 @@ class ConjunctionsPanel(QWidget):
         self.recent.setMenu(QMenu(self.recent))
         self.recent.menu().aboutToShow.connect(self._fill_recent)
         self.recent.setEnabled(bool(self._history.all()))
+        self.open = QPushButton("Open a catalog")
+        self.open.setToolTip("Shows the events of a catalog saved from here, with the search that found them")
+        self.open.setMenu(QMenu(self.open))
+        self.open.menu().aboutToShow.connect(self._fill_open)
+        self.chooser: Optional[CatalogChooser] = None
         self.message = QLabel()
         self.message.setWordWrap(True)
         self.message.setAccessibleName("Message")
@@ -53,6 +64,7 @@ class ConjunctionsPanel(QWidget):
         self.cancel_button.clicked.connect(self._cancel)
         self.results = ResultsView()
         self.results.tried.connect(self._try)
+        self.results.save_bar.saved.connect(self._saved.remember)
         self._lay_out()
         self._say("")
         self.retry_button.hide()
@@ -68,7 +80,10 @@ class ConjunctionsPanel(QWidget):
         left = QWidget()
         left.setMinimumWidth(380)
         layout = QVBoxLayout(left)
-        layout.addWidget(self.recent)
+        again = QHBoxLayout()
+        again.addWidget(self.recent, 1)
+        again.addWidget(self.open, 1)
+        layout.addLayout(again)
         layout.addWidget(scroll, 1)
         layout.addWidget(self.message)
         layout.addWidget(self.retry_button)
@@ -111,6 +126,39 @@ class ConjunctionsPanel(QWidget):
         for asked in self._history.all():
             action = self.recent.menu().addAction(search_text(asked.search, conditions))
             action.triggered.connect(lambda _=False, asked=asked: self._show_again(asked))
+
+    def _fill_open(self) -> None:
+        menu, listed = self.open.menu(), catalog.paths()
+        menu.clear()
+        for path in (p for p in self._saved.all() if catalog.among(p, listed)):
+            menu.addAction(catalog.shown(path)).triggered.connect(lambda _=False, path=path: self.open_catalog(path))
+        menu.addSeparator()
+        menu.addAction("Another catalog…").triggered.connect(self._choose_catalog)
+
+    def _choose_catalog(self) -> None:
+        self.chooser = chooser = CatalogChooser(catalog.paths(), self)
+        chooser.accepted.connect(lambda: self._open_chosen(chooser))
+        chooser.open()
+
+    def _open_chosen(self, chooser: CatalogChooser) -> None:
+        path = chooser.path()
+        if path is None:
+            self._say(f"There is no catalog named {chooser.typed()!r}.")
+        else:
+            self.open_catalog(path)
+
+    def open_catalog(self, path: str) -> None:
+        """Shows the events of a catalog, and fills the form with the search that found them."""
+        if self.searching:
+            return
+        self._say("Opening the catalog…")
+        self._run(partial(self._on_opened, path), self._api.load, path)
+
+    def _on_opened(self, path: str, result: SearchResult) -> None:
+        self._end()
+        measured = any(name.endswith("_measured_fraction") for event in result.events for name in event.attributes)
+        self._show_again(Remembered(search=result.search, measured_wind=measured))
+        self._show_result(result, path)
 
     def _show_again(self, asked: Remembered) -> None:
         self.form.measured_wind.setChecked(asked.measured_wind)
@@ -159,12 +207,16 @@ class ConjunctionsPanel(QWidget):
             return
         self._say("")
         self._remember(search)
+        self._run(self._on_found, _found, self._api, search, self.form.measured_wind.isChecked())
+
+    def _run(self, then: Callable[[SearchResult], None], function: Callable[..., SearchResult], *args) -> None:
+        """In a thread, that can be cancelled and tells its progress."""
         self._show_searching(True)
         self._task = task = Task(self)
         task.progressed.connect(self._on_progress)
-        task.succeeded.connect(self._on_found)
+        task.succeeded.connect(then)
         task.failed.connect(self._on_failed)
-        task.start(_found, self._api, search, self.form.measured_wind.isChecked(), task)
+        task.start(function, *args, progress=task.progress, cancel=task.abandoned)
 
     def _cancel(self) -> None:
         self._task.abandon()
@@ -183,8 +235,11 @@ class ConjunctionsPanel(QWidget):
 
     def _on_found(self, result: SearchResult) -> None:
         self._end()
+        self._show_result(result)
+
+    def _show_result(self, result: SearchResult, opened: Optional[str] = None) -> None:
         try:
-            self.results.show_result(result, {c.id: c for c in self._api.conditions()})
+            self.results.show_result(result, {c.id: c for c in self._api.conditions()}, opened)
         except Exception as e:  # a contributed condition can give anything
             log.exception("could not show the result")
             self._say(f"{summary(result)} found, but they could not be shown: {e!r}")

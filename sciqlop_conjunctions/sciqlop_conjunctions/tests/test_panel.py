@@ -477,7 +477,7 @@ def test_replacing_only_touches_the_catalog_asked_about(qtbot, panel, monkeypatc
     from sciqlop_conjunctions import catalog
     go, saves = threading.Event(), []
 
-    def save(result, replace=False):
+    def save(result, path=None, replace=False):
         saves.append((result.search.name, replace))
         go.wait(5)
         if not replace:
@@ -819,7 +819,7 @@ def found(qtbot, panel):
 def in_catalog(monkeypatch):
     from sciqlop_conjunctions import catalog
     results = []
-    monkeypatch.setattr(catalog, "save_result", lambda result, replace=False: results.append(result) or "Catalogs//x")
+    monkeypatch.setattr(catalog, "save_result", lambda result, path=None, replace=False: results.append(result) or "Catalogs//x")
     return results
 
 
@@ -1008,17 +1008,103 @@ def test_any_or_all_is_only_asked_with_several_partners(panel):
     assert not form.match.isVisible()
 
 
-def test_a_warning_stays_red_in_the_selected_row(qtbot):
-    from PySide6.QtGui import QPalette
-    from PySide6.QtWidgets import QStyleOptionViewItem
+def test_a_warning_is_more_than_a_color(qtbot):
+    """The theme gives every cell of the selected row the same color."""
     from sciqlop_conjunctions.presentation import Cell
-    from sciqlop_conjunctions.results import _WARNING, EventTable
+    from sciqlop_conjunctions.results import EventTable
     table = EventTable()
     qtbot.addWidget(table)
     table.show_events(["a", "b"], [[Cell("1", 1), Cell("17.7", 17.7, "Outside the limit")]])
+    assert (table.item(0, 0).text(), table.item(0, 1).text()) == ("1", "⚠ 17.7")
 
-    def selected_text(column):
-        index, option = table.model().index(0, column), QStyleOptionViewItem()
-        table.itemDelegateForIndex(index).initStyleOption(option, index)
-        return option.palette.color(QPalette.HighlightedText)
-    assert selected_text(1) == _WARNING != selected_text(0)
+
+@pytest.fixture
+def opened(monkeypatch, api):
+    """What the API gives for a saved catalog: the first search of the mock, renamed."""
+    from sciqlop_conjunctions import catalog
+    asked = []
+
+    def load(path, progress=None, cancel=None):
+        asked.append(path)
+        if path == "Provider//broken":
+            raise ConjunctionError("the search of this catalog is damaged")
+        search = api.Search(name="mine", reference="JUICE", partners=("Solar Orbiter",), start="2024-01-01", stop="2026-01-01",
+                            conditions=[api.radial_alignment(max=7)])
+        return ConjunctionsApi.find(api, search, orbits=ORBITS)
+    monkeypatch.setattr(api, "load", load, raising=False)
+    monkeypatch.setattr(catalog, "paths", lambda: ["Provider//My project//mine", "Provider//broken", "Provider//CMEs"])
+    return asked
+
+
+def open_catalog(qtbot, panel, path):
+    panel.open_catalog(path)
+    qtbot.waitUntil(lambda: not panel.searching, timeout=5000)
+
+
+def test_opening_a_catalog_shows_its_events_and_its_search(qtbot, panel, opened):
+    open_catalog(qtbot, panel, "Provider//mine")
+    form, results = panel.form, panel.results
+    assert opened == ["Provider//mine"] and len(results.result.events) > 1
+    assert form.reference.currentText() == "JUICE" and form.partners.names() == ["Solar Orbiter"]
+    assert form.conditions[0].maximum.text() == "7" and not form.measured_wind.isChecked()
+    assert results.save_bar.name.text() == "mine" and results.timeline.isVisible()
+
+
+def test_an_opened_catalog_is_saved_where_it_was_unless_renamed(qtbot, panel, opened, monkeypatch):
+    from sciqlop_conjunctions import catalog
+    where = []
+    monkeypatch.setattr(catalog, "save_result", lambda result, path=None, replace=False: where.append((path, result.search.name)) or "x")
+    open_catalog(qtbot, panel, "Provider//mine")
+    bar = panel.results.save_bar
+    for name in ("mine", "other"):
+        bar.name.setText(name)
+        bar.save.click()
+        qtbot.waitUntil(lambda: "Saved" in bar.message.text())
+    assert where == [("Provider//mine", "mine"), (None, "other")]
+    where.clear()
+    fill(panel)
+    search(qtbot, panel)
+    bar.name.setText("mine")
+    bar.save.click()
+    qtbot.waitUntil(lambda: bool(where))
+    assert where == [(None, "mine")], "a new search is not the opened catalog"
+
+
+def test_a_catalog_that_cannot_be_opened_is_explained(qtbot, panel, opened):
+    open_catalog(qtbot, panel, "Provider//broken")
+    assert "damaged" in panel.message.text() and panel.results.result is None and panel.find_button.isVisible()
+
+
+def test_catalogs_saved_here_are_offered_first(qtbot, panel, opened, saved):
+    fill(panel)
+    search(qtbot, panel)
+    panel.results.save_bar.name.setText("mine")
+    panel.results.save_bar.save.click()
+    qtbot.waitUntil(lambda: "Saved" in panel.results.save_bar.message.text())
+    menu = panel.open.menu()
+    menu.aboutToShow.emit()
+    assert [a.text() for a in menu.actions() if not a.isSeparator()] == ["Provider / mine", "Another catalog…"]
+    menu.actions()[0].trigger()
+    qtbot.waitUntil(lambda: opened == ["Provider//mine"] and not panel.searching)
+
+
+def test_a_catalog_removed_since_is_not_offered(qtbot, panel, opened, monkeypatch):
+    from sciqlop_conjunctions import catalog
+    panel._saved.remember("Provider//mine")
+    monkeypatch.setattr(catalog, "paths", lambda: ["Provider//CMEs"])
+    panel.open.menu().aboutToShow.emit()
+    assert [a.text() for a in panel.open.menu().actions() if not a.isSeparator()] == ["Another catalog…"]
+
+
+def test_any_catalog_can_be_looked_for(qtbot, panel, opened):
+    panel.open.menu().aboutToShow.emit()
+    panel.open.menu().actions()[-1].trigger()
+    chooser = panel.chooser
+    assert chooser.isVisible() and [chooser.box.itemText(i) for i in range(chooser.box.count())] == ["Provider / broken", "Provider / CMEs", "Provider / My project / mine"]
+    chooser.box.setEditText("provider / my project / MINE")
+    chooser.accept()
+    qtbot.waitUntil(lambda: opened == ["Provider//My project//mine"] and not panel.searching)
+    panel.open.menu().actions()[-1].trigger()
+    panel.chooser.box.setEditText("nothing")
+    panel.chooser.accept()
+    assert "no catalog named 'nothing'" in panel.message.text().lower()

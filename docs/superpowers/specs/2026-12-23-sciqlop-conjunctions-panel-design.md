@@ -121,3 +121,7 @@ to images and looked at.
   each partner is from the reference, in the inertial solar frame and at the time each one sees the event.
 - **Plot the data** goes back to the panel of an event already plotted, unless it was closed.
 - **Form.** The list of partners grows with its content, and "any or all partners" is only asked with several of them.
+- **Open a catalog.** Every saved event carries the search that found it, so a catalog can be opened again, here or by a
+  colleague: events as they are now, form, curves and map. Events from elsewhere are not shown, and the panel says that
+  replacing the catalog would remove them. It is saved back in place, unless it is renamed. `api.load(path)` in a notebook.
+- **Warnings** in the table carry a sign: the theme overrides the color of a selected row.
