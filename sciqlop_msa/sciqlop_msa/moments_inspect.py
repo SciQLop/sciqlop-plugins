@@ -9,9 +9,11 @@ from datetime import date
 
 import numpy as np
 
-from .moments_compute import DayFits, fit_day
-from .moments_fit import FIT_MODELS, SPECIES_MASS_TABLE, accepted_fit, chi2_limit, kinetic_energy_eV, noise_floor, flux_to_phase_space_density, model_components, \
-    usable_points
+from .credentials import login_problem
+from .moments_compute import MIN_POINTS_TO_FIT, DayFits, fit_day
+from .moments_fit import (FIT_MODELS, MODEL_CHOICES, POPULATIONS_OF, SPECIES_LABELS, SPECIES_MASS_TABLE, FitResult,
+                          accepted_fit, chi2_limit, flux_to_phase_space_density, kinetic_energy_eV, model_components,
+                          noise_floor, usable_points)
 from .moments_source import DaySpectra, fetch_day
 
 log = logging.getLogger(__name__)
@@ -19,6 +21,7 @@ log = logging.getLogger(__name__)
 POPULATIONS = ("core", "warm", "hot", "halo")
 BEST_CURVE_LABELS = POPULATIONS + ("total",)
 CANDIDATE_MODELS = tuple(FIT_MODELS)
+MODEL_LABELS = {model: label for label, model in MODEL_CHOICES.items()}
 
 
 @dataclass
@@ -34,10 +37,49 @@ def load_day(species: str, day: date, model: str = "auto", floor: str = "legacy"
         fits = fit_day(species, day, model, floor) if spectra is not None else None
     except Exception as e:
         log.exception("Failed to load MSA %s fits for %s", species, day)
-        return LoadedDay(None, None, f"Failed to load MSA {species} on {day}: {e}")
+        return LoadedDay(None, None, f"{SPECIES_LABELS[species]} on {day} could not be loaded: {e}")
     if fits is None:
-        return LoadedDay(None, None, f"No MSA {species} data on {day}.")
+        return LoadedDay(None, None, _no_data(species, day))
     return LoadedDay(spectra, fits, None)
+
+
+def _no_data(species: str, day: date) -> str:
+    problem = login_problem()
+    advice = f" {problem} Use “Data server login” in the MSA menu." if problem else ""
+    return f"No MSA data for {SPECIES_LABELS[species]} on {day}.{advice}"
+
+
+def nearest_record(records: list, times: np.ndarray, time: float) -> "int | None":
+    """Position in `records` of the one closest to `time`."""
+    return int(np.argmin(np.abs(times[records] - time))) if records else None
+
+
+@dataclass
+class DayRanges:
+    """What the plots must span to show every record of a day."""
+
+    energy: tuple
+    flux: tuple
+    f: tuple
+
+
+def _positive_range(values: np.ndarray) -> tuple:
+    seen = values[np.isfinite(values) & (values > 0)]
+    return (float(seen.min()) / 2, float(seen.max()) * 2) if len(seen) else (0.1, 10.0)
+
+
+def day_ranges(spectra: DaySpectra, species: str, floor: str) -> DayRanges:
+    A, q = SPECIES_MASS_TABLE[species]
+    energy = kinetic_energy_eV(spectra.energy, q)
+    flux = np.append(spectra.flux.ravel(), noise_floor(floor)[0])
+    return DayRanges(energy=(float(energy.min()), float(energy.max())), flux=_positive_range(flux),
+                     f=_positive_range(flux_to_phase_space_density(spectra.energy, spectra.flux, A, q)))
+
+
+def populations_text(fit: FitResult) -> str:
+    parts = [f"{name} n {fit.params[n]:.3g}, T {fit.params[T]:.3g}"
+             for name, (_, n, T) in POPULATIONS_OF[fit.model].items()]
+    return " · ".join(parts + ([f"κ {fit.params['kappa']:.3g}"] if "kappa" in fit.params else []))
 
 
 def inspectable_records(fits: DayFits, fitted_only: bool) -> list:
@@ -58,6 +100,16 @@ class RecordView:
     @property
     def accepted(self):
         return accepted_fit(self.candidates, self.chi2_max)
+
+    @property
+    def verdict(self) -> str:
+        if self.accepted:
+            return f"{MODEL_LABELS[self.accepted.model]}, χ² {self.accepted.chi2:.3g}"
+        if self.used.sum() < MIN_POINTS_TO_FIT:
+            return f"no fit, it needs {MIN_POINTS_TO_FIT} points above the noise floor"
+        if not self.candidates:
+            return "no fit, no model converged"
+        return f"fit rejected, χ² {self.candidates[0].chi2:.3g} is above {self.chi2_max:g}"
 
 
 def record_view(spectra: DaySpectra, fits: DayFits, index: int, species: str,

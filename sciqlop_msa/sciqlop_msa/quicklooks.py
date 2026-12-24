@@ -1,119 +1,138 @@
-from dataclasses import dataclass
-from datetime import datetime, timezone
+"""Ready-made MSA panels: what each one shows, and how it is drawn."""
+from dataclasses import dataclass, field
+from functools import partial
 
-from .moments_fit import MODEL_CHOICES, SPECIES_MASS_TABLE
-from .moments_vp import FIELDS
+from PySide6.QtCore import QTimer
+
+from .flybys import Flyby, flybys, jump
+from .moments_fit import MODEL_CHOICES, SPECIES_LABELS
 
 _L1 = "speasy/archive/BepiColombo/MSA/L1_Low_ECounts_Moments_TOF/bc_mmo_mppe_msa_l1_l_ecounts_moments_tof"
 _L2 = "speasy/archive/BepiColombo/MSA/L2pre_Low_EFlux_Moments_TOF/bc_mmo_mppe_msa_l2pre_l_eflux_moments_tof"
 
-_DEFAULT_START = datetime(2025, 1, 8, 1, 38, 50, tzinfo=timezone.utc)
-_DEFAULT_STOP = datetime(2025, 1, 8, 17, 27, 23, tzinfo=timezone.utc)
-
-SPECIES_LABELS = {"h_plus": "H⁺", "alphas": "alphas", "heavies": "heavies", "total": "total"}
+# From the weakest signal there is (1 compressed count, 13 counts) to the strongest seen in the last three
+# flybys with a clear signal (3.6e8). The same for every species, so that their colours compare.
+_FLUX_RANGE = (1e4, 4e8)
+_COUNTS_RANGE = (10.0, 4e5)
+_COMPRESSED_COUNTS_RANGE = (1.0, 200.0)
+# By position in a plot, so that a model keeps its colour. Readable on light and dark backgrounds.
+_CURVE_COLORS = ("#3b82f6", "#f97316", "#16a34a", "#ef4444", "#a855f7", "#0ea5a4")
 
 
 @dataclass(frozen=True)
-class VariantPlot:
-    plot: int
+class Curve:
     path: str
-    inputs: dict
-    label: str
+    label: str = ""  # empty: the product's own name
+    inputs: dict = field(default_factory=dict)
 
 
-def model_variant_plots(species: str) -> list:
-    """One plot per moment, every fit model drawn in it (original noise floor)."""
-    return [VariantPlot(plot=i, path=f"msa/moments_fit/{species}/{field}",
-                        inputs={"model": model, "floor": "legacy"}, label=label)
-            for i, field in enumerate(FIELDS) for label, model in MODEL_CHOICES.items()]
+@dataclass(frozen=True)
+class Row:
+    curves: tuple
+    color_range: "tuple | None" = None  # set for a spectrogram
 
 
-TEMPLATES = {
-    "L1 Count Spectrograms": {
-        "products": [
-            f"{_L1}/h_plus_counts_corrected",
-            f"{_L1}/alphas_counts_corrected",
-            f"{_L1}/heavies_counts_corrected",
-            f"{_L1}/total_counts_corrected",
-        ],
-    },
-    "L1 Raw Count Spectrograms": {
-        "products": [
-            f"{_L1}/h_plus_counts_raw",
-            f"{_L1}/alphas_counts_raw",
-            f"{_L1}/heavies_counts_raw",
-            f"{_L1}/total_counts_raw",
-        ],
-    },
-    "L1 Moments": {
-        "products": [
-            f"{_L1}/all_ions_starts_density",
-            f"{_L1}/h_plus_density",
-            f"{_L1}/h_plus_velocity",
-            f"{_L1}/alphas_density",
-            f"{_L1}/heavies_density",
-        ],
-    },
-    "L2pre Energy Flux Spectrograms": {
-        "products": [
-            f"{_L2}/diff_dir_en_flux_h_plus",
-            f"{_L2}/diff_dir_en_flux_alphas",
-            f"{_L2}/diff_dir_en_flux_heavies",
-            f"{_L2}/diff_dir_en_flux_total",
-        ],
-    },
-    "L2pre Ground Moments (Fit)": {
-        "products": [
-            "msa/moments_fit/h_plus/density",
-            "msa/moments_fit/alphas/density",
-            "msa/moments_fit/heavies/density",
-            "msa/moments_fit/total/density",
-            "msa/moments_fit/h_plus/T_eff",
-        ],
-    },
+def _spectrograms(path: str, what: str, color_range: tuple) -> tuple:
+    return tuple(Row((Curve(path.format(species=species), f"{label} {what}"),), color_range)
+                 for species, label in SPECIES_LABELS.items())
+
+
+def _flux_row(species: str) -> Row:
+    return Row((Curve(f"{_L2}/diff_dir_en_flux_{species}", f"{SPECIES_LABELS[species]} energy flux"),), _FLUX_RANGE)
+
+
+def _moment(species: str, moment: str, label: str = "", **inputs) -> Curve:
+    return Curve(f"msa/moments_fit/{species}/{moment}", label, inputs)
+
+
+def moment_rows(species: str) -> tuple:
+    return (_flux_row(species),
+            Row((_moment(species, "density"),)),
+            Row((_moment(species, "T_c", "Core"), _moment(species, "T_eff", "Effective"))))
+
+
+def model_rows(species: str) -> tuple:
+    return (_flux_row(species),
+            *(Row(tuple(_moment(species, moment, label, model=model) for label, model in MODEL_CHOICES.items()))
+              for moment in ("density", "T_c", "T_eff")))
+
+
+def _all_species_rows() -> tuple:
+    return (_flux_row("total"),
+            *(Row(tuple(_moment(species, moment) for species in SPECIES_LABELS)) for moment in ("density", "T_eff")))
+
+
+_SPECTRA = {
+    "Energy flux": _spectrograms(_L2 + "/diff_dir_en_flux_{species}", "energy flux", _FLUX_RANGE),
+    "Counts": _spectrograms(_L1 + "/{species}_counts_corrected", "counts", _COUNTS_RANGE),
+    "Counts as sent by MSA (compressed)": _spectrograms(_L1 + "/{species}_counts_raw", "compressed counts", _COMPRESSED_COUNTS_RANGE),
 }
+_MOMENTS = {"Fitted moments: all species": _all_species_rows(),
+            **{f"Fitted moments: {label}": moment_rows(species) for species, label in SPECIES_LABELS.items()}}
+_MODELS = {f"Compare fit models: {label}": model_rows(species) for species, label in SPECIES_LABELS.items()}
+
+QUICKLOOKS = {**_SPECTRA, **_MOMENTS, **_MODELS}
+MENU = {"Spectra": tuple(_SPECTRA), "Fitted moments": tuple(_MOMENTS), "Compare fit models": tuple(_MODELS)}
 
 
-TEMPLATES.update({f"Ground Moments, all models — {SPECIES_LABELS[species]}": {"variants": species}
-                  for species in SPECIES_MASS_TABLE})
+def create_quicklook(name: str, flyby: "Flyby | None" = None):
+    from SciQLop.user_api.plot import create_plot_panel
 
-
-def get_template(name: str) -> dict:
-    return TEMPLATES[name]
-
-
-def create_quicklook(template_name: str):
-    from SciQLop.user_api.plot import create_plot_panel, TimeRange
-
-    template = get_template(template_name)
     panel = create_plot_panel()
-    panel.time_range = TimeRange(
-        _DEFAULT_START.timestamp(),
-        _DEFAULT_STOP.timestamp(),
-    )
-    if "variants" in template:
-        _plot_variants(panel, model_variant_plots(template["variants"]))
-    else:
-        for product_path in template["products"]:
-            panel.plot_product(product_path)
+    jump(panel, flyby or flybys()[-1])
+    for row in QUICKLOOKS[name]:
+        _draw_row(panel, row)
     return panel
 
 
-def _plot_variants(panel, plots: list) -> None:
-    drawn = set()
-    for variant in plots:
-        _, graph = panel.plot_product(variant.path, variant.plot if variant.plot in drawn else -1,
-                                      product_inputs=variant.inputs)
-        drawn.add(variant.plot)
-        _label_once_drawn(graph._impl, variant.label)
+def _draw_row(panel, row: Row) -> None:
+    plot = None
+    for curve, color in zip(row.curves, _CURVE_COLORS):
+        inputs = {"product_inputs": curve.inputs} if curve.inputs else {}
+        plot, graph = panel.plot_product(curve.path, -1 if plot is None else len(panel.plots) - 1, **inputs)
+        _rename(graph, curve.label)
+        style = partial(_use_log_colors, plot, graph, row.color_range) if row.color_range \
+            else partial(_show_points, graph, color)
+        _style_at_first_data(graph, style)
 
 
-def _label_once_drawn(graph, label: str) -> None:
-    """The provider names a product's graph and user_api cannot rename it: without this
-    every line of a plot is labelled with the same moment name. A product graph has no
-    line until its data arrives, so the label is applied then (it survives refetches)."""
-    def relabel(*_):
-        if graph.line_count() == 1 and graph.labels() != [label]:
-            graph.set_labels([label])
+def _style_at_first_data(graph, style) -> None:
+    """A graph has no line to style before its first data, and SciQLop fits the colours to it just after:
+    hence the timer, which runs once that fit is done."""
+    changed = getattr(graph._impl, "data_changed", None)
+    if changed is None:
+        style()
+        return
 
-    graph.data_changed.connect(relabel)
+    def restyle():
+        if style():
+            changed.disconnect(on_data)
+
+    def on_data(*_):
+        QTimer.singleShot(0, graph._impl, restyle)
+
+    changed.connect(on_data)
+
+
+def _use_log_colors(plot, graph, color_range: tuple) -> bool:
+    graph.z_log_scale = True
+    if hasattr(plot, "set_axis_range"):  # SciQLop 0.13
+        plot.set_axis_range("z", *color_range)
+    return True
+
+
+def _show_points(graph, color: str) -> bool:
+    """Most records have no accepted fit: a lone one has no neighbour to draw a line to."""
+    if not hasattr(graph, "marker"):  # SciQLop 0.15
+        return True
+    from SciQLop.user_api.plot import MarkerShape
+
+    graph.color, graph.marker_color = color, color
+    graph.marker, graph.marker_size = MarkerShape.FilledCircle, 5
+    return graph.marker is not None
+
+
+def _rename(graph, label: str) -> None:
+    """user_api names a product's graph after the product, and cannot rename it."""
+    if label:
+        graph._impl.set_name(label)

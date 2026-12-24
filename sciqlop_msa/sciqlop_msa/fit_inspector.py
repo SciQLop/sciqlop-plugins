@@ -1,33 +1,19 @@
 """Dock showing, record by record, the spectrum a moment fit used and every model it tried."""
 import threading
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-import numpy as np
-from PySide6.QtCore import QDate, QObject, Qt, Signal
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QTabWidget, QTextBrowser, QDateEdit, QHBoxLayout, QLabel, QPushButton, QSlider,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, Signal
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QHBoxLayout, QLabel, QSlider, QTableWidget,
+                               QTableWidgetItem, QTabWidget, QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
-from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_MASS_TABLE
-from .moments_inspect import BEST_CURVE_LABELS, CANDIDATE_MODELS, best_curves, candidate_totals, \
-    inspectable_records, load_day, record_view
+from .fit_plots import FitPlots
+from .flybys import flybys
+from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, SPECIES_MASS_TABLE
+from .moments_inspect import MODEL_LABELS, RecordView, day_ranges, inspectable_records, load_day, nearest_record, \
+    populations_text, record_view
 
-_DEFAULT_DAY = QDate(2025, 1, 8)
-_TABLE_COLUMNS = ("Model", "χ²", "n (cm⁻³)", "T_c (eV)", "T_eff (eV)", "Parameters", "Status")
-_USED, _DROPPED, _FLOOR = QColor("#1f2937"), QColor("#9ca3af"), QColor("#dc2626")
-_BEST_COLORS = [QColor(c) for c in ("#2563eb", "#16a34a", "#ea580c", "#9333ea", "#111827")]
-_CANDIDATE_COLORS = [QColor(c) for c in ("#d1d5db", "#f9a8d4", "#93c5fd", "#86efac", "#fdba74")]
-
-
-def _log_plot(x_label: str, y_label: str):
-    from SciQLopPlots import SciQLopPlot
-
-    plot = SciQLopPlot()
-    for axis, label in ((plot.x_axis(), x_label), (plot.y_axis(), y_label)):
-        axis.set_log(True)
-        axis.set_label(label)
-    return plot
+_TABLE_COLUMNS = ("Model", "χ²", "n (cm⁻³)", "T core (eV)", "T effective (eV)", "Populations", "Verdict")
 
 
 def _method_doc() -> QTextBrowser:
@@ -37,169 +23,240 @@ def _method_doc() -> QTextBrowser:
     return doc
 
 
-def _where(mask: np.ndarray, values: np.ndarray) -> np.ndarray:
-    return np.ascontiguousarray(np.where(mask, values, np.nan))
+def _combo(choices: dict, tip: str) -> QComboBox:
+    combo = QComboBox()
+    for label, value in choices.items():
+        combo.addItem(label, value)
+    combo.setToolTip(tip)
+    return combo
 
 
-def _candidate_row(candidate, index: int, accepted, chi2_max: float) -> tuple:
-    params = ", ".join(f"{k}={v:.3g}" for k, v in candidate.params.items() if k != "model")
-    if candidate is accepted:
-        status = "accepted"
-    elif index == 0:
-        status = f"rejected (χ² > {chi2_max:g})"
-    else:
-        status = ""
-    return (candidate.model, f"{candidate.chi2:.3g}", f"{candidate.n_tot:.3g}", f"{candidate.T_c:.3g}",
-            f"{candidate.T_eff:.3g}", params, status)
+def _utc(time: float) -> datetime:
+    return datetime.fromtimestamp(time, tz=timezone.utc)
+
+
+def _flyby_days() -> dict:
+    """Every day with data, the last flyby first."""
+    days = {}
+    for flyby in reversed(flybys()):
+        first, last = _utc(flyby.start).date(), _utc(flyby.stop).date()
+        for offset in range((last - first).days + 1):
+            day = first + timedelta(days=offset)
+            days[f"{flyby.name}: {day}"] = day
+    return days
+
+
+def _step_button(arrow, tip: str) -> QToolButton:
+    button = QToolButton()
+    button.setArrowType(arrow)
+    button.setToolTip(tip)
+    button.setAutoRepeat(True)
+    return button
+
+
+def _verdict(view: RecordView, index: int) -> str:
+    if index > 0:
+        return ""
+    return "Accepted" if view.accepted else f"Rejected, χ² is above {view.chi2_max:g}"
+
+
+def _table_rows(view: RecordView) -> list:
+    return [(MODEL_LABELS[c.model], f"{c.chi2:.3g}", f"{c.n_tot:.3g}", f"{c.T_c:.3g}", f"{c.T_eff:.3g}",
+             populations_text(c), _verdict(view, i)) for i, c in enumerate(view.candidates)]
 
 
 class _DayLoader(QObject):
     loaded = Signal(object)
 
-    def load(self, species: str, day: date, model: str, floor: str):
+    def load(self, request: tuple) -> None:
         # The first fit of a day runs every record through up to three curve_fits: keep it off the GUI thread.
-        request = (species, day, model, floor)
-        threading.Thread(target=lambda: self.loaded.emit((request, load_day(*request))), daemon=True).start()
+        threading.Thread(target=self._run, args=(request,), daemon=True).start()
+
+    def _run(self, request: tuple) -> None:
+        result = (request, load_day(*request))
+        try:
+            self.loaded.emit(result)
+        except RuntimeError:  # the inspector was closed meanwhile
+            pass
 
 
 class FitInspector(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("MSA Fit Inspector")
+        self.loading = False
         self._day_data = None
         self._records = []
-        self._graphs = None
+        self._goal_time = None  # where to stay when another day, species or model is loaded
         self._loader = _DayLoader(self)
         self._loader.loaded.connect(self._on_day_loaded)
-        self._build_ui()
+        self._create_widgets()
+        self._lay_out()
+        self._connect()
 
-    def _build_ui(self):
-        self._species = QComboBox()
-        self._species.addItems(list(SPECIES_MASS_TABLE))
-        self._day = QDateEdit(_DEFAULT_DAY)
-        self._day.setCalendarPopup(True)
-        self._day.setDisplayFormat("yyyy-MM-dd")
-        self._model = QComboBox()
-        for label, model in MODEL_CHOICES.items():
-            self._model.addItem(label, model)
-        self._floor = QComboBox()
-        for label, floor in FLOOR_CHOICES.items():
-            self._floor.addItem(label, floor)
-        load = QPushButton("Load day")
-        load.clicked.connect(self._request_day)
-        self._record = QSlider(Qt.Horizontal)
-        self._record.setEnabled(False)
-        self._record.valueChanged.connect(lambda position: self._show_record(self._records[position]))
-        self._fitted_only = QCheckBox("Fitted records only")
-        self._fitted_only.setChecked(True)
-        self._fitted_only.toggled.connect(self._reset_records)
-        self._status = QLabel("Pick a species and a day, then load it.")
-        self._flux_plot = _log_plot("Kinetic energy (eV)", "Energy flux (cm⁻² s⁻¹ sr⁻¹ eV⁻¹)")
-        self._psd_plot = _log_plot("Kinetic energy (eV)", "Phase-space density (s³ m⁻⁶)")
-        self._table = QTableWidget(0, len(_TABLE_COLUMNS))
-        self._table.setHorizontalHeaderLabels(_TABLE_COLUMNS)
-        self._table.horizontalHeader().setStretchLastSection(True)
+    def _create_widgets(self) -> None:
+        self.species = _combo({SPECIES_LABELS[s]: s for s in SPECIES_MASS_TABLE}, "Which ions")
+        self.day = _combo(_flyby_days(), "Days with MSA data")
+        self.day.setCurrentIndex(self._index_of_day(flybys()[-1].closest_approach))
+        self.model = _combo(MODEL_CHOICES, "Which models to try. The Method tab describes them")
+        self.floor = _combo(FLOOR_CHOICES, "Which points a fit may use. The Method tab says what it changes")
+        self.previous_button = _step_button(Qt.LeftArrow, "Previous record")
+        self.next_button = _step_button(Qt.RightArrow, "Next record")
+        self.slider = QSlider(Qt.Horizontal)
+        self.slider.setToolTip("Move through the day. The arrow keys work too")
+        self.fitted_only = QCheckBox("Only records with a fit")
+        self.fitted_only.setChecked(True)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.plots = FitPlots()
+        self.table = QTableWidget(0, len(_TABLE_COLUMNS))
+        self.table.setHorizontalHeaderLabels(_TABLE_COLUMNS)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.verticalHeader().hide()
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self._enable_steps(False)
 
-        controls = QHBoxLayout()
-        for widget in (QLabel("Species"), self._species, QLabel("Day"), self._day, QLabel("Model"), self._model,
-                       QLabel("Floor"), self._floor, load, self._fitted_only):
-            controls.addWidget(widget)
-        controls.addWidget(self._record, stretch=1)
+    def _lay_out(self) -> None:
+        choices, steps = QHBoxLayout(), QHBoxLayout()
+        for label, widget in (("Ions", self.species), ("Day", self.day), ("Model", self.model),
+                              ("Noise floor", self.floor)):
+            choices.addWidget(QLabel(label))
+            choices.addWidget(widget)
+            choices.addSpacing(12)
+        choices.addStretch()
+        for widget in (self.previous_button, self.slider, self.next_button, self.fitted_only):
+            steps.addWidget(widget)
         inspector = QWidget()
         layout = QVBoxLayout(inspector)
-        layout.addLayout(controls)
-        layout.addWidget(self._status)
-        layout.addWidget(self._flux_plot, stretch=2)
-        layout.addWidget(self._psd_plot, stretch=3)
-        layout.addWidget(self._table, stretch=1)
+        layout.addLayout(choices)
+        layout.addLayout(steps)
+        layout.addWidget(self.status)
+        layout.addWidget(self.plots, stretch=5)
+        layout.addWidget(self.table, stretch=1)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(inspector, "Inspector")
+        self.tabs.addTab(_method_doc(), "Method")
+        QVBoxLayout(self).addWidget(self.tabs)
 
-        tabs = QTabWidget()
-        tabs.addTab(inspector, "Inspector")
-        tabs.addTab(_method_doc(), "Method")
-        QVBoxLayout(self).addWidget(tabs)
+    def _connect(self) -> None:
+        for combo in (self.species, self.day, self.model, self.floor):
+            combo.currentIndexChanged.connect(self._load)
+        self.slider.valueChanged.connect(self._show_record)
+        self.previous_button.clicked.connect(lambda: self.slider.setValue(self.slider.value() - 1))
+        self.next_button.clicked.connect(lambda: self.slider.setValue(self.slider.value() + 1))
+        self.fitted_only.toggled.connect(self._list_records)
 
-    def _request_day(self):
-        self._record.setEnabled(False)
-        self._status.setText("Loading and fitting the day, the first time can take a while…")
-        self._loader.load(*self._request())
+    @property
+    def record(self) -> "int | None":
+        return self._records[self.slider.value()] if self._records else None
+
+    def view_of(self, record: int) -> RecordView:
+        species, floor, day = self._day_data
+        return record_view(day.spectra, day.fits, record, species, floor)
+
+    def show_time(self, time: float) -> None:
+        """Go to the record closest to `time`, whatever its day."""
+        self._goal_time = time
+        with QSignalBlocker(self.day):
+            self.day.setCurrentIndex(self._index_of_day(_utc(time).date()))
+        self.show_inspector_tab()
+        self._load()
+
+    def show_inspector_tab(self) -> None:
+        self.tabs.setCurrentIndex(0)
+
+    def show_method_tab(self) -> None:
+        self.tabs.setCurrentIndex(1)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._day_data is None:
+            self._load()
+
+    def _index_of_day(self, day: date) -> int:
+        days = [self.day.itemData(i) for i in range(self.day.count())]  # findData never matches a Python date
+        if day not in days:
+            self.day.addItem(str(day), day)
+            return len(days)
+        return days.index(day)
 
     def _request(self) -> tuple:
-        return (self._species.currentText(), self._day.date().toPython(), self._model.currentData(),
-                self._floor.currentData())
+        return (self.species.currentData(), self.day.currentData(), self.model.currentData(), self.floor.currentData())
 
-    def _on_day_loaded(self, result):
+    def _load(self, *_) -> None:
+        self._enable_steps(False)
+        self.status.setText(f"Fitting {self.species.currentText()} on {self.day.currentData()}… "
+                            "The first time takes up to half a minute.")
+        if not self.loading:  # else the end of the running load asks for the last choice
+            self.loading = True
+            self._loader.load(self._request())
+
+    def _on_day_loaded(self, result: tuple) -> None:
         request, loaded = result
+        self.loading = False
         if request != self._request():
-            return
-        species, _, _, floor = request
-        if loaded.error:
-            self._status.setText(loaded.error)
-            return
-        self._day_data = (species, floor, loaded.spectra, loaded.fits)
-        self._reset_records()
+            self._load()
+        elif loaded.error:
+            self._day_data = None
+            self._show_nothing(loaded.error)
+        else:
+            self._show_day(request[0], request[3], loaded)
 
-    def _reset_records(self):
-        if self._day_data is None:
+    def _show_nothing(self, why: str) -> None:
+        self._records = []
+        self._enable_steps(False)
+        self.plots.clear()
+        self.table.setRowCount(0)
+        self.status.setText(why)
+
+    def _show_day(self, species: str, floor: str, loaded) -> None:
+        self._day_data = (species, floor, loaded)
+        self.plots.set_ranges(day_ranges(loaded.spectra, species, floor))
+        self._list_records()
+
+    def _list_records(self, *_) -> None:
+        if self._day_data is None or self.loading:
             return
-        self._records = inspectable_records(self._day_data[3], self._fitted_only.isChecked())
-        self._record.setEnabled(bool(self._records))
+        day = self._day_data[2]
+        self._records = inspectable_records(day.fits, self.fitted_only.isChecked())
         if not self._records:
-            self._status.setText("No record of this day has a fit; untick 'Fitted records only' to see them all.")
+            self._show_nothing("No record of this day has a fit. Untick “Only records with a fit” to see them all.")
             return
-        self._record.blockSignals(True)
-        self._record.setRange(0, len(self._records) - 1)
-        self._record.setValue(0)
-        self._record.blockSignals(False)
-        self._show_record(self._records[0])
+        with QSignalBlocker(self.slider):
+            self.slider.setRange(0, len(self._records) - 1)
+            self.slider.setValue(self._position_to_show(day.spectra.time))
+        self._show_record()
 
-    def _show_record(self, index: int):
-        species, floor, spectra, fits = self._day_data
-        view = record_view(spectra, fits, index, species, floor)
-        A = SPECIES_MASS_TABLE[species][0]
-        self._ensure_graphs(view.energy)
-        self._update_graphs(view, A)
+    def _position_to_show(self, times) -> int:
+        return 0 if self._goal_time is None else nearest_record(self._records, times, self._goal_time)
+
+    def _show_record(self, *_) -> None:
+        if self.loading or not self._records:
+            return
+        view = self.view_of(self.record)
+        self._goal_time = view.time
+        self.plots.show_record(view, SPECIES_MASS_TABLE[self._day_data[0]][0])
         self._fill_table(view)
-        when = datetime.fromtimestamp(view.time, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        verdict = view.accepted.model if view.accepted else "no accepted fit"
-        self._status.setText(f"{species} — record {index + 1}/{len(spectra.time)} — {when} UTC — "
-                             f"{int(view.used.sum())}/{len(view.used)} points used — {verdict}")
+        self._enable_steps(True)
+        self.status.setText(self._describe(view))
 
-    def _ensure_graphs(self, energy: np.ndarray):
-        from SciQLopPlots import GraphMarkerShape
+    def _describe(self, view: RecordView) -> str:
+        return (f"{SPECIES_LABELS[self._day_data[0]]}, {_utc(view.time):%Y-%m-%d %H:%M:%S} UTC "
+                f"(record {self.record + 1} of {len(self._day_data[2].spectra.time)}): {view.verdict}. "
+                f"{int(view.used.sum())} of {len(view.used)} points used.")
 
-        if self._graphs is not None:
-            return
-        nan = np.full(len(energy), np.nan)
-        nans = lambda count: np.ascontiguousarray(np.full((len(energy), count), np.nan))
-        self._graphs = {
-            "flux_used": self._flux_plot.scatter(energy, nan, ["used"], [_USED], GraphMarkerShape.FilledCircle),
-            "flux_dropped": self._flux_plot.scatter(energy, nan, ["dropped"], [_DROPPED], GraphMarkerShape.Circle),
-            "floor": self._flux_plot.line(energy, nan, ["noise floor"], [_FLOOR]),
-            "f_used": self._psd_plot.scatter(energy, nan, ["used"], [_USED], GraphMarkerShape.FilledCircle),
-            "f_dropped": self._psd_plot.scatter(energy, nan, ["dropped"], [_DROPPED], GraphMarkerShape.Circle),
-            "candidates": self._psd_plot.line(energy, nans(len(CANDIDATE_MODELS)),
-                                              [f"{m} total" for m in CANDIDATE_MODELS], _CANDIDATE_COLORS),
-            "best": self._psd_plot.line(energy, nans(len(BEST_CURVE_LABELS)),
-                                        [f"best {label}" for label in BEST_CURVE_LABELS], _BEST_COLORS),
-        }
+    def _enable_steps(self, enabled: bool) -> None:
+        self.slider.setEnabled(enabled)
+        self.previous_button.setEnabled(enabled and self.slider.value() > 0)
+        self.next_button.setEnabled(enabled and self.slider.value() < self.slider.maximum())
 
-    def _update_graphs(self, view, A: float):
-        energy, g = view.energy, self._graphs
-        g["flux_used"].set_data(energy, _where(view.used, view.flux))
-        g["flux_dropped"].set_data(energy, _where(~view.used, view.flux))
-        g["floor"].set_data(energy, np.full(len(energy), view.floor_flux))
-        g["f_used"].set_data(energy, _where(view.used, view.f_obs))
-        g["f_dropped"].set_data(energy, _where(~view.used, view.f_obs))
-        g["candidates"].set_data(energy, np.ascontiguousarray(candidate_totals(view, A)))
-        g["best"].set_data(energy, np.ascontiguousarray(best_curves(view, A)))
-        for plot in (self._flux_plot, self._psd_plot):
-            plot.rescale_axes()
-            plot.replot()
-
-    def _fill_table(self, view):
-        rows = [_candidate_row(c, i, view.accepted, view.chi2_max) for i, c in enumerate(view.candidates)]
-        self._table.setRowCount(len(rows))
+    def _fill_table(self, view: RecordView) -> None:
+        rows = _table_rows(view)
+        self.table.setRowCount(len(rows))
         for r, row in enumerate(rows):
             for c, text in enumerate(row):
-                self._table.setItem(r, c, QTableWidgetItem(text))
-        self._table.resizeColumnsToContents()
+                item = QTableWidgetItem(text)
+                item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
+                self.table.setItem(r, c, item)
+        self.table.resizeColumnsToContents()

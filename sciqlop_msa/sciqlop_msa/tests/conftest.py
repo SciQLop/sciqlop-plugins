@@ -19,6 +19,8 @@ from unittest.mock import MagicMock
 os.environ.setdefault(
     "SPEASY_CACHE_PATH", os.path.join(tempfile.gettempdir(), "sciqlop_msa_test_cache")
 )
+# No test asks a data server: without this, `import speasy` waits for NASA's when it is down.
+os.environ["SPEASY_CORE_DISABLED_PROVIDERS"] = "amda,archive,cda,cdpp3dview,csa,hapi,ssc,UiowaEphTool"
 
 import pytest
 

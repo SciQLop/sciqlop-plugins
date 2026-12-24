@@ -5,7 +5,7 @@ from typing import Annotated
 import numpy as np
 
 from .moments_compute import fit_day
-from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_MASS_TABLE
+from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, SPECIES_MASS_TABLE
 
 # Module level: SciQLop evaluates the callback's Annotated[...] knob annotation
 # against this module's globals, a lazy import would be invisible to it.
@@ -20,9 +20,9 @@ _MODEL_KNOB = Knob(choices=tuple(MODEL_CHOICES.items()), label="Model")
 _FLOOR_KNOB = Knob(choices=tuple(FLOOR_CHOICES.items()), label="Noise floor")
 
 FIELDS = {
-    "density": ("n_tot", "cm^-3"),
-    "T_c": ("T_c", "eV"),
-    "T_eff": ("T_eff", "eV"),
+    "density": ("n_tot", "cm^-3", "Density", "density"),
+    "T_c": ("T_c", "eV", "T core", "core temperature"),
+    "T_eff": ("T_eff", "eV", "T effective", "effective temperature"),
 }
 
 _APPROXIMATE_SPECIES = {
@@ -47,8 +47,13 @@ def _description(species: str, field: str) -> str:
     return f"{base} Approximate: fitted assuming a {approx}" if approx else base
 
 
+def product_name(species: str, field: str) -> str:
+    approximate = " (approx.)" if species in _APPROXIMATE_SPECIES else ""
+    return f"{SPECIES_LABELS[species]} {FIELDS[field][3]}{approximate}"
+
+
 def _make_callback(species: str, field: str):
-    attr, unit = FIELDS[field]
+    attr, unit, axis_label, _ = FIELDS[field]
 
     def callback(start: float, stop: float, model: Annotated[str, _MODEL_KNOB] = "auto",
                  floor: Annotated[str, _FLOOR_KNOB] = "legacy"):
@@ -84,7 +89,7 @@ def _make_callback(species: str, field: str):
                 values=value,
                 meta={
                     "UNITS": unit,
-                    "LABLAXIS": field,
+                    "LABLAXIS": axis_label,
                     "SCALETYP": "log",
                     "CATDESC": _description(species, field),
                 },
@@ -100,15 +105,14 @@ def register_moments_vps() -> list:
 
     for species in SPECIES_MASS_TABLE:
         for field in FIELDS:
-            display_name = f"{field} ({species}, approx.)" if species in _APPROXIMATE_SPECIES else None
-            label = f"{field} (approx.)" if species in _APPROXIMATE_SPECIES else field
+            name = product_name(species, field)
             vp = create_virtual_product(
                 path=f"msa/moments_fit/{species}/{field}",
                 callback=_make_callback(species, field),
                 product_type=VirtualProductType.Scalar,
-                labels=[label],
+                labels=[name],
                 cachable=True,
-                display_name=display_name,
+                display_name=name,
             )
             _registered_vps.append(vp)
     return _registered_vps

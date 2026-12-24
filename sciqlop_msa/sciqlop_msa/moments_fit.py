@@ -40,6 +40,7 @@ SPECIES_MASS_TABLE = {
     "heavies": (16.0, 1),
     "total": (1.00728, 1),
 }
+SPECIES_LABELS = {"h_plus": "H⁺", "alphas": "He²⁺", "heavies": "Heavies", "total": "All ions"}
 
 
 @dataclass
@@ -503,7 +504,7 @@ def accepted_fit(candidates: list, chi2_max: float = CHI2_MAX) -> "FitResult | N
     return None
 
 
-_POPULATIONS = {
+POPULATIONS_OF = {
     "max": {"core": ("maxwellian", "nc", "Tc")},
     "kap": {"core": ("kappa", "nc", "Tc")},
     "max_kap": {"core": ("maxwellian", "nc", "Tc"), "halo": ("kappa", "nh", "Th")},
@@ -521,7 +522,7 @@ def model_components(params: dict, E_eV: np.ndarray, A: float) -> dict:
             return kappa_distribution(E_eV, params[n_key], params[T_key], params["kappa"], A)
         return maxwellian(E_eV, params[n_key], params[T_key], A)
 
-    return {name: evaluate(*spec) for name, spec in _POPULATIONS[params["model"]].items()}
+    return {name: evaluate(*spec) for name, spec in POPULATIONS_OF[params["model"]].items()}
 
 
 def effective_temperature(params: dict) -> float:

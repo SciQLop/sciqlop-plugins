@@ -17,7 +17,7 @@ from .moments_fit import (SPECIES_MASS_TABLE, accepted_fit, chi2_limit, fit_cand
                           usable_points)
 from .moments_source import fetch_day
 
-_MIN_POINTS_TO_FIT = 6
+MIN_POINTS_TO_FIT = 6
 
 
 @dataclass
@@ -69,7 +69,7 @@ def record_candidates(energy: np.ndarray, flux_row: np.ndarray, A: float, q: int
     f_obs = flux_to_phase_space_density(energy, flux_row, A, q)
     floor_flux, weighted = noise_floor(floor)
     mask = usable_points(flux_row, f_obs, floor_flux)
-    if mask.sum() < _MIN_POINTS_TO_FIT:
+    if mask.sum() < MIN_POINTS_TO_FIT:
         return []
     sigma = poisson_sigma(flux_row) if weighted else None
     return fit_candidates(kinetic_energy_eV(energy, q), f_obs, mask, A, model, sigma)

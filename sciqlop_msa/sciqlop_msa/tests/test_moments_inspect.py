@@ -92,7 +92,7 @@ def test_load_day_without_data_says_so():
         loaded = moments_inspect.load_day("h_plus", date(2020, 1, 1))
 
     assert loaded.fits is None
-    assert "No MSA h_plus data on 2020-01-01" in loaded.error
+    assert "No MSA data for H⁺ on 2020-01-01" in loaded.error
 
 
 def test_inspectable_records_skip_records_without_candidates_on_request():

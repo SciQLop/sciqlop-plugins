@@ -1,0 +1,200 @@
+"""The Fit Inspector with real Qt and SciQLopPlots widgets, and made-up spectra."""
+import time
+from datetime import date, datetime, timezone
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QApplication
+
+from sciqlop_msa import fit_inspector, moments_compute, moments_inspect
+from sciqlop_msa.flybys import flybys
+from sciqlop_msa.moments_inspect import LoadedDay
+from sciqlop_msa.moments_source import DaySpectra
+from sciqlop_msa.tests.test_moments_compute import _synthetic_day_spectra
+
+MIDNIGHT = datetime(2025, 1, 8, tzinfo=timezone.utc).timestamp()
+
+
+def _day(records=4):
+    """Records 1 and 3 have no usable point; each fitted one is ten times stronger than the one before."""
+    one = _synthetic_day_spectra()
+    flux = np.stack([one.flux[i % 2] * 10.0 ** (i // 2) for i in range(records)])
+    spectra = DaySpectra(time=MIDNIGHT + 3600.0 * np.arange(records), energy=one.energy, flux=flux)
+    with patch("sciqlop_msa.moments_compute.fetch_day", return_value=spectra):
+        return LoadedDay(spectra, moments_compute._fit_day_uncached("h_plus", date(2025, 1, 8)), None)
+
+
+def _spin_until(condition, timeout=5.0):
+    end = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < end, "timeout"
+        QApplication.processEvents()
+        time.sleep(0.002)
+
+
+@pytest.fixture
+def requests(monkeypatch):
+    asked, day = [], _day()
+
+    def load_day(species, day_asked, model, floor):
+        asked.append((species, day_asked, model, floor))
+        return day
+
+    monkeypatch.setattr(fit_inspector, "load_day", load_day)
+    return asked
+
+
+@pytest.fixture
+def inspector(requests):
+    QApplication.instance() or QApplication([])
+    widget = fit_inspector.FitInspector()
+    widget.resize(1100, 800)
+    yield widget
+    _spin_until(lambda: not widget.loading)
+    widget.close()
+
+
+@pytest.fixture
+def shown(inspector):
+    inspector.show()
+    _spin_until(lambda: inspector.record is not None)
+    return inspector
+
+
+def _range(axis):
+    return axis.range().start(), axis.range().stop()
+
+
+def test_nothing_is_loaded_until_the_inspector_is_shown(inspector, requests):
+    QApplication.processEvents()
+    assert requests == []
+
+    inspector.show()
+    _spin_until(lambda: inspector.record is not None)
+    assert len(requests) == 1
+
+
+def test_both_plots_show_every_point_of_the_day(shown):
+    f_low, f_high = _range(shown.plots.psd_plot.y_axis())
+    flux_low, flux_high = _range(shown.plots.flux_plot.y_axis())
+
+    for record in (0, 2):
+        view = shown.view_of(record)
+        assert f_low <= view.f_obs[view.f_obs > 0].min() and view.f_obs.max() <= f_high
+        assert flux_low <= view.flux[view.flux > 0].min() and view.flux.max() <= flux_high
+
+
+def test_the_scale_stays_still_from_one_record_to_the_next(shown):
+    before = _range(shown.plots.psd_plot.y_axis())
+
+    shown.next_button.click()
+
+    assert shown.record == 2 and _range(shown.plots.psd_plot.y_axis()) == before
+
+
+def test_curves_are_never_cut_between_two_energies(shown):
+    assert all(curve.gap_threshold() == 0 for curve in shown.plots.curves)
+
+
+def test_choosing_another_species_loads_it_and_stays_at_the_same_time(shown, requests):
+    shown.next_button.click()
+
+    shown.species.setCurrentIndex(1)
+    _spin_until(lambda: not shown.loading)
+
+    assert requests[-1][0] == "alphas" and shown.record == 2
+
+
+def test_the_last_choice_wins_when_made_during_a_load(inspector, requests, monkeypatch):
+    day = _day()
+
+    def slow(species, *rest):
+        requests.append((species, *rest))
+        time.sleep(0.1)
+        return day
+
+    monkeypatch.setattr(fit_inspector, "load_day", slow)
+    inspector.show()
+    _spin_until(lambda: requests)
+    for species in (1, 2, 3):
+        inspector.species.setCurrentIndex(species)
+    _spin_until(lambda: not inspector.loading)
+
+    assert [r[0] for r in requests] == ["h_plus", "total"]
+    assert "All ions" in inspector.status.text()
+
+
+def test_show_time_goes_to_the_nearest_record_of_that_day(shown, requests):
+    shown.show_time(MIDNIGHT + 7000.0)
+    _spin_until(lambda: not shown.loading)
+    assert shown.record == 2
+
+    shown.show_time(datetime(2030, 5, 4, 12, tzinfo=timezone.utc).timestamp())
+    _spin_until(lambda: not shown.loading)
+    assert requests[-1][1] == date(2030, 5, 4) and shown.day.currentData() == date(2030, 5, 4)
+
+
+def test_show_time_picks_the_flyby_day_already_in_the_list(shown):
+    days = shown.day.count()
+
+    shown.show_time(datetime(2023, 6, 19, 12, tzinfo=timezone.utc).timestamp())
+
+    assert shown.day.count() == days and shown.day.currentText() == "Mercury 3: 2023-06-19"
+
+
+def test_the_day_shown_first_is_the_closest_approach_of_the_last_flyby(inspector):
+    last = flybys()[-1]
+
+    assert inspector.day.currentText() == f"{last.name}: {last.closest_approach}"
+
+
+def test_a_record_without_a_fit_says_why(shown):
+    shown.fitted_only.setChecked(False)
+    shown.next_button.click()
+
+    assert shown.record == 1
+    assert "needs 6" in shown.status.text()
+
+
+def test_a_day_that_cannot_be_loaded_clears_the_plots_and_says_why(shown, monkeypatch):
+    monkeypatch.setattr(fit_inspector, "load_day", lambda *a: LoadedDay(None, None, "No data that day."))
+
+    shown.species.setCurrentIndex(1)
+    _spin_until(lambda: not shown.loading)
+
+    assert shown.status.text() == "No data that day." and shown.record is None
+    assert not shown.slider.isEnabled() and shown.table.rowCount() == 0
+
+    shown.fitted_only.setChecked(False)
+    assert shown.record is None and shown.status.text() == "No data that day."
+
+
+def test_the_table_reads_in_words_and_cannot_be_edited(shown):
+    texts = [shown.table.item(0, c).text() for c in range(shown.table.columnCount())]
+
+    assert texts[0] == "Maxwellian + kappa" and texts[-1] == "Accepted"
+    assert "κ" in " ".join(texts) and "nc=" not in " ".join(texts)
+    assert not shown.table.item(0, 0).flags() & Qt.ItemIsEditable
+
+
+def test_the_plots_follow_a_dark_window(shown):
+    dark = QPalette(shown.palette())
+    dark.setColor(QPalette.Window, QColor("#101020"))
+    dark.setColor(QPalette.Base, QColor("#101020"))
+    dark.setColor(QPalette.Text, QColor("#f0f0f0"))
+
+    shown.setPalette(dark)
+    QApplication.processEvents()
+
+    assert shown.plots.psd_plot.theme().background().name() == "#101020"
+    assert {graph.colors()[0].name() for graph in shown.plots.used_points} == {"#f0f0f0"}
+
+
+def test_nearest_record_among_those_shown():
+    times = np.array([0.0, 10.0, 20.0, 30.0])
+
+    assert moments_inspect.nearest_record([0, 2, 3], times, 11.0) == 1
+    assert moments_inspect.nearest_record([], times, 11.0) is None

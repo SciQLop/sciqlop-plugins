@@ -195,3 +195,16 @@ def test_check_login_reports_server_status(monkeypatch, status):
     assert credentials.check_login("alice", "s3cret") == status
     method, url, headers = calls[0]
     assert method == "HEAD" and MSA_HOST in url and "authorization" in headers
+
+
+def test_login_problem_tells_what_to_do_about_a_missing_or_refused_login(tmp_path, monkeypatch):
+    path = tmp_path / ".netrc"
+    monkeypatch.setattr(credentials, "netrc_path", lambda: path)
+    assert "No login" in credentials.login_problem()
+
+    path.write_text(f"machine {credentials.MSA_HOST} login a password b\n")
+    path.chmod(0o600)
+    assert credentials.login_problem() is None
+
+    path.write_text("default login a password b\n")
+    assert credentials.login_problem() is None

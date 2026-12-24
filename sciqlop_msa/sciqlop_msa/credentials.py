@@ -5,6 +5,7 @@ Speasy asks Python's `netrc` module, which reads `~/.netrc` on every OS (on Wind
 """
 import base64
 import logging
+import netrc
 import os
 import re
 import stat
@@ -161,6 +162,23 @@ def _readable_by_others(path: Path) -> bool:
 
 def saved_login() -> str | None:
     return read_login(_read(netrc_path()), MSA_HOST)
+
+
+def _speasy_has_a_login(path: Path) -> bool:
+    try:
+        return netrc.netrc(str(path)).authenticators(MSA_HOST) is not None
+    except (OSError, netrc.NetrcParseError):
+        return False
+
+
+def login_problem() -> str | None:
+    """Why Speasy would ask the MSA server without a login, None when it has one."""
+    path = netrc_path()
+    if _speasy_has_a_login(path) and not _readable_by_others(path):
+        return None
+    if saved_login() is None:
+        return f"No login is saved for the MSA data server ({MSA_HOST})."
+    return f"Your MSA login is ignored because other users can read {path}. Saving it again fixes that."
 
 
 def status_text() -> str:

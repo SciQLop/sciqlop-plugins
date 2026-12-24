@@ -3,9 +3,9 @@ import logging
 import shutil
 
 from PySide6.QtCore import QObject
-from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QMenu, QToolButton
+from PySide6.QtWidgets import QToolButton
 
+from .menu import MsaMenu
 from .moments_vp import register_moments_vps
 
 log = logging.getLogger(__name__)
@@ -61,43 +61,35 @@ def _find_central_area(main_window):
     return welcome.dockAreaWidget() if welcome is not None else None
 
 
-def register_flyby_panel_menu():
+def register_panel_menu(inspect_time):
     """The panel context-menu hook only exists in SciQLop versions newer than 0.13."""
     from SciQLop.user_api import plot
     from .flyby_commands import panel_menu_entries
 
+    def entries(panel):
+        return [("Inspect the fit at the middle of the panel", lambda: inspect_time(panel.time_range.center())),
+                *panel_menu_entries(panel)]
+
     if hasattr(plot, "register_panel_menu"):
-        plot.register_panel_menu("MSA flybys", panel_menu_entries)
+        plot.register_panel_menu("MSA", entries)
 
 
 class MSAPlugin(QObject):
     def __init__(self, main_window):
         super().__init__(main_window)
         self._main_window = main_window
-        self._setup_quicklook_menu()
+        self._menu = MsaMenu(main_window)
         self._setup_fit_inspector()
-        self._setup_flyby_navigation()
         self._setup_login()
+        self._setup_flyby_navigation()
+        self._show_menu()
 
-    def _setup_quicklook_menu(self):
-        from .quicklooks import TEMPLATES, create_quicklook
-
-        self._menu = QMenu("MSA Quick-Looks", self._main_window)
-        for template_name in TEMPLATES:
-            action = QAction(template_name, self._menu)
-            def _on_quicklook(checked, name=template_name):
-                try:
-                    create_quicklook(name)
-                except Exception:
-                    log.exception("Failed to create quick-look '%s'", name)
-            action.triggered.connect(_on_quicklook)
-            self._menu.addAction(action)
-
-        self._quicklook_button = QToolButton(self._main_window)
-        self._quicklook_button.setText("MSA Quick-Looks")
-        self._quicklook_button.setMenu(self._menu)
-        self._quicklook_button.setPopupMode(QToolButton.InstantPopup)
-        self._main_window.toolBar.addWidget(self._quicklook_button)
+    def _show_menu(self):
+        self._menu_button = QToolButton(self._main_window)
+        self._menu_button.setText("MSA")
+        self._menu_button.setMenu(self._menu)
+        self._menu_button.setPopupMode(QToolButton.InstantPopup)
+        self._main_window.toolBar.addWidget(self._menu_button)
         # The toolbar can be hidden; the tools menu is always reachable.
         self._main_window.toolsMenu.addMenu(self._menu)
 
@@ -108,14 +100,32 @@ class MSAPlugin(QObject):
         self._fit_inspector = FitInspector()
         self._main_window.addWidgetIntoDock(QtAds.DockWidgetArea.TopDockWidgetArea, self._fit_inspector,
                                             area=_find_central_area(self._main_window))
-        dock_widget = self._main_window.dock_manager.findDockWidget(self._fit_inspector.windowTitle())
+        self._dock = self._main_window.dock_manager.findDockWidget(self._fit_inspector.windowTitle())
+        if self._dock is not None:
+            self._dock.toggleView(False)
         self._menu.addSeparator()
-        if dock_widget is None:
-            self._menu.addAction("MSA Fit Inspector", self._fit_inspector.show)
+        self._menu.addAction("Fit inspector", self._open_inspector)
+        self._menu.addAction("How the moments are computed", self._open_method)
+
+    def _raise_inspector(self):
+        # The dock keeps the inspector tabbed with welcome; show() on the widget would not.
+        if self._dock is None:
+            self._fit_inspector.show()
             return
-        dock_widget.toggleView(False)
-        # The QtAds toggle action keeps the dock tabbed with welcome; show() on the widget would not.
-        self._menu.addAction(dock_widget.toggleViewAction())
+        self._dock.toggleView(True)
+        self._dock.setAsCurrentTab()
+
+    def _open_inspector(self):
+        self._fit_inspector.show_inspector_tab()
+        self._raise_inspector()
+
+    def _open_method(self):
+        self._fit_inspector.show_method_tab()
+        self._raise_inspector()
+
+    def _inspect_time(self, time: float):
+        self._fit_inspector.show_time(time)
+        self._raise_inspector()
 
     def _setup_flyby_navigation(self):
         from SciQLop.core.sciqlop_application import sciqlop_app
@@ -130,7 +140,7 @@ class MSAPlugin(QObject):
             register_flyby_commands(sciqlop_app().command_registry)
         except Exception:
             log.exception("Failed to register the MSA flyby commands")
-        register_flyby_panel_menu()
+        register_panel_menu(self._inspect_time)
 
     def _setup_login(self):
         try:
@@ -139,7 +149,8 @@ class MSAPlugin(QObject):
             log.exception("This SciQLop cannot show the MSA login form; write ~/.netrc by hand")
             return
         self._menu.addSeparator()
-        self._menu.addAction("MSA data server login…", lambda: CredentialsDialog(self._main_window).exec())
+        self._menu.ask_login = lambda: CredentialsDialog(self._main_window).exec()
+        self._menu.addAction("Data server login…", self._menu.ask_login)
 
     async def close(self):
         pass

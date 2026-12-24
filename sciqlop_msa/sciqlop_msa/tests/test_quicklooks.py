@@ -2,84 +2,177 @@ import sys
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtWidgets import QApplication
 
 from sciqlop_msa import quicklooks
-from sciqlop_msa.moments_fit import MODEL_CHOICES
+from sciqlop_msa.flybys import flyby_by_label, flybys
+from sciqlop_msa.moments_fit import MODEL_CHOICES, SPECIES_LABELS, SPECIES_MASS_TABLE
+
+VENUS_2 = flyby_by_label("Venus 2 (2021-08-10)")
 
 
-def test_variant_template_puts_one_moment_per_plot_and_every_model_in_it():
-    plots = quicklooks.model_variant_plots("alphas")
-
-    assert [p.plot for p in plots] == [m for m in range(3) for _ in MODEL_CHOICES]
-    assert {p.path for p in plots if p.plot == 1} == {"msa/moments_fit/alphas/T_c"}
-    assert [p.label for p in plots if p.plot == 0] == list(MODEL_CHOICES)
-    assert all(p.inputs == {"model": model, "floor": "legacy"}
-               for p, model in zip(plots, list(MODEL_CHOICES.values()) * 3))
+def _all_curves():
+    return [curve for rows in quicklooks.QUICKLOOKS.values() for row in rows for curve in row.curves]
 
 
-def test_there_is_one_variant_template_per_species():
-    names = [n for n in quicklooks.TEMPLATES if "all models" in n]
+def test_a_species_shows_its_flux_above_its_moments():
+    flux, density, temperatures = quicklooks.moment_rows("alphas")
 
-    assert len(names) == 4 and any("H⁺" in n for n in names)
+    assert flux.color_range and flux.curves[0].path.endswith("diff_dir_en_flux_alphas")
+    assert [c.path for c in density.curves] == ["msa/moments_fit/alphas/density"]
+    assert [c.label for c in temperatures.curves] == ["Core", "Effective"]
+
+
+def test_comparing_models_draws_every_model_in_each_moment_plot():
+    flux, *moments = quicklooks.model_rows("h_plus")
+
+    assert flux.color_range and len(moments) == 3
+    for row in moments:
+        assert [c.label for c in row.curves] == list(MODEL_CHOICES)
+        assert [c.inputs["model"] for c in row.curves] == list(MODEL_CHOICES.values())
+
+
+def test_every_species_has_its_moments_and_its_comparison():
+    names = list(quicklooks.QUICKLOOKS)
+
+    for species in SPECIES_MASS_TABLE:
+        assert sum(SPECIES_LABELS[species] in name for name in names) == 2
+
+
+def test_the_onboard_moments_are_not_offered_they_are_all_zero():
+    assert not any(c.path.endswith(("_density", "_velocity", "_pressure")) for c in _all_curves())
+
+
+def test_every_quicklook_is_in_one_menu_group():
+    grouped = [name for names in quicklooks.MENU.values() for name in names]
+
+    assert sorted(grouped) == sorted(quicklooks.QUICKLOOKS)
 
 
 @pytest.fixture
-def fake_plot_api(monkeypatch):
-    calls, graphs = [], []
+def plot_api(monkeypatch):
+    QApplication.instance() or QApplication([])
+    panels = []
 
-    class FakeGraphImpl:
-        """Like SciQLopLineGraphFunction: no line, so no label, until data arrives."""
+    class Impl(QObject):
+        data_changed = Signal()
+        name = ""
 
-        def __init__(self):
-            self.lines, self._labels, self._slots = 0, [], []
-            self.data_changed = SimpleNamespace(connect=self._slots.append)
-
-        def line_count(self):
-            return self.lines
-
-        def labels(self):
-            return self._labels
-
-        def set_labels(self, labels):
-            if len(labels) != self.lines:
-                raise RuntimeError("Invalid number of labels")
-            self._labels = labels
-
-        def receive_data(self):
-            self.lines, self._labels = 1, ["T_c"]
-            for slot in self._slots:
-                slot()
+        def set_name(self, name):
+            self.name = name
 
     class Graph:
+        """Like SciQLop's: no line to style before the first data, which also resets the colour scale,
+        and then its range a moment later."""
+
+        def __init__(self, plot):
+            self._plot, self._impl = plot, Impl()
+            self.lines, self.z_log_scale = [], True
+            self.marker = self.color = None
+
+        def __setattr__(self, name, value):
+            styles_nothing = name in ("marker", "color") and not self.lines
+            object.__setattr__(self, name, None if styles_nothing else value)
+
+        def receive(self, lines=1):
+            if not self.lines:
+                self.z_log_scale = False
+                QTimer.singleShot(0, self._impl, lambda: self._plot.ranges.update(z=(0.001, 1.0)))
+            self.lines = [None] * lines
+            self._impl.data_changed.emit()
+            QApplication.processEvents()
+
+    class PlotWithRange:
         def __init__(self):
-            self._impl = FakeGraphImpl()
+            self.graphs, self.ranges = [], {}
+
+        def set_axis_range(self, axis, lo, hi):
+            self.ranges[axis] = (lo, hi)
 
     class Panel:
-        time_range = None
-        plots = 0
+        def __init__(self):
+            self.time_range, self.zoom_limit_seconds, self.plots, self.paths = None, 86400.0, [], []
+            panels.append(self)
 
         def plot_product(self, path, plot_index=-1, product_inputs=None):
             if plot_index == -1:
-                Panel.plots += 1
-            calls.append((path, plot_index, product_inputs))
-            graphs.append(Graph())
-            return SimpleNamespace(), graphs[-1]
+                self.plots.append(PlotWithRange())
+            self.plots[plot_index].graphs.append(Graph(self.plots[plot_index]))
+            self.paths.append((path, product_inputs))
+            return self.plots[plot_index], self.plots[plot_index].graphs[-1]
 
     plot = ModuleType("SciQLop.user_api.plot")
     plot.create_plot_panel = Panel
     plot.TimeRange = lambda a, b: (a, b)
+    plot.MarkerShape = SimpleNamespace(FilledCircle="dot")
     monkeypatch.setitem(sys.modules, "SciQLop.user_api.plot", plot)
-    return SimpleNamespace(calls=calls, graphs=graphs, panel_cls=Panel)
+    return panels
 
 
-def test_creating_a_variant_template_draws_each_variant_into_its_plot_with_its_label(fake_plot_api):
-    quicklooks.create_quicklook("Ground Moments, all models — H⁺")
+def test_a_quicklook_opens_on_the_flyby_chosen_even_when_longer_than_the_zoom_limit(plot_api):
+    panel = quicklooks.create_quicklook("Fitted moments: H⁺", VENUS_2)
 
-    calls = fake_plot_api.calls
-    assert len(calls) == 3 * len(MODEL_CHOICES)
-    assert [c[1] for c in calls[:len(MODEL_CHOICES)]] == [-1] + [0] * (len(MODEL_CHOICES) - 1)
-    assert fake_plot_api.panel_cls.plots == 3
-    assert calls[1][2] == {"model": "max", "floor": "legacy"}
-    for graph in fake_plot_api.graphs:
-        graph._impl.receive_data()
-    assert [g._impl.labels() for g in fake_plot_api.graphs[:2]] == [["Auto (best χ²)"], ["Maxwellian"]]
+    assert panel.time_range == (VENUS_2.start, VENUS_2.stop)
+    assert panel.zoom_limit_seconds >= VENUS_2.stop - VENUS_2.start
+
+
+def test_a_quicklook_opens_on_the_last_flyby_by_default(plot_api):
+    panel = quicklooks.create_quicklook("Fitted moments: H⁺")
+
+    assert panel.time_range == (flybys()[-1].start, flybys()[-1].stop)
+
+
+def _receive(panel):
+    for plot in panel.plots:
+        for graph in plot.graphs:
+            graph.receive()
+
+
+def test_curves_are_named_and_dotted_so_that_a_lone_record_shows(plot_api):
+    panel = quicklooks.create_quicklook("Compare fit models: H⁺")
+    _receive(panel)
+
+    assert len(panel.plots) == 4
+    density = panel.plots[1]
+    assert [g._impl.name for g in density.graphs] == list(MODEL_CHOICES)
+    assert {g.marker for g in density.graphs} == {"dot"}
+
+
+def test_dots_wait_for_data_when_the_first_answer_is_empty(plot_api):
+    panel = quicklooks.create_quicklook("Fitted moments: H⁺")
+    graph = panel.plots[1].graphs[0]
+
+    graph.receive(lines=0)
+    graph.receive(lines=1)
+
+    assert graph.marker == "dot"
+
+
+def test_spectrograms_have_log_colours_over_a_fixed_range(plot_api):
+    panel = quicklooks.create_quicklook("Energy flux")
+    _receive(panel)
+
+    assert len(panel.plots) == 4
+    assert all(p.graphs[0].z_log_scale for p in panel.plots)
+    assert {p.ranges["z"] for p in panel.plots} == {(1e4, 4e8)}
+    assert panel.plots[0].graphs[0]._impl.name == "H⁺ energy flux"
+
+
+def test_a_model_has_the_same_colour_in_every_plot(plot_api):
+    panel = quicklooks.create_quicklook("Compare fit models: H⁺")
+    _receive(panel)
+
+    density, *temperatures = ([g.color for g in plot.graphs] for plot in panel.plots[1:])
+    assert len(set(density)) == len(MODEL_CHOICES) and temperatures == [density, density]
+
+
+def test_a_style_changed_by_the_user_is_kept(plot_api):
+    panel = quicklooks.create_quicklook("Fitted moments: H⁺")
+    _receive(panel)
+    flux, density = panel.plots[0].graphs[0], panel.plots[1].graphs[0]
+
+    flux.z_log_scale, density.marker = False, "square"
+    _receive(panel)
+
+    assert not flux.z_log_scale and density.marker == "square"

@@ -20,10 +20,23 @@ Dependencies: `pycdfpp`, `httpx`, `matplotlib`
 
 ### MSA BepiColombo
 
-MSA instrument data access and quick-look panels for the BepiColombo/MMO mission.
+Ion spectra of the Mass Spectrum Analyzer of BepiColombo/Mio, and the densities and temperatures fitted to them.
 
-- Data access via Speasy inventory
-- Quick-look visualization panels
+The data is not public: ask the MSA team at LPP for a login, and enter it in *MSA → Data server login*.
+
+Everything starts from the *MSA* menu, in the toolbar or in the Tools menu.
+
+1. Choose a flyby at the top of the menu. The last one is chosen at first.
+2. *Spectra* opens the energy flux or the counts of the four species (H⁺, He²⁺, heavies, all ions), with the same colours.
+3. *Fitted moments* opens the flux of a species above its density and its core and effective temperatures.
+   A dot is a record with an accepted fit. Most records have too little signal for one.
+4. *Compare fit models* draws the six models over each other, to see where the choice of a model matters.
+5. *Fit inspector* shows one spectrum at a time, with the points the fit used, every model tried and why it was kept or rejected.
+   From a panel, right-click then *MSA → Inspect the fit at the middle of the panel* goes straight to that time.
+6. *How the moments are computed* explains the method and its limits.
+
+The products are also in the product tree, under `speasy/archive/BepiColombo/MSA` and `msa/moments_fit`, and the flybys
+are in the catalogs. Heavies are treated as O⁺ and all ions as protons, so their moments are approximate.
 
 Dependencies: `speasy`
 

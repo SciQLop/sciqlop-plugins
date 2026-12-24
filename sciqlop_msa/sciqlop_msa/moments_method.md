@@ -148,7 +148,7 @@ They are published as the products `msa/moments_fit/<species>/density`, `T_c` an
 
 ## Comparing the models
 
-**Tools → MSA Quick-Looks → Ground Moments, all models — <species>** opens a panel with one plot per moment (density, T_c, T_eff). Each plot draws all six model choices at once, with the original noise floor, one line per model, labelled in the legend.
+**MSA → Compare fit models**, in the toolbar or in the Tools menu, opens the energy flux of a species above one plot per moment (density, core and effective temperature). Each plot draws the six model choices, with the original noise floor. A dot is a record with an accepted fit.
 
 ## Caching
 
@@ -156,10 +156,14 @@ The plugin fits whole UTC days. The result of each species, day, model and noise
 
 ## Reading the Inspector
 
-- **Top plot:** the raw energy flux. Filled points were used, hollow points were dropped; the red line is the noise floor.
-- **Bottom plot:** the phase-space density with the same used and dropped points, the best model's populations and their total, and the total of every other model that converged.
-- **Table:** every model that converged for this record, best first, with its χ², moments and parameters. The status column says which fit was accepted, or why the best one was rejected.
-- **Fitted records only:** steps the slider through the records that have at least one fit.
+- **Getting there:** the MSA menu, or a right-click on a panel, then *MSA → Inspect the fit at the middle of the panel*.
+- **The line of text** under the slider gives the time of the record, the model kept, or why there is none.
+- **Top plot:** the energy flux. Filled points were used, hollow points are below the noise floor, the red line.
+- **Bottom plot:** the phase-space density with the same points. The thick red line is the best model, and the thin coloured lines are its populations. The grey lines are the other models that converged.
+- **Table:** every model that converged for this record, best first, with its χ², moments and populations.
+- **Only records with a fit:** the slider skips the records where no model converged.
+
+The scales are the same for the whole day, so records can be compared.
 
 ## Limits to keep in mind
 

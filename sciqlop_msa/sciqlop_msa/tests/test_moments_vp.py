@@ -43,18 +43,20 @@ def test_register_moments_vps_creates_twelve_products():
     assert "msa/moments_fit/heavies/T_eff" in by_path
     assert "msa/moments_fit/total/density" in by_path
 
-    # exact-mass species get no special display_name and an unmarked label
-    assert by_path["msa/moments_fit/h_plus/density"]["display_name"] is None
-    assert by_path["msa/moments_fit/h_plus/density"]["labels"] == ["density"]
-    assert by_path["msa/moments_fit/alphas/T_c"]["display_name"] is None
-    assert by_path["msa/moments_fit/alphas/T_c"]["labels"] == ["T_c"]
-    # approximate-mass species (heavies, total) are flagged in both display_name
-    # (currently a no-op for Scalar VPs in SciQLop, kept for forward-compat) and
-    # labels (the mechanism that actually reaches the product tree today)
-    assert by_path["msa/moments_fit/heavies/T_eff"]["display_name"] == "T_eff (heavies, approx.)"
-    assert by_path["msa/moments_fit/heavies/T_eff"]["labels"] == ["T_eff (approx.)"]
-    assert by_path["msa/moments_fit/total/density"]["display_name"] == "density (total, approx.)"
-    assert by_path["msa/moments_fit/total/density"]["labels"] == ["density (approx.)"]
+    def shown(path):
+        assert by_path[path]["labels"] == [by_path[path]["display_name"]]
+        return by_path[path]["display_name"]
+
+    assert shown("msa/moments_fit/h_plus/density") == "H⁺ density"
+    assert shown("msa/moments_fit/alphas/T_c") == "He²⁺ core temperature"
+    assert shown("msa/moments_fit/heavies/T_eff") == "Heavies effective temperature (approx.)"
+    assert shown("msa/moments_fit/total/density") == "All ions density (approx.)"
+
+
+def test_core_and_effective_temperature_have_their_own_axis_title():
+    from sciqlop_msa.moments_vp import FIELDS
+
+    assert len({(axis_label, unit) for _, unit, axis_label, _ in FIELDS.values()}) == len(FIELDS)
 
 
 def test_density_callback_returns_values_sliced_to_requested_window():

@@ -132,6 +132,7 @@ class CredentialsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(f"Login for {credentials.MSA_HOST}, saved in your .netrc file."))
+        layout.addWidget(QLabel(f"The MSA data is not public. Ask the MSA team at LPP for a login to\n"
+                                f"{credentials.MSA_HOST}. It is saved in your .netrc file."))
         layout.addWidget(CredentialsForm())
         layout.addWidget(buttons)

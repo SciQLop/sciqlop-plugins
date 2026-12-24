@@ -16,7 +16,7 @@ def test_doc_names_every_model_choice():
 def test_doc_states_the_thresholds_the_code_uses():
     assert moments_fit.CHI2_MAX == 1.0 and "above **1**" in DOC
     assert moments_fit.NOISE_FLUX_THRESHOLD == 1e5 and "**10⁵ cm⁻² s⁻¹ sr⁻¹ eV⁻¹**" in DOC
-    assert moments_compute._MIN_POINTS_TO_FIT == 6 and "fewer than **6**" in DOC
+    assert moments_compute.MIN_POINTS_TO_FIT == 6 and "fewer than **6**" in DOC
     assert set(moments_fit.AUTO_MODELS) == {"max_kap", "2max", "2max_kap"}
 
 
