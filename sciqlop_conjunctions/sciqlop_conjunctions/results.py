@@ -20,8 +20,8 @@ from .examples import Example
 from .map import MapView
 from .model import Condition, Event, Search, SearchResult
 from .places import places, wind
-from .presentation import (Cell, about, as_text, closest_approaches, columns, default_name, explain, moments, picks, rows, search_text,
-                           separations, summary)
+from .presentation import (Cell, about, as_text, as_tooltip, closest_approaches, columns, default_name, explain, moments, picks, rows,
+                           search_text, separations, summary)
 from .timeline import Timeline
 
 log = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ class _Item(QTableWidgetItem):
     def __init__(self, cell: Cell):
         super().__init__(f"⚠ {cell.text}" if cell.warning else cell.text)
         self.setData(_SORT_KEY, cell.key)
-        self.setToolTip(f"{cell.text}: {cell.warning.lower()}" if cell.warning else cell.text)
+        self.setToolTip(as_tooltip(f"{cell.text}: {cell.warning.lower()}" if cell.warning else cell.text))
         if cell.warning:
             self.setForeground(_WARNING)
 
@@ -241,7 +241,7 @@ class SaveBar(QWidget):
         self.name.returnPressed.connect(self._save_named)
         self.save = QPushButton("Save as catalog")
         self.save.clicked.connect(self._save_named)
-        self.message = QLabel()
+        self.message = QLabel(textFormat=Qt.PlainText)
         self.message.setWordWrap(True)
         self.replace = QPushButton("Replace its events")
         self.replace.clicked.connect(lambda: self._save(self._asked, replace=True))
@@ -326,14 +326,14 @@ class ResultsView(QWidget):
         super().__init__(parent)
         self.result: Optional[SearchResult] = None
         self._shown: tuple[list[str], list[list[Cell]]] = [], []
-        self.title = QLabel("Choose spacecraft and conditions, then find when they hold.")
+        self.title = QLabel("Choose spacecraft and conditions, then find when they hold.", textFormat=Qt.PlainText)
         self.title.setWordWrap(True)
         self._offered = QWidget()
         QVBoxLayout(self._offered).setContentsMargins(0, 0, 0, 0)
         self._offered.layout().addWidget(QLabel("Or try an example:"))
         self._offered.hide()
         self.examples: list[QPushButton] = []
-        self.notice = QLabel()
+        self.notice = QLabel(textFormat=Qt.PlainText)
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.table = EventTable()
@@ -360,7 +360,7 @@ class ResultsView(QWidget):
         self.tick_only.setToolTip("Ticks a part of the events, by partner or by how sure they are, and unticks the others")
         self.tick_only.setMenu(QMenu(self.tick_only))
         self.tick_only.menu().aboutToShow.connect(self._fill_ticks_menu)
-        self.about = QLabel()
+        self.about = QLabel(textFormat=Qt.PlainText)
         self.about.setWordWrap(True)
         self.about.setAccessibleName("About the selected event")
         self.about.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -395,7 +395,8 @@ class ResultsView(QWidget):
         self._actions = QWidget()
         actions = QHBoxLayout(self._actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        for button in (self.tick_all, self.tick_only, self.plot_data, self.show_in_plot, self.whole, self.show_timeline, self.show_map, self.copy):
+        for button in (self.tick_all, self.tick_only, self.plot_data, self.show_in_plot, self.whole, self.show_timeline,
+                       self.show_map, self.copy):
             actions.addWidget(button)
         actions.addStretch(1)
         for widget in (self.title, self._offered, self.notice, self._actions, self.timeline, self._split, self.save_bar):
@@ -484,9 +485,10 @@ class ResultsView(QWidget):
         self._follow_ticks()
 
     def _fill_ticks_menu(self) -> None:
-        self.tick_only.menu().clear()
+        menu = self.tick_only.menu()
+        menu.clear()
         for text, those in picks(self.result.events):
-            self.tick_only.menu().addAction(f"{text} ({len(those)})").triggered.connect(lambda _=False, those=those: self._tick(those))
+            menu.addAction(f"{text} ({len(those)})").triggered.connect(lambda _=False, those=those: self._tick(those))
 
     def _follow_ticks(self) -> None:
         events = self.result.events

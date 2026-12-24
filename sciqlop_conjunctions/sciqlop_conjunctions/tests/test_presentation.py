@@ -273,3 +273,11 @@ def test_events_can_be_picked_by_what_they_have_in_common():
                              ("Those that hold for any speed of the range", (1,)), ("Those that are not cut", (0, 1, 3)),
                              ("Those that are not a prediction", (0, 1, 2))]
     assert picks(events[:1]) == [] == picks((event("A"), event("A"))), "they would change nothing"
+
+
+@pytest.mark.parametrize("text, copied", [
+    ("=HYPERLINK(1)", "'=HYPERLINK(1)"), ("@x", "'@x"), ("+1+cmd", "'+1+cmd"), ("-1+cmd|x", "'-1+cmd|x"), ("a\tb\nc", "a b c"),
+    ("-5.2", "-5.2"), ("-5.2 / 3", "-5.2 / 3"), ("-1e-05 to -3", "-1e-05 to -3"), ("< 0.001", "< 0.001"), ("2024-01-01 10:00", "2024-01-01 10:00")])
+def test_a_copied_cell_is_never_a_formula_nor_several_cells(text, copied):
+    from sciqlop_conjunctions.presentation import Cell, as_text
+    assert as_text(["t"], [[Cell(text, 0)]]) == f"t\n{copied}"

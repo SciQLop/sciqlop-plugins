@@ -68,7 +68,7 @@ def test_an_event_under_the_pointer_is_named(view):
     from PySide6.QtWidgets import QToolTip
     at = view.bars()[0][2].center().toPoint()
     QApplication.sendEvent(view, QHelpEvent(QEvent.ToolTip, at, view.mapToGlobal(at)))
-    assert QToolTip.text() == "A, 2024-01-11 00:00 to 2024-01-31 00:00"
+    assert "A, 2024-01-11 00:00 to 2024-01-31 00:00" in QToolTip.text()
 
 
 @pytest.mark.parametrize("start, stop, expected", [

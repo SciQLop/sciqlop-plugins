@@ -17,6 +17,8 @@ from .orbits import STEP
 
 Orbits = Callable[[str], OrbitLike]
 _DAY = 86400.0
+_YEAR = 365.25 * _DAY
+_LONGEST = 200 * _YEAR
 _FIRST_VARIANTS, _MOST_VARIANTS = 9, 400
 
 
@@ -128,6 +130,8 @@ def _checks(search: Search, conditions: Mapping[str, Condition]) -> list[_Check]
 
 def _times(search: Search) -> np.ndarray:
     start, stop = search.start.timestamp(), search.stop.timestamp()
+    if stop - start > _LONGEST:  # 3DView knows 153 years of the planets
+        raise InvalidSearch(f"the period is longer than {_LONGEST / _YEAR:.0f} years")
     times = np.append(np.arange(start, stop, STEP), stop)
     times.setflags(write=False)  # shared by all conditions: one changing it in place would move every event
     return times

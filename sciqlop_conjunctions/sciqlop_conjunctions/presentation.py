@@ -1,8 +1,10 @@
 """What the panel shows of a search, as text and plain data. No Qt here."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from html import escape
 from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
@@ -255,9 +257,24 @@ def moments(search: Search, event: Event) -> list[Moment]:
     return [here, *(m for m in there if (m.start, m.stop) != (here.start, here.stop))]
 
 
+def as_tooltip(text: str) -> str:
+    """Qt would read as HTML a text that looks like it, such as one from someone else's catalog."""
+    return f"<span style='white-space:pre'>{escape(text)}</span>"
+
+
+_NUMBER = r"-?[\d.]+(e[+-]?\d+)?"
+_NUMBERS = re.compile(rf"{_NUMBER}(( / | to ){_NUMBER})*")
+
+
+def _in_a_spreadsheet(text: str) -> str:
+    """In one cell, and never run as a formula: https://owasp.org/www-community/attacks/CSV_Injection"""
+    line = " ".join(text.split())
+    return f"'{line}" if line[:1] in ("=", "+", "-", "@") and not _NUMBERS.fullmatch(line) else line
+
+
 def as_text(titles: list[str], cells: list[list[Cell]]) -> str:
     """A table that a spreadsheet can paste."""
-    return "\n".join("\t".join(line) for line in [titles, *([cell.text for cell in row] for row in cells)])
+    return "\n".join("\t".join(map(_in_a_spreadsheet, line)) for line in [titles, *([cell.text for cell in row] for row in cells)])
 
 
 def search_text(search: Search, conditions: Conditions) -> str:

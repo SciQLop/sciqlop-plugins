@@ -1130,3 +1130,23 @@ def test_there_is_nothing_to_choose_among_alike_events(qtbot, panel):
     fill(panel, start="2024-05-01", stop="2024-08-01")
     search(qtbot, panel)
     assert not panel.results.tick_only.isVisible()
+
+
+HTML = "<b>x</b><img src='file:///etc/hostname'>"
+
+
+def test_the_text_of_a_catalog_from_someone_else_is_never_read_as_html(qtbot, panel, monkeypatch):
+    from dataclasses import replace
+    fill(panel, stop="2026-01-01")
+    search(qtbot, panel)
+    result = panel.results.result
+    named = replace(result, warnings=(HTML,), search=result.search.model_copy(update={"during": f"Provider//{HTML}"}),
+                    events=tuple(replace(e, partners=(HTML,), attributes=e.attributes) for e in result.events),
+                    curves={HTML: next(iter(result.curves.values()))})
+    panel.results.show_result(named, {c.id: c for c in BUILTIN})
+    panel._say(HTML)
+    panel.results.save_bar._say(HTML)
+    results = panel.results
+    for label in (results.title, results.notice, results.about, results.save_bar.message, panel.message):
+        assert label.textFormat() == Qt.PlainText
+    assert "<b>" not in results.table.item(0, 3).toolTip() and "&lt;b&gt;" in results.table.item(0, 3).toolTip()

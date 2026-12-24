@@ -147,3 +147,10 @@ def test_events_say_how_far_from_the_sun_the_spacecraft_are():
     result = c.find(c.Search(name="s", reference="R", partners=["A"], start="2024-01-01", stop="2024-12-01",
                              conditions=[c.radial_alignment()]), orbits=orbits)
     assert result.events[0].attributes["partner_distance_au"] == pytest.approx(0.5)
+
+
+def test_a_period_no_computer_could_search_is_refused_at_once(c):
+    with pytest.raises(InvalidSearch, match="longer than 200 years"):
+        c.find(search(c, stop="9000-01-01"), orbits=ORBITS)
+    with pytest.raises(InvalidSearch, match="longer than 200 years"):
+        c.values(search(c, stop="2300-01-01"), orbits=ORBITS)

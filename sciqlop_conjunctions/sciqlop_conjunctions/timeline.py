@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from .model import Event
+from .presentation import as_tooltip
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _MOST_TICKS = 8
@@ -114,7 +115,7 @@ class Timeline(QWidget):
             QToolTip.hideText()
         else:
             found = self._events[under[0]]
-            QToolTip.showText(event.globalPos(), f"{under[1]}, {found.start:%Y-%m-%d %H:%M} to {found.stop:%Y-%m-%d %H:%M}", self)
+            QToolTip.showText(event.globalPos(), as_tooltip(f"{under[1]}, {found.start:%Y-%m-%d %H:%M} to {found.stop:%Y-%m-%d %H:%M}"), self)
         return True
 
     def paintEvent(self, _) -> None:

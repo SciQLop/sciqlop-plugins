@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from functools import partial
 from typing import Callable, Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
                                QWidget)
 
@@ -50,7 +51,7 @@ class ConjunctionsPanel(QWidget):
         self.open.setMenu(QMenu(self.open))
         self.open.menu().aboutToShow.connect(self._fill_open)
         self.chooser: Optional[CatalogChooser] = None
-        self.message = QLabel()
+        self.message = QLabel(textFormat=Qt.PlainText)
         self.message.setWordWrap(True)
         self.message.setAccessibleName("Message")
         self.retry_button = QPushButton("Try again")
