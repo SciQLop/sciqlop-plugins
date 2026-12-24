@@ -139,6 +139,7 @@ class _Plot(QWidget):
         self.plot.y_axis().set_label(f"{condition.quantity} ({condition.unit})" if condition.unit else condition.quantity)
         for i, (partner, numbers) in enumerate(self._numbers.items()):
             self.plot.line(self._times, numbers, [partner], [_CURVES[i % len(_CURVES)]])
+        self.plot.legend().set_visible(len(self._numbers) > 1)  # it would hide the curve to say nothing new
         self.plot.legend().set_columns(min(len(self._numbers), _MOST_SIDE_BY_SIDE))
         self._limits = [self.plot.horizontal_line(b, color=_LIMIT) for b in self._bounds]
         self.spans = [self._span(event) for event in events] if len(events) <= _MOST_MARKED else []
@@ -248,6 +249,8 @@ class SaveBar(QWidget):
         self.name.returnPressed.connect(self._save_named)
         self.save = QPushButton("Save as catalog")
         self.save.clicked.connect(self._save_named)
+        self.copy = QPushButton("Copy the table")
+        self.copy.setToolTip("Copies the ticked events, to paste in a spreadsheet")
         self.message = QLabel(textFormat=Qt.PlainText)
         self.message.setWordWrap(True)
         self.replace = QPushButton("Replace its events")
@@ -256,7 +259,7 @@ class SaveBar(QWidget):
         self.keep.clicked.connect(lambda: self._say(""))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        for widgets in ((QLabel("Catalog"), self.name, self.save), (self.message, self.replace, self.keep)):
+        for widgets in ((QLabel("Catalog"), self.name, self.save, self.copy), (self.message, self.replace, self.keep)):
             row = QHBoxLayout()
             for widget in widgets:
                 row.addWidget(widget, 1 if widget in (self.name, self.message) else 0)
@@ -365,8 +368,6 @@ class ResultsView(QWidget):
         self.show_in_plot.menu().aboutToShow.connect(self._fill_plot_menu)
         self.whole = QPushButton("Whole period")
         self.whole.setToolTip("Shows the curves over the whole search; click an event to come back to it")
-        self.copy = QPushButton("Copy the table")
-        self.copy.setToolTip("Copies the ticked events, to paste in a spreadsheet")
         self.tick_all = QCheckBox("All events", checked=True)
         self.tick_all.setToolTip("Ticks or unticks every event. Only ticked events are saved and copied")
         self.tick_all.clicked.connect(self._tick_all)
@@ -389,8 +390,8 @@ class ResultsView(QWidget):
         self.show_map.setToolTip("Shows where the spacecraft of the selected event are, around the Sun")
         self.show_map.toggled.connect(self._show_or_hide_map)
         self.whole.clicked.connect(self.curves.show_everything)
-        self.copy.clicked.connect(self._copy)
         self.save_bar = SaveBar()
+        self.save_bar.copy.clicked.connect(self._copy)
         self._split = QSplitter(Qt.Vertical)
         self._split.addWidget(self.table)
         why = QSplitter()
@@ -410,7 +411,7 @@ class ResultsView(QWidget):
         actions = QHBoxLayout(self._actions)
         actions.setContentsMargins(0, 0, 0, 0)
         for button in (self.tick_all, self.tick_only, self.plot_data, self.look_up_wind, self.show_in_plot, self.whole,
-                       self.show_timeline, self.show_map, self.copy):
+                       self.show_timeline, self.show_map):
             actions.addWidget(button)
         actions.addStretch(1)
         for widget in (self.title, self._offered, self.notice, self._actions, self.timeline, self._split, self.save_bar):

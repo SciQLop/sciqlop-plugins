@@ -670,7 +670,7 @@ def test_the_table_can_be_copied(qtbot, panel):
     from PySide6.QtWidgets import QApplication
     fill(panel, ("Solar Orbiter", "Parker Solar Probe"))
     search(qtbot, panel)
-    panel.results.copy.click()
+    panel.results.save_bar.copy.click()
     lines = QApplication.clipboard().text().splitlines()
     assert len(lines) == 1 + len(panel.results.result.events) and lines[0].startswith("Start (UTC)\tStop (UTC)")
 
@@ -860,7 +860,7 @@ def test_an_unticked_event_is_not_saved_nor_copied_in_any_order_shown(qtbot, fou
     assert found.save_bar.save.text() == f"Save {count - 1} of {count} events"
     result = save(qtbot, found, in_catalog)
     assert starts(result.events) == [t for t in starts(found.result.events) if t != left_out.start] and result.search.name == "my choice"
-    found.copy.click()
+    found.save_bar.copy.click()
     assert len(QGuiApplication.clipboard().text().splitlines()) == count  # the titles and all but one
 
 
@@ -1239,3 +1239,20 @@ def test_a_bug_in_the_wind_does_not_take_the_events_away(qtbot, panel, api):
     panel.form.measured_wind.setChecked(True)
     search(qtbot, panel)
     assert "a bug" in panel.message.text() and "events" in panel.message.text() and panel.results.table.rowCount() > 0
+
+
+def test_every_button_fits_in_a_small_window(qtbot, panel):
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"), stop="2026-01-01")
+    search(qtbot, panel)
+    result = panel.results
+    assert result.tick_only.isVisible() and result.look_up_wind.isVisible() and result.show_timeline.isVisible()
+    assert result.minimumSizeHint().width() <= 820  # what a window of 1280 leaves to the results
+
+
+def test_a_lonely_curve_is_not_covered_by_its_name(qtbot, panel):
+    fill(panel)
+    search(qtbot, panel)
+    assert not panel.results.curves.plots[0].legend().is_visible()
+    fill(panel, ("Parker Solar Probe",))
+    search(qtbot, panel)
+    assert panel.results.curves.plots[0].legend().is_visible()
