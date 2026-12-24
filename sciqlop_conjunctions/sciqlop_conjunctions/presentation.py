@@ -172,14 +172,35 @@ def _value_cell(search: Search, event: Event, attributes: tuple[str, ...]) -> Ce
 
 
 def _notes(event: Event) -> list[str]:
-    def values(end: str) -> list[bool]:
-        return [value for name, value in event.attributes.items() if name.endswith(end)]
     places = event.attributes.get("wind_measured_at", "")
-    robust, agrees = values("_whole_range"), values("_measured_wind_agrees")
+    robust, agrees = _values(event, "_whole_range"), _values(event, "_measured_wind_agrees")
     return [*(["does not hold with the measured wind"] if not all(agrees) else []),
             *(text for name, text in _NOTES.items() if event.attributes[name]),
             *(["holds for any speed of the range"] if robust and all(robust) else []),
             *([f"wind measured at {places} only"] if places and agrees and "," not in places else [])]
+
+
+def _values(event: Event, end: str) -> list[Any]:
+    return [value for name, value in event.attributes.items() if name.endswith(end)]
+
+
+def _all_hold(end: str) -> Callable[[Event], bool]:
+    return lambda event: bool(_values(event, end)) and all(_values(event, end))
+
+
+_PICKS: list[tuple[str, Callable[[Event], bool]]] = [
+    ("Those that hold with the measured wind", _all_hold("_measured_wind_agrees")),
+    ("Those that hold for any speed of the range", _all_hold("_whole_range")),
+    ("Those that are not cut", lambda event: not event.attributes["truncated"]),
+    ("Those that are not a prediction", lambda event: not event.attributes["predicted"])]
+
+
+def picks(events: tuple[Event, ...]) -> list[tuple[str, tuple[int, ...]]]:
+    """Ways to keep only a part of the events, and which ones each keeps."""
+    partners = dict.fromkeys(p for event in events for p in event.partners)
+    ways = [*((f"With {p}", lambda event, p=p: p in event.partners) for p in partners), *_PICKS]
+    kept = [(text, tuple(i for i, event in enumerate(events) if keeps(event))) for text, keeps in ways]
+    return [(text, those) for text, those in kept if 0 < len(those) < len(events)]
 
 
 def about(event: Event) -> str:

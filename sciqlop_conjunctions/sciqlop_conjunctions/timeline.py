@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Iterator, Mapping, Optional
+from typing import Callable, Iterable, Iterator, Mapping, Optional
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
@@ -61,11 +61,17 @@ class Timeline(QWidget):
         seen = {partner for event in events for partner in event.partners}
         self._partners = [*(p for p in colors if p in seen), *sorted(seen - set(colors))]
         self.selected: Optional[int] = None
+        self.ticked = set(range(len(events)))
         self.setFixedHeight(self._row_height() * (len(self._partners) + 1))
         self.update()
 
     def select(self, index: Optional[int]) -> None:
         self.selected = index
+        self.update()
+
+    def tick(self, ticked: Iterable[int]) -> None:
+        """The others are drawn hollow."""
+        self.ticked = set(ticked)
         self.update()
 
     def _row_height(self) -> int:
@@ -144,6 +150,7 @@ class Timeline(QWidget):
     def _draw_bars(self, painter: QPainter) -> None:
         for i, partner, bar in sorted(self.bars(), key=lambda drawn: drawn[0] == self.selected):  # the selected one on top
             selected = i == self.selected
-            painter.setPen(self.palette().text().color() if selected else Qt.NoPen)
-            painter.setBrush(self._faded(self._colors.get(partner, _NO_COLOR), 255 if selected else _FAINT))
+            color = self._colors.get(partner, _NO_COLOR)
+            painter.setPen(self.palette().text().color() if selected else color if i not in self.ticked else Qt.NoPen)
+            painter.setBrush(self._faded(color, 255 if selected else _FAINT) if i in self.ticked else Qt.NoBrush)
             painter.drawRect(bar)

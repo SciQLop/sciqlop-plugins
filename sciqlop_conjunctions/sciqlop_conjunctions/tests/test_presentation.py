@@ -256,3 +256,20 @@ def test_a_search_during_a_catalog_says_so():
     from dataclasses import replace
     line, = closest_approaches(replace(result, events=()), CONDITIONS)
     assert line.endswith("holds at times, but never during an event of CMEs")
+
+
+def test_events_can_be_picked_by_what_they_have_in_common():
+    from sciqlop_conjunctions.model import Event
+    from sciqlop_conjunctions.presentation import picks
+    when = datetime(2024, 1, 1, tzinfo=timezone.utc)
+    usual = {"truncated": False, "has_gap": False, "predicted": False}
+
+    def event(partner, **attributes):
+        return Event(when, when, (partner,), {**usual, **attributes})
+    agrees, whole = "same_plasma_measured_wind_agrees", "same_plasma_whole_range"
+    events = (event("A", **{agrees: True, whole: False}), event("B", **{agrees: False, whole: True}), event("B", truncated=True),
+              event("A", predicted=True, **{agrees: True, whole: False}))
+    assert picks(events) == [("With A", (0, 3)), ("With B", (1, 2)), ("Those that hold with the measured wind", (0, 3)),
+                             ("Those that hold for any speed of the range", (1,)), ("Those that are not cut", (0, 1, 3)),
+                             ("Those that are not a prediction", (0, 1, 2))]
+    assert picks(events[:1]) == [] == picks((event("A"), event("A"))), "they would change nothing"

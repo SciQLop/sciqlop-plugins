@@ -20,7 +20,7 @@ from .examples import Example
 from .map import MapView
 from .model import Condition, Event, Search, SearchResult
 from .places import places, wind
-from .presentation import (Cell, about, as_text, closest_approaches, columns, default_name, explain, moments, rows, search_text,
+from .presentation import (Cell, about, as_text, closest_approaches, columns, default_name, explain, moments, picks, rows, search_text,
                            separations, summary)
 from .timeline import Timeline
 
@@ -107,10 +107,13 @@ class EventTable(QTableWidget):
         firsts = (self.item(r, 0) for r in range(self.rowCount()))
         return sorted(first.data(Qt.UserRole) for first in firsts if first.checkState() == Qt.Checked)
 
-    def tick_all(self, ticked: bool) -> None:
+    def tick(self, wanted: Iterable[int]) -> None:
+        """These events and no other."""
+        wanted = set(wanted)
         self.blockSignals(True)
         for r in range(self.rowCount()):
-            self.item(r, 0).setCheckState(Qt.Checked if ticked else Qt.Unchecked)
+            first = self.item(r, 0)
+            first.setCheckState(Qt.Checked if first.data(Qt.UserRole) in wanted else Qt.Unchecked)
         self.blockSignals(False)
         self.viewport().update()
 
@@ -339,7 +342,8 @@ class ResultsView(QWidget):
         self.table.clicked.connect(self._show_selected)  # also when it is selected already, to come back to it
         self.plot_data = QPushButton("Plot the data")
         self.plot_data.setToolTip("Magnetic field, speed and density of the solar wind at each spacecraft, in a new plot panel. "
-                                  "A partner that sees the event later or earlier is shifted to the time of the reference")
+                                  "A partner that sees the event later or earlier is shifted to the time of the reference. "
+                                  "Vectors are blue (R or X), orange (T or Y) and green (N or Z)")
         self.plot_data.clicked.connect(self._plot_data)
         self.show_in_plot = QPushButton("Show in a plot panel")
         self.show_in_plot.setToolTip("Sets the time range of a plot panel to the selected event")
@@ -352,6 +356,10 @@ class ResultsView(QWidget):
         self.tick_all = QCheckBox("All events", checked=True)
         self.tick_all.setToolTip("Ticks or unticks every event. Only ticked events are saved and copied")
         self.tick_all.clicked.connect(self._tick_all)
+        self.tick_only = QPushButton("Tick only")
+        self.tick_only.setToolTip("Ticks a part of the events, by partner or by how sure they are, and unticks the others")
+        self.tick_only.setMenu(QMenu(self.tick_only))
+        self.tick_only.menu().aboutToShow.connect(self._fill_ticks_menu)
         self.about = QLabel()
         self.about.setWordWrap(True)
         self.about.setAccessibleName("About the selected event")
@@ -387,7 +395,7 @@ class ResultsView(QWidget):
         self._actions = QWidget()
         actions = QHBoxLayout(self._actions)
         actions.setContentsMargins(0, 0, 0, 0)
-        for button in (self.tick_all, self.plot_data, self.show_in_plot, self.whole, self.show_timeline, self.show_map, self.copy):
+        for button in (self.tick_all, self.tick_only, self.plot_data, self.show_in_plot, self.whole, self.show_timeline, self.show_map, self.copy):
             actions.addWidget(button)
         actions.addStretch(1)
         for widget in (self.title, self._offered, self.notice, self._actions, self.timeline, self._split, self.save_bar):
@@ -427,6 +435,7 @@ class ResultsView(QWidget):
         self._show_or_hide_timeline()
         self.save_bar.setVisible(bool(result.events))
         self._actions.setVisible(bool(result.events))
+        self.tick_only.setVisible(bool(picks(result.events)))
         if result.events:
             self.save_bar.offer(result, opened.rsplit("//", 1)[-1] if opened else default_name(result.search, conditions), opened)
             self._follow_ticks()
@@ -468,11 +477,20 @@ class ResultsView(QWidget):
         return f"Not known at that time: {'; '.join(missing)}." if missing else ""
 
     def _tick_all(self, ticked: bool) -> None:
-        self.table.tick_all(ticked)
+        self._tick(range(len(self.result.events)) if ticked else ())
+
+    def _tick(self, wanted: Iterable[int]) -> None:
+        self.table.tick(wanted)
         self._follow_ticks()
+
+    def _fill_ticks_menu(self) -> None:
+        self.tick_only.menu().clear()
+        for text, those in picks(self.result.events):
+            self.tick_only.menu().addAction(f"{text} ({len(those)})").triggered.connect(lambda _=False, those=those: self._tick(those))
 
     def _follow_ticks(self) -> None:
         events = self.result.events
+        self.timeline.tick(self.table.ticked())
         ticked = [events[i] for i in self.table.ticked()]
         self.tick_all.setChecked(len(ticked) == len(events))
         self.save_bar.keep_only(replace(self.result, events=tuple(ticked)), len(events))

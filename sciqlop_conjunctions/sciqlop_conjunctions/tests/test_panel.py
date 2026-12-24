@@ -1108,3 +1108,25 @@ def test_any_catalog_can_be_looked_for(qtbot, panel, opened):
     panel.chooser.box.setEditText("nothing")
     panel.chooser.accept()
     assert "no catalog named 'nothing'" in panel.message.text().lower()
+
+
+def test_only_some_events_can_be_ticked_at_once(qtbot, panel):
+    fill(panel, ("Solar Orbiter", "Parker Solar Probe"), stop="2026-01-01")
+    search(qtbot, panel)
+    results = panel.results
+    menu = results.tick_only.menu()
+    menu.aboutToShow.emit()
+    wanted = [i for i, e in enumerate(results.result.events) if e.partners == ("Solar Orbiter",)]
+    assert 0 < len(wanted) < len(results.result.events)
+    action = next(a for a in menu.actions() if a.text() == f"With Solar Orbiter ({len(wanted)})")
+    results.table.item(0, 0).setCheckState(Qt.Unchecked)
+    action.trigger()
+    assert results.table.ticked() == wanted and not results.tick_all.isChecked()
+    assert results.save_bar.save.text() == f"Save {len(wanted)} of {len(results.result.events)} events"
+    assert results.timeline.ticked == set(wanted)
+
+
+def test_there_is_nothing_to_choose_among_alike_events(qtbot, panel):
+    fill(panel, start="2024-05-01", stop="2024-08-01")
+    search(qtbot, panel)
+    assert not panel.results.tick_only.isVisible()
