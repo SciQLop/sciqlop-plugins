@@ -21,6 +21,10 @@ _ITEM_SIZE = {
 _PLOT_OVERHEAD_PER_VALUE = 8 + 1
 
 
+# Bigger variables take seconds to decompress: they are not read on the GUI thread.
+READ_AT_ONCE_BYTES = 30 * 1024 * 1024
+
+
 def decoded_nbytes(var: Variable) -> int:
     """Size of the decoded values, from shape and type only. CDF_CHAR shapes include the string length."""
     return prod(var.shape) * _ITEM_SIZE[var.type]

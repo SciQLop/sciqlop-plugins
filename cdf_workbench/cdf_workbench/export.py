@@ -52,7 +52,8 @@ def write_istp_problems(path: str, report: LintReport) -> None:
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f, lineterminator="\n")
         writer.writerow(("severity", "variable", "problem", "rule"))
-        writer.writerows((i.severity, i.target, i.message, i.rule) for i in report.issues)
+        writer.writerows([_not_a_formula(text) for text in (i.severity, i.target, i.message, i.rule)]
+                         for i in report.issues)
 
 
 def skeleton_yaml(doc: Document) -> str:
@@ -78,13 +79,18 @@ def _column_names(bundle: "PlotBundle") -> list[str]:
     return labels[:n] + [f"#{i}" for i in range(len(labels), n)]
 
 
+def _not_a_formula(text: str) -> str:
+    """Names and messages come from the file: a spreadsheet would run "=…" when the CSV is opened."""
+    return f"'{text}" if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+
+
 def write_csv(path: str, bundle: "PlotBundle") -> None:
     """The plotted data: masked, reduced and flipped like the plot. Missing values are empty cells."""
     x = _times(bundle).astype(str) if bundle.is_time_axis else bundle.x
     rows = bundle.values.reshape(len(bundle.values), -1)
     with open(path, "w", newline="") as f:
         writer = csv.writer(f, lineterminator="\n")
-        writer.writerow(["time" if bundle.is_time_axis else "x", *_column_names(bundle)])
+        writer.writerow(["time" if bundle.is_time_axis else "x", *map(_not_a_formula, _column_names(bundle))])
         for xi, row in zip(x, rows):
             writer.writerow([xi, *("" if np.isnan(v) else repr(float(v)) for v in row)])
 

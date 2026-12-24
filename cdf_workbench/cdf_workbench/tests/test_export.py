@@ -122,3 +122,13 @@ def test_csv_of_constant_2d_bins_uses_their_values(tmp_path):
     write_csv(str(path), _bundle([[1.0, 2.0], [3.0, 4.0]], [0.0, 1.0], depend_1=[[10.0, 100.0], [10.0, 100.0]],
                                  display_type="spectrogram"))
     assert path.read_text().splitlines()[0] == "time,10,100"
+
+
+def test_text_from_a_file_is_not_a_formula_for_a_spreadsheet(tmp_path):
+    from cdf_workbench.export import write_istp_problems
+    from cdf_workbench.lint import LintIssue, LintReport
+    path = tmp_path / "istp.csv"
+
+    write_istp_problems(str(path), LintReport([LintIssue("ERROR", "=HYPERLINK(1)", "r", "@evil")]))
+
+    assert path.read_text().splitlines()[1] == "ERROR,'@evil,'=HYPERLINK(1),r"

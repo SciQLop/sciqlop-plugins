@@ -11,7 +11,7 @@ from .edits import format_value
 from .tree_model import VariableInfo
 from .quality import QualityReport
 from .lint import LintReport, LintIssue
-from .presentation import compression_name, count_of, quality_summary
+from .presentation import compression_name, count_of, quality_summary, tooltip
 
 
 # Room for a menu tool button's padding and arrow beside its text.
@@ -75,6 +75,7 @@ class CdfInspectorWidget(QWidget):
         # Header
         self._header = QLabel("Select a variable")
         self._header.setStyleSheet("font-size: 14px; font-weight: bold;")
+        self._header.setTextFormat(Qt.PlainText)
         self._header.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._description = _wrapping(QLabel())
         layout.addWidget(self._header)
@@ -172,6 +173,7 @@ class CdfInspectorWidget(QWidget):
         self._attrs_grid.setColumnStretch(1, 1)
         for row, (name, value) in enumerate(rows):
             name.setStyleSheet("color: gray;")
+            name.setTextFormat(Qt.PlainText)
             self._attrs_grid.addWidget(name, row, 0, Qt.AlignTop)
             self._attrs_grid.addWidget(value, row, 1)
         self._attrs_grid.setRowStretch(len(rows), 1)
@@ -185,7 +187,7 @@ class CdfInspectorWidget(QWidget):
         hidden = len(self.used_by) - _USERS_SHOWN
         label = QLabel(_links(self.used_by[:_USERS_SHOWN]) + (f" and {hidden} more" if hidden > 0 else ""))
         label.setWordWrap(True)
-        label.setToolTip("\n".join(self.used_by))
+        label.setToolTip(tooltip("\n".join(self.used_by)))
         label.linkActivated.connect(self.dependency_clicked)
         return label
 
@@ -281,7 +283,7 @@ class CdfInspectorWidget(QWidget):
         where = f"{issue.target}: " if issue.target and not self._current_var else ""
         item = QTreeWidgetItem([f"{severity} · {where}{issue.message}"])
         item.setForeground(0, QColor(color))
-        item.setToolTip(0, f"{issue.message}\n{issue.rule}")
+        item.setToolTip(0, tooltip(f"{issue.message}\n{issue.rule}"))
         item.setData(0, Qt.UserRole, issue.target)
         return item
 

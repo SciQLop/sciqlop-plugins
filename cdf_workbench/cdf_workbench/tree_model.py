@@ -179,8 +179,8 @@ def _searched_text(info: Optional[VariableInfo]) -> Optional[str]:
 def _tooltip(info: Optional[VariableInfo]) -> Optional[str]:
     if info is None:
         return None
-    from .presentation import records_summary
-    return "\n".join(part for part in (info.name, info.catdesc, records_summary(info)) if part)
+    from .presentation import records_summary, tooltip
+    return tooltip("\n".join(part for part in (info.name, info.catdesc, records_summary(info)) if part))
 
 
 # ---------------------------------------------------------------------------

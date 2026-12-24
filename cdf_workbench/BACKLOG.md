@@ -146,3 +146,5 @@ Every variable of 34 files of the compression corpus was previewed and listed wi
 - [ ] **U3** (S) Not looked at in SciQLop 0.13: the workspace at hand has pycdfpp 0.11, the plugin needs 0.18.
 - [ ] **U4** (S) pycdfpp: reading `pad_value` raises `UnicodeDecodeError` on a text variable padded with bytes F0
   (rbspa_rel04_ect-hope-sci-l2sa_20180101_v6.2.0.cdf, `Detector_LABL`). Saving then writes the default padding.
+  Reported to the CDFpp session on 2026-12-24, with two related bugs: text values that are not UTF-8 can't be read
+  after a save, and a text padding can't be set. When fixed, drop the workaround `pad_value_of` in `document.py`.

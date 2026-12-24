@@ -18,7 +18,8 @@ from .document import DocumentSession, from_cdf, to_cdf
 from .export import skeleton_yaml, subset, write_istp_problems
 from .file_view import CdfFileView
 from .open_page import OpenPage
-from .recent import is_url, last_folder, recent_files, remember
+from .presentation import tooltip
+from .recent import is_url, last_folder, recent_files, remember, without_secrets
 
 
 def _source_key(source: str) -> str:
@@ -315,7 +316,7 @@ class CdfWorkbenchPanel(QWidget):
         if index >= 0 and session is not None:
             name = _tab_name(session.source)
             self._tabs.setTabText(index, f"{name} •" if session.is_modified else name)
-            self._tabs.setTabToolTip(index, session.source)
+            self._tabs.setTabToolTip(index, tooltip(without_secrets(session.source)))
 
     def _view_at(self, index: int) -> Optional[CdfFileView]:
         widget = self._tabs.widget(index)
@@ -441,7 +442,7 @@ class CdfWorkbenchPanel(QWidget):
         index = max(0, self._tabs.count() - 1)
         short_a, short_b = short_titles(name, other_name)
         self._tabs.insertTab(index, compare, f"{short_a} ↔ {short_b}")
-        self._tabs.setTabToolTip(index, f"{name} ↔ {other_name}")
+        self._tabs.setTabToolTip(index, tooltip(f"{name} ↔ {other_name}"))
         self._tabs.setCurrentIndex(index)
 
     def compare_codecs(self, index: int):

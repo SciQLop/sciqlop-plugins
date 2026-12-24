@@ -1,9 +1,11 @@
 """How a variable and its quality are summarised: the tree row and the inspector's quality line."""
 from __future__ import annotations
+from html import escape
 from os.path import commonprefix
 from typing import Optional
 
 import pycdfpp
+from PySide6.QtGui import Qt
 
 from .quality import QualityReport
 from .tree_model import VariableInfo
@@ -58,6 +60,11 @@ def fitted_name(name: str, prefix: str, width: int, measure) -> tuple[str, str]:
     if not prefix or not name.startswith(prefix):
         return "", name
     return (prefix if measure(name) <= width else "…"), name[len(prefix):]
+
+
+def tooltip(text: str) -> str:
+    """Qt guesses that a tooltip is HTML: markup found in a file must be shown, not run."""
+    return escape(text).replace("\n", "<br>") if Qt.mightBeRichText(text) else text
 
 
 def compression_name(compression: str) -> str:

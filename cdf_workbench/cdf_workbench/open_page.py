@@ -7,6 +7,8 @@ from PySide6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget,
 )
 
+from .presentation import tooltip
+
 
 @dataclass(frozen=True)
 class Example:
@@ -137,7 +139,7 @@ class OpenPage(QWidget):
     def _recent_button(self, name: str, source: str) -> QToolButton:
         button = QToolButton()
         button.setText(name)
-        button.setToolTip(source)
+        button.setToolTip(tooltip(source))
         button.setAutoRaise(True)
         button.setToolButtonStyle(Qt.ToolButtonTextOnly)
         button.clicked.connect(lambda: self.open_requested.emit(source, ""))

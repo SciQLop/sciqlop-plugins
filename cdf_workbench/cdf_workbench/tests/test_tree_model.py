@@ -73,3 +73,9 @@ def test_a_variable_is_searched_by_what_it_measures_too():
 
     assert all(text in searched for text in ("bgsm", "Magnetic field vector", "nT", "B GSM"))
     assert model.data(variable, Qt.ToolTipRole) == "bgsm\nMagnetic field vector\n3 records · nT"
+
+
+def test_a_name_with_markup_is_shown_as_text():
+    model = _model(("<b>B</b>", "data", {}))
+
+    assert "&lt;b&gt;" in model.data(model.index(0, 0, model.index(1, 0)), Qt.ToolTipRole)

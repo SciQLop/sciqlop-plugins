@@ -50,3 +50,11 @@ def test_a_long_name_loses_its_common_prefix_before_anything_else():
     assert fitted_name(name, prefix, 30, len) == ("mms2_dis_", "bulkv_gse_fast")
     assert fitted_name(name, prefix, 18, len) == ("…", "bulkv_gse_fast")
     assert fitted_name("Epoch", "", 3, len) == ("", "Epoch")
+
+
+def test_a_tooltip_never_runs_the_markup_of_a_file():
+    from cdf_workbench.presentation import tooltip
+
+    assert tooltip("B\nMagnetic field, a < b") == "B\nMagnetic field, a < b"
+    shown = tooltip("<img src='file:///etc/x'>\nB")
+    assert "<img" not in shown and "&lt;img" in shown and "<br>B" in shown

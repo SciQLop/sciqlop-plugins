@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QStyle, QStyledItemDelegate, QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from .presentation import tooltip
 from .compare_rows import Row, build_rows, copy_edit, short_titles
 from .diff import DocumentDiff, diff_documents, similar_text, word_diff
 from .document import Document, DocumentSession
@@ -202,7 +203,7 @@ class CompareView(QWidget):
         tree.setColumnCount(4)
         tree.setHeaderLabels(["", self._titles[0], "", self._titles[1]])
         for column, title in ((OLD, self._full_titles[0]), (NEW, self._full_titles[1])):
-            tree.headerItem().setToolTip(column, title)
+            tree.headerItem().setToolTip(column, tooltip(title))
         tree.setItemDelegate(_DiffDelegate(tree))
         tree.setUniformRowHeights(True)
         tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
@@ -247,8 +248,8 @@ class CompareView(QWidget):
         item = QTreeWidgetItem(parent)
         for column in (NAME, OLD, GUTTER, NEW):
             item.setData(column, _ROW, row)
-        item.setToolTip(OLD, row.old[:2000])
-        item.setToolTip(NEW, row.new[:2000])
+        item.setToolTip(OLD, tooltip(row.old[:2000]))
+        item.setToolTip(NEW, tooltip(row.new[:2000]))
         if row.copy is not None:
             item.setToolTip(GUTTER, f"Copy from {self._full_titles[1]}")
         elif row.rename is not None:

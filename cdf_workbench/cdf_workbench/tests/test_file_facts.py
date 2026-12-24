@@ -54,3 +54,15 @@ def test_a_file_without_times_says_nothing_about_them():
     cdf.add_variable("B", values=np.arange(3.0))
 
     assert "Time covered" not in file_facts(from_cdf(cdf), "")
+
+
+def test_too_many_times_are_not_read_when_the_file_opens(monkeypatch):
+    from dataclasses import replace
+    from cdf_workbench import file_facts as module
+    monkeypatch.setattr(module, "READ_AT_ONCE_BYTES", 8)
+    doc = from_cdf(_cdf(["2020-01-01", "2020-01-02"]))
+    def refuse():
+        raise AssertionError("read")
+    doc = replace(doc, variables={**doc.variables, "Epoch": replace(doc["Epoch"], load_values=refuse)})
+
+    assert file_facts(doc, "")["Time covered"] == "Select Epoch to read it (16 B)"

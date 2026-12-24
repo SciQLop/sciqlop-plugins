@@ -35,7 +35,7 @@ from .values_table import ValuesModel, ValuesTable
 from .variable_dialog import VariableDialog
 from .axis_bar import Axis, AxisModeBar
 from .background import LatestOnly
-from .memory import available_memory, decoded_nbytes, format_bytes, memory_problem
+from .memory import READ_AT_ONCE_BYTES, available_memory, decoded_nbytes, format_bytes, memory_problem
 from .reduce import Mode, axis_attribute, default_modes, needs_reduction, reduce_values, reduced_info
 from .tree_model import SEARCH_ROLE, CdfTreeModel, CdfItemDelegate, VariableInfo
 from .inspector import CdfInspectorWidget
@@ -54,9 +54,6 @@ SPARKLINE_SIZE_LIMIT = 100 * 1024 * 1024
 # Above this threshold the plot becomes unusable and freezes the UI (e.g. CDFs
 # where axis-1 is samples-per-record, not components).
 MAX_LINE_COMPONENTS = 32
-
-# Bigger variables take seconds to decompress: read them in the background.
-READ_AT_ONCE_BYTES = 30 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -175,6 +172,8 @@ def _one_per_record(values: np.ndarray) -> np.ndarray:
 
 
 def _record_axis(depend_0) -> np.ndarray:
+    if problem := memory_problem("Its time axis", depend_0, available_memory()):
+        raise MemoryError(problem)
     values = depend_0.values
     return _one_per_record(datetimes(values) if depend_0.type in TIME_TYPES else values)
 
@@ -490,6 +489,7 @@ class CdfFileView(QWidget):
 
         self._preview_message = QLabel()
         self._preview_message.setWordWrap(True)
+        self._preview_message.setTextFormat(Qt.PlainText)
         self._preview_message.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self._preview_message.hide()
         right = QWidget()

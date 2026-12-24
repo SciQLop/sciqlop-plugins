@@ -1101,3 +1101,21 @@ def test_editing_the_times_moves_the_variable_that_uses_them(qtbot):
 
     assert view._read_bundle(view._tree_model.variable_info("B")).x[0] > before[0]
     view.release()
+
+
+def test_times_that_do_not_fit_in_memory_are_refused_too(qtbot, monkeypatch):
+    from cdf_workbench import file_view
+    view = _view_of(qtbot, _cdf_with_epoch())
+    monkeypatch.setattr(file_view, "available_memory", lambda: 40)
+
+    with pytest.raises(MemoryError):
+        file_view._record_axis(view.session.document["Epoch"])
+    view.release()
+
+
+def test_names_and_messages_from_a_file_are_plain_text(b_view):
+    from PySide6.QtCore import Qt
+    labels = [b_view._preview_message, b_view._inspector._header]
+    labels += [b_view._inspector._attrs_grid.itemAtPosition(r, 0).widget() for r in range(5)]
+
+    assert {label.textFormat() for label in labels} == {Qt.PlainText}
