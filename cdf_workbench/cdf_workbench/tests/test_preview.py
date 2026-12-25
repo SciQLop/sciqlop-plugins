@@ -225,10 +225,10 @@ def test_scale_does_not_leak_from_the_previous_variable(preview):
 
 def test_the_legend_of_a_spectrogram_does_not_cover_its_data(preview):
     preview.plot_variable(np.ones((5, 4)), hints=_spec(["flux"]))
-    assert not preview._cmap_plot.legend().visible()
+    assert not preview._cmap_plot.legend().is_visible()
 
     preview.plot_variable(np.ones((5, 2)))
-    assert preview._line_plot.legend().visible()
+    assert preview._line_plot.legend().is_visible()
 
 
 def test_the_preview_follows_the_theme(preview, monkeypatch):

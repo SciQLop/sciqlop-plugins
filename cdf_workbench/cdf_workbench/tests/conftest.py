@@ -49,6 +49,7 @@ def _prevent_exit_segfault():
 def _recent_files_of_the_test(tmp_path, monkeypatch):
     from cdf_workbench import recent
     monkeypatch.setattr(recent, "store", lambda: tmp_path / "recent" / "files.json")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))  # for the programs a test starts
 
 
 @pytest.fixture

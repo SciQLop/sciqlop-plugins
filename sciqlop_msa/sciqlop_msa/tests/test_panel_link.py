@@ -24,6 +24,8 @@ def panel():
     from SciQLopPlots import SciQLopMultiPlotPanel
 
     QApplication.instance() or QApplication([])
+    if not hasattr(SciQLopMultiPlotPanel, "vertical_line"):
+        pytest.skip("the line needs SciQLop 0.15")
     widget = SciQLopMultiPlotPanel()
     widget.line(np.array([0.0, 1000.0]), np.array([0.0, 1.0]))
     yield widget

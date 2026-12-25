@@ -96,6 +96,8 @@ def test_the_scale_stays_still_from_one_record_to_the_next(shown):
 
 
 def test_curves_are_never_cut_between_two_energies(shown):
+    if not hasattr(shown.plots.curves[0], "gap_threshold"):
+        pytest.skip("curves are only cut at gaps from SciQLop 0.14")
     assert all(curve.gap_threshold() == 0 for curve in shown.plots.curves)
 
 

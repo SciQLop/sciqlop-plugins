@@ -87,7 +87,7 @@ def test_worker_callback_does_not_capture_provider(provider):
     )
     for value in closure_vars.nonlocals.get("frozen", {}).values():
         assert not isinstance(value, SismoProvider), "callback captures provider"
-    import cloudpickle
+    cloudpickle = pytest.importorskip("cloudpickle")  # comes with SciQLop 0.13
 
     cloudpickle.dumps(cb)
 
