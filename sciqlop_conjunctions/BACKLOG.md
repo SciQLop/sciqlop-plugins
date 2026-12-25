@@ -22,6 +22,9 @@ Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "C
 
 - [ ] **Surer links between CMEs**: about half of those made by arrival time are coincidences. Comparing the magnetic field at both
       spacecraft, or the launch time from DONKI or HIGeoCAT, could tell them apart.
+- [ ] **Wind from the same source on the Sun**, asked by Vincent (Dakeyo et al. 2026): proposal and first measurements in
+      `docs/superpowers/specs/2026-12-25-sciqlop-conjunctions-same-source-design.md`. Ask the authors for their list.
+- [ ] **Magnetic connections in the magnetosphere** (Tsyganenko 96), asked by Vincent: same document, last part.
 
 ## Elsewhere
 
