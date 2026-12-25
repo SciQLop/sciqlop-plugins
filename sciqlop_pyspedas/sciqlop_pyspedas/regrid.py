@@ -16,7 +16,7 @@ def _angle_grid(n_phi, n_theta):
     cells = np.arange(n_phi * n_theta)
     d_phi, d_theta = 360.0 / n_phi, 180.0 / n_theta
     phi = (cells % n_phi) * d_phi + d_phi / 2.0
-    theta = np.fix(cells / n_phi) * d_theta + d_theta / 2.0 - 90
+    theta = np.trunc(cells / n_phi) * d_theta + d_theta / 2.0 - 90
     return phi, theta, d_phi
 
 
