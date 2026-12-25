@@ -13,12 +13,6 @@ EARTH = "Remote//amda//TimeTables//EARTH//"
 PATHS = [f"{EARTH}FTE_c1", MINE, f"{EARTH}Cluster1_BS_crossings", f"{EARTH}Cluster1_magnetopause", "Remote//amda//MARS//BS_crossings"]
 
 
-@pytest.fixture(scope="session")
-def qapp_cls():
-    from SciQLop.core.sciqlop_application import SciQLopApp
-    return SciQLopApp
-
-
 @pytest.fixture
 def opened(qtbot):
     def _open(paths=PATHS, current=None):

@@ -14,12 +14,6 @@ from sciqlop_conjunctions.model import Condition, Limit
 PLUGIN, POINT = "sciqlop_conjunctions", "sciqlop_conjunctions.conditions"
 
 
-@pytest.fixture(scope="session")
-def qapp_cls():
-    from SciQLop.core.sciqlop_application import SciQLopApp
-    return SciQLopApp
-
-
 @pytest.fixture
 def api(qapp):
     from SciQLop.components.plugins.backend.loader.context import PluginContext

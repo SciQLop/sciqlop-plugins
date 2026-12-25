@@ -23,12 +23,6 @@ ORBITS = {"JUICE": CircularOrbit(1, 0, T0), "Solar Orbiter": CircularOrbit(0.5, 
 PERIOD = tuple(datetime(y, 1, 1, tzinfo=timezone.utc) for y in (2020, 2030))
 
 
-@pytest.fixture(scope="session")
-def qapp_cls():
-    from SciQLop.core.sciqlop_application import SciQLopApp
-    return SciQLopApp
-
-
 class MockApi(ConjunctionsApi):
     """The real API on made-up orbits, that can be held back or made to fail."""
 

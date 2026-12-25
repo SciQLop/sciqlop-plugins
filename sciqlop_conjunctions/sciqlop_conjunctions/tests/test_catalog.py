@@ -23,12 +23,6 @@ def result(*attributes):
     return SearchResult(search, events, (), ())
 
 
-@pytest.fixture(scope="session")
-def qapp_cls():
-    from SciQLop.core.sciqlop_application import SciQLopApp
-    return SciQLopApp
-
-
 @pytest.fixture
 def provider(qapp):
     from SciQLop.components.catalogs.backend.dummy_provider import DummyProvider
