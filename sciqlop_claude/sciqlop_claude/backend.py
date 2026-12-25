@@ -80,6 +80,15 @@ def remember_session(backend, result) -> None:
         backend._resume = session_id
 
 
+def _raise_if_failed(result) -> None:
+    """An answer that fails still ends the SDK's stream normally."""
+    if result is None or not getattr(result, "is_error", False):
+        return
+    status = getattr(result, "api_error_status", None)
+    details = list(getattr(result, "errors", None) or []) + ([f"HTTP {status}"] if status else [])
+    raise RuntimeError(" ".join(["Claude could not finish this answer.", *details]))
+
+
 _MCP_SERVER_NAME = "sciqlop"
 
 # Claude Code's own tools that change nothing: never asked about, whatever the mode. Any other tool, a future one
@@ -305,6 +314,7 @@ class ClaudeBackend:
         # windows are account-wide, and starting a new chat does not refill them.
         self._rate_limits: dict = {}
         self._effort_dirty = False
+        self._interrupted = False
 
     async def _ensure_client(self) -> ClaudeSDKClient:
         if self._client is not None:
@@ -348,6 +358,8 @@ class ClaudeBackend:
         self, prompt: str, image_paths: Optional[List[str]] = None
     ) -> AsyncIterator[StreamBlock]:
         async with self._lock:
+            self._interrupted = False
+            result = None
             if self._effort_dirty:
                 # a pending effort change only takes effect on a fresh client
                 await self._disconnect()
@@ -357,8 +369,10 @@ class ClaudeBackend:
             async for message in self._receive_turn(client):
                 _mtype = type(message).__name__
                 if _mtype == "ResultMessage":
-                    self._last_result = message
+                    self._last_result = result = message
                     remember_session(self, message)
+                elif _mtype == "SystemMessage" and message.subtype == "init":
+                    self._resume = (getattr(message, "data", None) or {}).get("session_id") or self._resume
                 elif _mtype == "RateLimitEvent":
                     info = getattr(message, "rate_limit_info", None)
                     kind = getattr(info, "rate_limit_type", None)
@@ -366,6 +380,8 @@ class ClaudeBackend:
                         self._rate_limits[kind] = info
                 for block in self._decode_message(message):
                     yield block
+            if not self._interrupted:
+                _raise_if_failed(result)
 
     async def _receive_turn(self, client) -> AsyncIterator:
         """Yield one turn's messages, keeping the turn open until every
@@ -435,6 +451,7 @@ class ClaudeBackend:
         for the whole streamed turn, so acquiring it here would defer the interrupt
         until the turn ends on its own — Stop would do nothing mid-turn.
         """
+        self._interrupted = True
         client = self._client
         if client is None:
             return
