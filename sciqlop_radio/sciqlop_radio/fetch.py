@@ -14,10 +14,12 @@ TDS-max .txt summaries instead of spectrograms). The import lives in
 """
 from __future__ import annotations
 
+import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
 
@@ -115,21 +117,43 @@ def _do_search(query) -> list[Any]:
     return _run_fido_search(attrs)
 
 
-def _do_fetch(rows: Iterable[Any], cache_dir: Path) -> list[Path]:
-    """Run Fido.fetch synchronously; return list of local paths in row order.
+def _downloader(timeout_s: int):
+    """`timeout_s` limits a silence, not the whole file: big files may take long."""
+    import aiohttp
+    import parfive
+    timeouts = aiohttp.ClientTimeout(total=None, sock_connect=timeout_s, sock_read=timeout_s)
+    return parfive.Downloader(progress=False, config=parfive.SessionConfig(timeouts=timeouts))
 
-    Fido.fetch refuses a plain Python list (it wants QueryResponseRow /
-    QueryResponseTable / UnifiedResponse), so we drive it one row at a
-    time. This is what gives us per-file failure isolation too.
-    """
+
+def _download_one(row: Any, target: Path, timeout_s: int) -> None:
+    """Download next to `target`, then rename: a cut download never looks like a finished file."""
     from sunpy.net import Fido  # type: ignore
 
+    with tempfile.TemporaryDirectory(dir=target.parent, prefix=".part-") as folder:
+        # One row at a time: Fido.fetch takes no plain list, and says which file failed only this way.
+        result = Fido.fetch(row, path=str(Path(folder) / "{file}"), downloader=_downloader(timeout_s))
+        if not len(result):
+            raise next((e.exception for e in result.errors), RuntimeError("the archive sent no file"))
+        Path(result[0]).replace(target)
+
+
+def download_rows(rows: Iterable[Any], cache_dir: Path, timeout_s: int, parallel: int,
+                  on_progress: Callable[[int, int], None] = lambda done, total: None,
+                  ) -> tuple[list[Path], list[tuple[str, str]]]:
+    """(paths in row order, [(file name, error)]). A failing file leaves the others alone."""
     cache_dir.mkdir(parents=True, exist_ok=True)
-    paths: list[Path] = []
-    for row in rows:
-        result = Fido.fetch(row, path=str(cache_dir / "{file}"))
-        paths.extend(Path(p) for p in result)
-    return paths
+    targets = {_cache_path_for(row, cache_dir): row for row in rows}
+    missing = {target: row for target, row in targets.items() if not target.exists()}
+    failures = {}
+    with ThreadPoolExecutor(max_workers=parallel) as pool:
+        running = {pool.submit(_download_one, row, target, timeout_s): target
+                   for target, row in missing.items()}
+        for done, future in enumerate(as_completed(running), start=len(targets) - len(missing) + 1):
+            if error := future.exception():
+                failures[running[future]] = f"{type(error).__name__}: {error}"
+            on_progress(done, len(targets))
+    return ([target for target in targets if target not in failures],
+            [(target.name, failures[target]) for target in targets if target in failures])
 
 
 def _cache_path_for(row: Any, cache_dir: Path) -> Path:
@@ -167,43 +191,18 @@ class _FetchTask(QRunnable):
 
     def run(self):
         svc = self._svc
-        ok: list[Path] = []
-        failed: list[tuple[Any, str]] = []
-        to_fetch: list[Any] = []
-        for row in self._rows:
-            cached = _cache_path_for(row, svc._cache_dir)
-            if cached.exists():
-                ok.append(cached)
-            else:
-                to_fetch.append(row)
-
-        if to_fetch:
-            paths: list = []
-            try:
-                paths = _do_fetch(to_fetch, svc._cache_dir)
-                ok.extend(paths)
-            except Exception as e:
-                for row in to_fetch:
-                    failed.append((row, f"{type(e).__name__}: {e}"))
-            else:
-                # Account for per-file failures that Fido swallows: if fewer files came
-                # back than were requested, mark the deficit as failed (we lack a
-                # row→path mapping from Fido, so report a count discrepancy).
-                if len(paths) < len(to_fetch):
-                    deficit = len(to_fetch) - len(paths)
-                    failed.append((None, f"{deficit} of {len(to_fetch)} files failed during Fido.fetch (no per-row diagnostic)"))
-
-        svc.fetchProgress.emit(len(ok), len(self._rows))
-        svc.fetchCompleted.emit(ok, failed)
-        svc._mark_finished()
+        try:
+            ok, failed = download_rows(self._rows, svc._cache_dir, svc._timeout_s, svc._parallel,
+                                       on_progress=svc.fetchProgress.emit)
+            svc.fetchCompleted.emit(ok, failed)
+        except Exception as e:  # noqa: BLE001
+            svc.fetchFailed.emit(f"{type(e).__name__}: {e}")
+        finally:
+            svc._mark_finished()
 
 
 class RadioFetchService(QObject):
     """Async wrapper around sunpy.net.Fido with Qt signals.
-
-    The settings page exposes a `download_timeout_s` field, but the current
-    implementation does not pass it to Fido (Fido.fetch has no timeout
-    parameter). Plumb it through a custom parfive.Downloader when needed.
 
     In-memory search cache: repeat `search(query)` calls within
     `search_cache_ttl_s` skip Fido.search and re-emit the previous rows.
@@ -215,17 +214,18 @@ class RadioFetchService(QObject):
     searchCompleted = Signal(list)            # list[FidoRow]
     searchFailed = Signal(str)
     fetchProgress = Signal(int, int)          # done, total
-    fetchCompleted = Signal(list, list)       # list[Path], list[(row, msg)]
+    fetchCompleted = Signal(list, list)       # list[Path], list[(file name, msg)]
     fetchFailed = Signal(str)
 
     def __init__(
-        self, cache_dir: Path, timeout_s: int = 60,
+        self, cache_dir: Path, timeout_s: int = 60, parallel: int = 4,
         search_cache_ttl_s: int = 600,
         parent: QObject | None = None,
     ):
         super().__init__(parent)
         self._cache_dir = Path(cache_dir)
         self._timeout_s = int(timeout_s)
+        self._parallel = int(parallel)
         self._cache_dir.mkdir(parents=True, exist_ok=True)
         self._pool = QThreadPool.globalInstance()
         self._inflight = threading.Event()

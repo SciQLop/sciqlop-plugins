@@ -642,3 +642,38 @@ def test_register_continuous_products_skips_saved_streams_for_dropped_sources(tm
                                  vp_factory=_vp_factory, out_of_process=False)
     assert not any("retired_source" in p for p in seen)
 
+
+
+def test_every_spectrogram_product_names_its_frequency_axis_and_not_its_colours():
+    """Data from the worker process comes back as bare arrays: what the product does not
+    declare, the plot cannot show."""
+    from sciqlop_radio.continuous import CONTINUOUS_SOURCES
+    from sciqlop_radio.lofar import LOFAR_META
+    stream = _ecallisto_source_from_identity().static_meta
+    for meta in (stream, LOFAR_META, *(s.static_meta for s in CONTINUOUS_SOURCES)):
+        assert meta["DISPLAY_TYPE"] == "spectrogram"
+        assert meta["_depend_1"]["LABLAXIS"] == "Frequency"
+        assert meta["_depend_1"]["UNITS"] in ("GHz", "MHz", "Hz")
+        assert meta["LABLAXIS"] == "Intensity" and "UNITS" not in meta
+
+
+@pytest.mark.parametrize("key, unit", [("ecallisto", "MHz"), ("rstn", "MHz"), ("ilofar", "MHz"),
+                                       ("psp_rfs", "Hz")])
+def test_the_declared_frequency_unit_is_the_one_of_the_files(key, unit):
+    from sciqlop_radio.continuous import make_stream_source
+    from sciqlop_radio.streams import StreamIdentity
+    source = make_stream_source(StreamIdentity(source_key=key, instrument="x"), None)
+    assert source.static_meta["_depend_1"]["UNITS"] == unit
+
+
+def test_eovsa_frequencies_are_declared_in_ghz():
+    from sciqlop_radio.continuous import CONTINUOUS_SOURCES
+    [eovsa] = [s for s in CONTINUOUS_SOURCES if s.vp_path == "radio/EOVSA"]
+    assert eovsa.static_meta["_depend_1"]["UNITS"] == "GHz"
+
+
+def _ecallisto_source_from_identity():
+    from sciqlop_radio.continuous import make_stream_source
+    from sciqlop_radio.streams import StreamIdentity
+    return make_stream_source(StreamIdentity(source_key="ecallisto", instrument="eCALLISTO",
+                                             station="BIR", channel="59"), None)

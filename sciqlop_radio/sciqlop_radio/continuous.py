@@ -33,8 +33,10 @@ from typing import Any, Callable, Iterable, List, Optional
 
 import numpy as np
 
-from .fetch import _row_field
-from .plot import frequency_signature
+from .fetch import (
+    _cache_path_for, _format_time_for_fido, _row_field, _run_fido_search, download_rows,
+)
+from .plot import frequency_signature, spectrogram_metadata
 from .streams import StreamIdentity, rule_for, stream_fido_attrs
 from .background import BgMode, BgQ, BgWindow, apply_background
 from .tracing_compat import zone, counter
@@ -106,12 +108,6 @@ class ContinuousSource:
     search_signature: str = ""
 
 
-def _format_time_for_fido(t: datetime) -> str:
-    if t.tzinfo is not None:
-        t = t.astimezone(timezone.utc).replace(tzinfo=None)
-    return t.isoformat(sep="T", timespec="seconds")
-
-
 def _attrs_eovsa() -> list:
     from sunpy.net import attrs as a
     return [a.Instrument("EOVSA")]
@@ -128,21 +124,14 @@ def _attrs_ilofar() -> list:
 # files we'd fetch here. Don't add a continuous PSP RFS VP back without
 # also dropping the catalog entry.
 
-_EOVSA_META = {
-    "DISPLAY_TYPE": "spectrogram",
-    "SCALETYP": "log",
-    "description": "EOVSA solar microwave dynamic spectrum (1-18 GHz)",
-    "provider": "radiospectra",
-}
+_EOVSA_META = spectrogram_metadata("EOVSA solar microwave dynamic spectrum (1-18 GHz)",
+                                   "radiospectra", freq_unit="GHz", SCALETYP="log")
 
 
 def _ilofar_meta(pol: str) -> dict:
-    return {
-        "DISPLAY_TYPE": "spectrogram",
-        "SCALETYP": "log",
-        "description": f"ILOFAR mode 357 BST dynamic spectrum, {pol} polarisation (10-240 MHz)",
-        "provider": "radiospectra",
-    }
+    return spectrogram_metadata(
+        f"ILOFAR mode 357 BST dynamic spectrum, {pol} polarisation (10-240 MHz)",
+        "radiospectra", SCALETYP="log")
 
 
 def make_stream_source(identity, freq_signature) -> ContinuousSource:
@@ -161,6 +150,8 @@ def make_stream_source(identity, freq_signature) -> ContinuousSource:
         channel_column=rule.channel_column,
         channel_value=identity.channel,
         freq_signature=freq_signature,
+        static_meta=spectrogram_metadata(f"{identity.display_name} dynamic spectrum",
+                                         "radiospectra", freq_unit=rule.freq_unit),
         search_signature=f"{identity.instrument}|{server_station}",
     )
 
@@ -196,20 +187,17 @@ CONTINUOUS_SOURCES: list[ContinuousSource] = [
 ]
 
 
-def _cache_path_for_row(row: Any, cache_dir: Path) -> Path:
-    """Mirrors fetch.py's `_cache_path_for` so the on-demand callback and the
-    dock's imperative fetch share the same on-disk cache. Accepts both live Fido
-    rows and cached row-dicts (url is read column-first via `_row_field`)."""
-    url = _row_field(row, "url")
-    name = url.rsplit("/", 1)[-1] if url else ""
-    return cache_dir / name if name else cache_dir / "__unknown__"
-
-
 # ---------------------------------------------------------------------------
 # Day-bucketed deterministic search cache
 # ---------------------------------------------------------------------------
 
 _SEARCH_CACHE_TTL_S = 6 * 3600  # short enough that on-disk eviction self-heals fast
+_RECENT_DAY_TTL_S = 600  # archives still receive files of today and yesterday
+
+
+def _search_ttl(day: datetime) -> int:
+    is_recent = datetime.now(tz=timezone.utc) - day < timedelta(days=2)
+    return _RECENT_DAY_TTL_S if is_recent else _SEARCH_CACHE_TTL_S
 
 
 def _utc_days(t0: datetime, t1: datetime) -> List[datetime]:
@@ -274,7 +262,7 @@ def _dedup_by_url(rows: list) -> list:
 
 
 def _all_files_on_disk(rows: list, cache_dir: Path) -> bool:
-    return all(_cache_path_for_row(r, cache_dir).exists() for r in rows)
+    return all(_cache_path_for(r, cache_dir).exists() for r in rows)
 
 
 def _cache_entry_matches_schema(rows: list, source: "ContinuousSource") -> bool:
@@ -329,7 +317,7 @@ def _fido_search_day_cached(day: datetime, source: "ContinuousSource", cache_dir
         if _usable(cached):
             return cached
         rows = _fido_search(day, day + timedelta(days=1), source)
-        add_item(key, [_row_to_dict(r, source) for r in rows], _SEARCH_CACHE_TTL_S)
+        add_item(key, [_row_to_dict(r, source) for r in rows], _search_ttl(day))
         return rows
 
 
@@ -375,45 +363,27 @@ def _search_rows_for_window(t0: datetime, t1: datetime, source: "ContinuousSourc
 
 def _fido_search(t0: datetime, t1: datetime, source: ContinuousSource) -> list:
     import radiospectra.net  # noqa: F401 — registers RFS/eCALLISTO/EOVSA/ILOFAR/RSTN
-    from sunpy.net import Fido, attrs as a
-    response = Fido.search(
-        a.Time(_format_time_for_fido(t0), _format_time_for_fido(t1)),
-        *source.attrs_factory(),
-    )
-    rows: list = []
-    for table in response:
-        for row in table:
-            rows.append(row)
-    return rows
+    from sunpy.net import attrs as a
+    return _run_fido_search([a.Time(_format_time_for_fido(t0), _format_time_for_fido(t1)),
+                             *source.attrs_factory()])
 
 
 def _fetch_paths(rows: Iterable[Any], cache_dir: Path) -> List[Path]:
-    """Download missing files synchronously. Reuses cached files on disk.
+    """The files of `rows`, downloading the missing ones. Raises when none could be had."""
+    from .settings import RadioSettings
+    settings = RadioSettings()
+    paths, failures = download_rows(rows, cache_dir, settings.download_timeout_s,
+                                    settings.parallel_downloads)
+    for name, error in failures:
+        log.warning("continuous: download failed for %s: %s", name, error)
+    if failures and not paths:
+        raise RuntimeError(_all_failed("downloaded", failures))
+    return paths
 
-    Returns paths in the same order as `rows` (paths that failed to
-    download are silently skipped — the callback handles the deficit)."""
-    from sunpy.net import Fido
 
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    out: list[Path] = []
-    to_fetch: list[Any] = []
-    for row in rows:
-        cached = _cache_path_for_row(row, cache_dir)
-        if cached.exists():
-            out.append(cached)
-        else:
-            to_fetch.append(row)
-
-    if to_fetch:
-        for row in to_fetch:
-            try:
-                result = Fido.fetch(row, path=str(cache_dir / "{file}"))
-                for p in result:
-                    out.append(Path(p))
-            except Exception as exc:  # noqa: BLE001
-                log.warning("continuous: Fido.fetch failed for %s: %s",
-                            getattr(row, "url", row), exc)
-    return out
+def _all_failed(what: str, failures: list) -> str:
+    name, error = failures[-1]
+    return f"None of the {len(failures)} file(s) could be {what}; {name}: {error}"
 
 
 def _concat_spectrograms(variables: list):
@@ -472,12 +442,8 @@ def _build_callback(
                 "continuous(%s): callback fired for [%s .. %s]",
                 source.vp_path, t0.isoformat(), t1.isoformat(),
             )
-            try:
-                with zone("sciqlop_radio.continuous.search", cat="sciqlop_radio"):
-                    rows = _search_rows_for_window(t0, t1, source, cache_dir)
-            except Exception as exc:  # noqa: BLE001
-                log.exception("continuous(%s): Fido.search failed: %s", source.vp_path, exc)
-                return None
+            with zone("sciqlop_radio.continuous.search", cat="sciqlop_radio"):
+                rows = _search_rows_for_window(t0, t1, source, cache_dir)
             log.warning(
                 "continuous(%s): Fido.search returned %d row(s) in %.1fs",
                 source.vp_path, len(rows), time.monotonic() - t_search,
@@ -495,7 +461,7 @@ def _build_callback(
             )
 
             t_parse = time.monotonic()
-            variables = []
+            variables, unreadable = [], []
             with zone("sciqlop_radio.continuous.parse", cat="sciqlop_radio", n_files=len(paths)):
                 for p in paths:
                     try:
@@ -503,6 +469,7 @@ def _build_callback(
                     except Exception as exc:  # noqa: BLE001
                         log.warning("continuous(%s): parse failed for %s: %s",
                                     source.vp_path, p.name, exc)
+                        unreadable.append((p.name, f"{type(exc).__name__}: {exc}"))
                         continue
                     if v is not None:
                         variables.append(v)
@@ -510,6 +477,9 @@ def _build_callback(
                 "continuous(%s): parsed %d/%d file(s) in %.1fs",
                 source.vp_path, len(variables), len(paths), time.monotonic() - t_parse,
             )
+
+            if unreadable and not variables:
+                raise RuntimeError(_all_failed("read", unreadable))
 
             if source.freq_signature is not None:
                 variables = [v for v in variables

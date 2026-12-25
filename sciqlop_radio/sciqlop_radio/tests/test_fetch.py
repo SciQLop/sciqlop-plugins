@@ -213,7 +213,7 @@ def test_fetch_uses_cache_hit(qapp, tmp_path):
         pass
     row = DictRow({"url": "https://archive/example_0.cdf"})
 
-    with patch("sciqlop_radio.fetch._do_fetch") as fido_fetch:
+    with patch("sciqlop_radio.fetch._download_one") as fido_fetch:
         svc.fetch([row])
         svc.wait_for_finished(timeout_s=5.0)
         qapp.processEvents()
@@ -257,9 +257,9 @@ def test_repeat_search_hits_in_memory_cache(qapp, tmp_path):
         svc.search(query)
         svc.wait_for_finished(timeout_s=5.0)
         qapp.processEvents()
-        svc.search(query)              # identical → cache hit
-        svc.wait_for_finished(timeout_s=5.0)
+        svc.search(query)              # identical → cache hit, told by the event loop
         qapp.processEvents()
+        assert svc.wait_for_finished(timeout_s=5.0)
 
     assert do_search.call_count == 1, "second identical search should hit the cache"
     assert len(received) == 2 and len(received[1]) == 2

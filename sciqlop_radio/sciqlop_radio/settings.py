@@ -26,13 +26,13 @@ class RadioSettings(ConfigEntry):
         default=60,
         ge=5,
         le=600,
-        description="Per-file download timeout, seconds",
+        description="Give up on a download after this many seconds without any data",
     )
     parallel_downloads: int = Field(
         default=4,
         ge=1,
         le=16,
-        description="Maximum parallel Fido downloads",
+        description="How many files are downloaded at the same time",
     )
 
     @field_validator("download_timeout_s", mode="before")

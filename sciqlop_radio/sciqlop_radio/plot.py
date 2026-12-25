@@ -241,5 +241,13 @@ def concat_variables_along_time(variables) -> "SpeasyVariable":
     return SpeasyVariable(axes=[VariableTimeAxis(values=times), freq_axis], values=values, columns=cols)
 
 
+def spectrogram_metadata(description: str, provider: str, freq_unit: str = "MHz", **more) -> dict:
+    """What a product must declare: data computed in the worker process comes back as bare
+    arrays, without names nor units. The intensity has no unit radiospectra can vouch for."""
+    return {"DISPLAY_TYPE": "spectrogram", "LABLAXIS": "Intensity",
+            "description": description, "provider": provider,
+            "_depend_1": {"LABLAXIS": "Frequency", "UNITS": freq_unit}, **more}
+
+
 def _format_iso(unix_seconds: float) -> str:
     return datetime.fromtimestamp(unix_seconds, tz=timezone.utc).isoformat()

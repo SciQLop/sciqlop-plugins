@@ -9,11 +9,11 @@ then plotted on a fresh `create_plot_panel()`.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import timezone
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QDateTime, Qt, Signal
+from PySide6.QtCore import QDateTime, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDateTimeEdit, QFileDialog, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QAbstractItemView, QLineEdit, QTableWidget, QTableWidgetItem,
@@ -86,6 +86,10 @@ _SUPPORTED_EXTENSIONS = (
 )
 
 
+_FILE_FILTER = ("Radio data (" + " ".join(f"*{e} *{e.upper()}" for e in _SUPPORTED_EXTENSIONS)
+                + ");;All files (*)")
+
+
 def _is_supported_filename(name: str) -> bool:
     lower = name.lower()
     return any(lower.endswith(ext) for ext in _SUPPORTED_EXTENSIONS)
@@ -95,7 +99,7 @@ def _safe_basename(path: Path) -> str:
     """Filesystem name minus extensions, lowercased, slashes stripped — safe to
     embed in a virtual-product tree path."""
     name = path.name
-    for ext in (".fits.gz", ".fit.gz", ".fits", ".fit", ".cdf", ".dat"):
+    for ext in _SUPPORTED_EXTENSIONS:
         if name.lower().endswith(ext):
             name = name[: -len(ext)]
             break
@@ -124,6 +128,7 @@ class RadioSpectraDock(QWidget):
 
     _results_changed = Signal()
     _status_changed = Signal()
+    _files_read = Signal(list, list, int)     # groups, errors, number of files asked for
 
     def __init__(
         self,
@@ -140,6 +145,7 @@ class RadioSpectraDock(QWidget):
         self._svc = fetch_service or RadioFetchService(
             cache_dir=_cfg.cache_dir,
             timeout_s=_cfg.download_timeout_s,
+            parallel=_cfg.parallel_downloads,
         )
         self._cache_dir: Path = _cfg.cache_dir
         # VP refs alive guard: dock-created VPs + pre-registered from CONTINUOUS_SOURCES.
@@ -149,7 +155,10 @@ class RadioSpectraDock(QWidget):
         # `panel.plot()`'s type check, so we track presence via the path string itself;
         # its owner already keeps the real object alive.
         self._virtual_products: dict[str, object] = {path: path for path in (existing_vps or {})}
+        self._stream_providers: list = []  # keeps them alive
+        # What is being downloaded: a search may replace `_current_source` meanwhile.
         self._pending_rows: list = []
+        self._pending_source: RadioSource | None = None
         self._current_source: RadioSource | None = None
         self._current_expect_spectrogram = True
 
@@ -197,12 +206,12 @@ class RadioSpectraDock(QWidget):
         for name in ("RFS", "eCALLISTO", "ILOFAR", "RSTN"):
             self.adv_instrument.addItem(name)
         self.adv_wl_min = QLineEdit()
-        self.adv_wl_min.setPlaceholderText("λ min")
+        self.adv_wl_min.setPlaceholderText("min")
         self.adv_wl_max = QLineEdit()
-        self.adv_wl_max.setPlaceholderText("λ max")
+        self.adv_wl_max.setPlaceholderText("max")
         adv_row1.addWidget(QLabel("Instrument:"))
         adv_row1.addWidget(self.adv_instrument, 1)
-        adv_row1.addWidget(QLabel("λ (MHz):"))
+        adv_row1.addWidget(QLabel("Frequency (MHz):"))
         adv_row1.addWidget(self.adv_wl_min)
         adv_row1.addWidget(QLabel("–"))
         adv_row1.addWidget(self.adv_wl_max)
@@ -253,6 +262,9 @@ class RadioSpectraDock(QWidget):
         self.open_local_button.clicked.connect(self._on_open_local_clicked)
         self.forget_streams_button.clicked.connect(self._on_forget_streams_clicked)
         self.plot_button.clicked.connect(self._on_plot_selected_clicked)
+        self.results_table.cellDoubleClicked.connect(lambda *_: self._on_plot_selected_clicked())
+        self._files_read.connect(self._on_files_read)
+        self._svc.fetchProgress.connect(self._on_fetch_progress)
         self._svc.searchCompleted.connect(self._on_search_completed)
         self._svc.searchFailed.connect(self._on_search_failed)
         self._svc.fetchCompleted.connect(self._on_fetch_completed)
@@ -264,6 +276,7 @@ class RadioSpectraDock(QWidget):
         if query is None:
             return
         self._clear_results()
+        self.fetch_button.setEnabled(False)  # one at a time: a slower, older answer would win
         self._svc.search(query)
 
     def _build_simple_query(self) -> "RadioQuery | None":
@@ -298,6 +311,10 @@ class RadioSpectraDock(QWidget):
         instrument = self.adv_instrument.currentText().strip() or None
         wl_min = _parse_float(self.adv_wl_min.text())
         wl_max = _parse_float(self.adv_wl_max.text())
+        typed = self.adv_wl_min.text().strip() or self.adv_wl_max.text().strip()
+        if typed and (wl_min is None or wl_max is None or wl_max <= wl_min):
+            self._set_status("The frequency range needs two numbers, the lower one first")
+            return None
         # Matching the instrument back to a curated source lets advanced
         # searches reuse its key (for the virtual-product path) and its
         # example_range (for the empty-results hint).
@@ -315,11 +332,10 @@ class RadioSpectraDock(QWidget):
 
     def _on_open_local_clicked(self):
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Open local radio file", "", "Radio data (*.cdf *.fits *.fit *.fit.gz *.dat);;All files (*)"
+            self, "Open local radio file", "", _FILE_FILTER
         )
         if paths:
-            self._plot_items([(Path(p), None) for p in paths],
-                             source=None, static_key="local")
+            self._read_files([(Path(p), None) for p in paths], source=None, static_key="local")
 
     def _stream_store_path(self) -> Path:
         return self._cache_dir / "streams.json"
@@ -340,11 +356,23 @@ class RadioSpectraDock(QWidget):
         if not rows:
             self._set_status("No rows selected")
             return
-        self._pending_rows = list(rows)
-        self._set_status(f"Fetching {len(rows)} file(s)…")
+        self._download(rows)
+
+    def _download(self, rows: list):
+        self._pending_rows, self._pending_source = list(rows), self._current_source
+        self._set_plotting(True)
+        self._set_status(f"Downloading {len(rows)} file(s)…")
         self._svc.fetch(rows)
 
+    def _on_fetch_progress(self, done: int, total: int):
+        self._set_status(f"Downloaded {done} of {total} file(s)…")
+
+    def _set_plotting(self, busy: bool):
+        self.plot_button.setEnabled(not busy)
+        self.open_local_button.setEnabled(not busy)
+
     def _on_search_completed(self, rows: list):
+        self.fetch_button.setEnabled(True)
         self.results_table.setSortingEnabled(False)
         self.results_table.setRowCount(0)
         skipped = 0
@@ -425,6 +453,7 @@ class RadioSpectraDock(QWidget):
         return rows
 
     def _on_search_failed(self, message: str):
+        self.fetch_button.setEnabled(True)
         self._clear_results()
         self._set_status(f"Search failed: {message}")
 
@@ -434,34 +463,48 @@ class RadioSpectraDock(QWidget):
         # named after the row's url basename (see fetch._cache_path_for), which is
         # unique per selected row in practice (station+time+focus are encoded in
         # the filename); a path with no match falls back to a static snapshot.
-        source = self._current_source
+        source = self._pending_source
         by_name = {_row_basename(r): r for r in self._pending_rows}
         items = [(p, by_name.get(p.name)) for p in ok]
         static_key = source.key if source is not None else "advanced"
-        self._plot_items(items, source=source, static_key=static_key)
-        msg = f"Downloaded {len(ok)} file(s)"
-        if failed:
-            msg += f"; {len(failed)} failed"
-        self._set_status(msg)
+        self._read_files(items, source=source, static_key=static_key, errors=failed)
 
     def _on_fetch_failed(self, message: str):
-        self._set_status(f"Fetch failed: {message}")
+        self._set_plotting(False)
+        self._set_status(f"Download failed: {message}")
 
-    def _plot_items(self, items, *, source, static_key):
+    def _read_files(self, items, *, source, static_key, errors=()):
         """items: list[(Path, row_or_None)]. Streamable fetched rows become live
-        per-channel streams; local/raw items keep the static snapshot path."""
+        per-channel streams; local/raw items keep the static snapshot path.
+        Read in a worker thread; `_on_files_read` plots them."""
+        self._set_plotting(True)
+        self._set_status(f"Reading {len(items)} file(s)…")
+
+        def read():
+            groups, unreadable = [], []
+            try:
+                parsed, unreadable = self._parse_items(items)
+                groups = self._group_items(parsed, source, static_key)
+            except Exception as e:  # noqa: BLE001 — the panel would stay busy for ever
+                unreadable.append(("<grouping>", f"{type(e).__name__}: {e}"))
+            self._files_read.emit(groups, [*errors, *unreadable], len(items) + len(errors))
+        QThreadPool.globalInstance().start(QRunnable.create(read))
+
+    def _on_files_read(self, groups: list, errors: list, n_files: int):
+        self._set_plotting(False)
+        self._plot_groups(groups, errors, n_files)
+
+    def _plot_groups(self, groups: list, errors: list, n_files: int):
         try:
             from SciQLop.core import TimeRange
             from SciQLop.user_api.plot import create_plot_panel
             from SciQLop.user_api.virtual_products import (
-                create_virtual_product, VirtualProductType, VirtualSpectrogram,
+                create_virtual_product, VirtualProductType,
             )
+            from .hints import make_rich_vp
         except ImportError as exc:
             self._set_status(f"SciQLop user-API unavailable: {exc}")
             return
-
-        parsed, errors = self._parse_items(items)
-        groups = self._group_items(parsed, source, static_key)
 
         panel = None
         plotted = 0
@@ -477,16 +520,15 @@ class RadioSpectraDock(QWidget):
                         # worker process, not on SciQLop's own GIL -- PySide6
                         # isn't NO-GIL-friendly, so a slow in-process callback
                         # contends with the GUI thread's own Python work.
-                        vp = VirtualSpectrogram(
-                            g.vp_path, g.callback, out_of_process=True,
+                        provider = make_rich_vp(
+                            g.vp_path, g.callback, VirtualProductType.Spectrogram,
+                            metadata=g.metadata, out_of_process=True,
                             display_name=g.display_name,
                         )
+                        self._stream_providers.append(provider)
+                        vp = g.vp_path  # panel.plot() takes a path, not a raw provider
                     else:
-                        # Bare create_virtual_product (no make_rich_vp/static_meta)
-                        # on purpose: matches the long-standing static dock path,
-                        # and the rich-hints provider path is deferred (it
-                        # regressed plotting in an earlier attempt). Hints come
-                        # from the SpeasyVariable itself. Already-parsed,
+                        # Hints come from the SpeasyVariable itself. Already-parsed,
                         # in-memory data with no further per-pan work, so staying
                         # in-process (no out_of_process passthrough here anyway)
                         # is correct, not just incidental.
@@ -520,7 +562,7 @@ class RadioSpectraDock(QWidget):
                 errors.append(("<panel time range>",
                                f"set_time_range: {type(e).__name__}: {e}"))
 
-        self._report_plot_result(errors, plotted, files_plotted, len(items))
+        self._report_plot_result(errors, plotted, files_plotted, n_files)
 
     def _parse_items(self, items):
         parsed: list = []
@@ -563,7 +605,8 @@ class RadioSpectraDock(QWidget):
                               first_name=paths[0].name, n_files=len(paths),
                               t0=t0, t1=t1, out_of_process=True,
                               display_name=identity.display_name,
-                              identity=identity, freq_signature=stream_src.freq_signature)
+                              identity=identity, freq_signature=stream_src.freq_signature,
+                              metadata=stream_src.static_meta)
         merged = (concat_variables_along_time(variables)
                   if len(variables) > 1 else variables[0])
         return _PlotGroup(vp_path=_group_vp_path(static_key, paths),
@@ -618,6 +661,7 @@ class _PlotGroup:
     # (stream_store.py) once it's actually plotted.
     identity: object = None
     freq_signature: tuple | None = None
+    metadata: dict | None = None
 
 
 def _row_basename(row) -> str:

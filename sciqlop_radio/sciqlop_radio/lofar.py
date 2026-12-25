@@ -33,6 +33,7 @@ from typing import Annotated, Any, Callable, Optional
 import numpy as np
 
 from .tracing_compat import zone, traced, counter
+from .plot import spectrogram_metadata
 from .background import BgMode, BgQ, BgWindow, apply_background
 
 log = logging.getLogger(__name__)
@@ -60,13 +61,8 @@ LOFAR_INDEX_FILENAME = "lofar_index.json"
 # rejected — merging mismatched grids produces a garbled colormap.
 _EXPECTED_N_FREQ = 800
 
-LOFAR_META: dict[str, Any] = {
-    "DISPLAY_TYPE": "spectrogram",
-    "SCALETYP": "log",
-    "description": "LOFAR LBA tied-array dynamic spectrum (10-90 MHz)",
-    "provider": "LOFAR",
-    "UNITS": "Hz",
-}
+LOFAR_META: dict[str, Any] = spectrogram_metadata(
+    "LOFAR LBA tied-array dynamic spectrum (10-90 MHz)", "LOFAR", freq_unit="Hz", SCALETYP="log")
 
 LOFAR_VP_PATH = "radio/LOFAR/LBA"
 LOFAR_DISPLAY_NAME = "LOFAR LBA"

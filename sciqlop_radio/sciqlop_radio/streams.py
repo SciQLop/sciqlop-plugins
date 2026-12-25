@@ -24,12 +24,14 @@ class StreamRule:
                       RSTN has five, so we just filter client-side for it).
     `channel_column`— Fido column carrying the sub-station channel token
                       (eCALLISTO focus code lives in the `ID` column).
+    `freq_unit`     — unit of the frequencies radiospectra reads from these files.
     """
 
     per_station: bool = False
     server_side: bool = False
     channel_column: str | None = None
     channel_suffix: str = ""   # rendered after the channel token in display names
+    freq_unit: str = "MHz"
 
 
 # Keyed by RadioSource.key. Anything absent is single-channel (one stream).
@@ -42,6 +44,7 @@ STREAM_RULES: dict[str, StreamRule] = {
     # stream, splicing two different channels' data together.
     "ilofar": StreamRule(per_station=False, server_side=False,
                          channel_column="Polarisation", channel_suffix="pol"),
+    "psp_rfs": StreamRule(freq_unit="Hz"),
 }
 
 _DEFAULT_RULE = StreamRule()

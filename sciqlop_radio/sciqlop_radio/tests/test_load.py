@@ -19,6 +19,12 @@ def _clear_loaded_panels():
     sciqlop_radio._LOADED_PANELS.clear()
 
 
+@pytest.fixture(autouse=True)
+def _no_catalog(monkeypatch):
+    """The catalogue asks Speasy for its inventories: slow, and tested in test_catalog*."""
+    monkeypatch.setattr("sciqlop_radio.catalog.register_catalog_products", lambda path, **kw: None)
+
+
 def test_load_registers_dock_and_action():
     from sciqlop_radio import load
 
