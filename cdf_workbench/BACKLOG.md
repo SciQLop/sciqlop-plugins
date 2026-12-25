@@ -176,3 +176,6 @@ Next:
 - [ ] **P3** (S) Plot the same variable of two files, or old and new values, on one panel from the comparison.
 - [ ] **P4** (S) A big file (over 30 MiB) cut short exactly while a variable is being read can still kill SciQLop: the
   check is made before the read. Needs a safe read in pycdfpp.
+- [ ] **U6** (S) Text that isn't UTF-8 is written as UTF-8 by the next pycdfpp, with a `pycdfpp.NotUtf8Warning` raised
+  before the file is opened (CDFpp PR 142, not merged on 2026-12-25). Show that warning to the person saving, since the
+  text of the file changes. Paddings are still kept byte for byte.
