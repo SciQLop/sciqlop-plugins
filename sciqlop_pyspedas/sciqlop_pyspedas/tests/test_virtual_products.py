@@ -45,17 +45,28 @@ def test_hpca_knobs_default_to_srvy():
     assert inspect.signature(cb).parameters["data_rate"].default == "srvy"
 
 
+def test_settings_shown_for_each_product():
+    from SciQLop.core.knobs.introspection import extract_specs_from_callback
+
+    for source, rate in ((_fpi_ions(), "fast"), (_hpca_h(), "srvy")):
+        specs = extract_specs_from_callback(vp.build_callback(source, "energy"))
+        assert [(type(s).__name__, s.label, s.default) for s in specs] == [
+            ("ChoiceKnob", "Probe", "1"), ("ChoiceKnob", "Data rate", rate),
+            ("BoolKnob", "Compute long ranges", False)]
+
+
 def test_callback_forwards_to_worker(monkeypatch):
     seen = {}
     monkeypatch.setattr(vp, "worker_callback", lambda start, stop, **kw: seen.update(kw) or "ok")
-    assert vp.build_callback(_fpi_ions(), "gyro")(1.0, 2.0, probe="3", data_rate="brst") == "ok"
-    assert seen == dict(source=_fpi_ions(), output="gyro", probe="3", data_rate="brst")
+    assert vp.build_callback(_fpi_ions(), "gyro")(1.0, 2.0, probe="3", data_rate="brst",
+                                                  long_ranges=True) == "ok"
+    assert seen == dict(source=_fpi_ions(), output="gyro", probe="3", data_rate="brst", long_ranges=True)
 
 
 def test_callback_survives_cloudpickle():
     # Same in-process round-trip SciQLop does to ship callbacks to its worker.
     cb = cloudpickle.loads(cloudpickle.dumps(vp.build_callback(_fpi_ions(), "energy")))
-    assert list(inspect.signature(cb).parameters) == ["start", "stop", "probe", "data_rate"]
+    assert list(inspect.signature(cb).parameters) == ["start", "stop", "probe", "data_rate", "long_ranges"]
 
 
 def test_callback_module_groups_into_plugin_worker():

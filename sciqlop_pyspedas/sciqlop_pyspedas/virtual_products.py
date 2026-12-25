@@ -1,11 +1,13 @@
 """One live, out-of-process spectrogram product per (source, spectrum).
 
-Probe and data rate are Literal knobs read off the callback signature.
+Probe, data rate and long ranges are knobs read off the callback signature.
 Callbacks capture only the frozen Source and the output name, so they
 cloudpickle into SciQLop's worker; their module groups them under one
 per-plugin worker process."""
 import logging
-from typing import Literal
+from typing import Annotated, Literal
+
+from SciQLop.user_api.knobs import Knob
 
 from .catalog import OUTPUTS, SOURCES, Source, product_path
 from .convert import EFLUX_UNITS
@@ -13,20 +15,26 @@ from .worker import worker_callback
 
 log = logging.getLogger(__name__)
 
-Probe = Literal["1", "2", "3", "4"]
-FpiRate = Literal["fast", "brst"]
-HpcaRate = Literal["srvy", "brst"]
+Probe = Annotated[Literal["1", "2", "3", "4"], Knob(label="Probe")]
+FpiRate = Annotated[Literal["fast", "brst"], Knob(label="Data rate")]
+HpcaRate = Annotated[Literal["srvy", "brst"], Knob(label="Data rate")]
+LongRanges = Annotated[bool, Knob(
+    label="Compute long ranges",
+    description="Also compute more than 6 hours of new data at once. Each hour takes about half a "
+                "minute or more, and other plots of this plugin wait until it is done.")]
 
 
 def build_callback(source: Source, output: str):
     if source.instrument == "fpi":
-        def mms_spectrum(start: float, stop: float, probe: Probe = "1", data_rate: FpiRate = "fast"):
+        def mms_spectrum(start: float, stop: float, probe: Probe = "1", data_rate: FpiRate = "fast",
+                         long_ranges: LongRanges = False):
             return worker_callback(start, stop, source=source, output=output,
-                                   probe=probe, data_rate=data_rate)
+                                   probe=probe, data_rate=data_rate, long_ranges=long_ranges)
     else:
-        def mms_spectrum(start: float, stop: float, probe: Probe = "1", data_rate: HpcaRate = "srvy"):
+        def mms_spectrum(start: float, stop: float, probe: Probe = "1", data_rate: HpcaRate = "srvy",
+                         long_ranges: LongRanges = False):
             return worker_callback(start, stop, source=source, output=output,
-                                   probe=probe, data_rate=data_rate)
+                                   probe=probe, data_rate=data_rate, long_ranges=long_ranges)
     return mms_spectrum
 
 

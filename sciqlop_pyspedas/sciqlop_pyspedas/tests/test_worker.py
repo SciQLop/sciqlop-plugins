@@ -55,9 +55,9 @@ def fake(monkeypatch):
     return f
 
 
-def _call(output, start, stop, source=FPI_I, data_rate="fast"):
-    return worker.worker_callback(start.timestamp(), stop.timestamp(), source=source,
-                                  output=output, probe="1", data_rate=data_rate)
+def _call(output, start, stop, source=FPI_I, data_rate="fast", long_ranges=True):
+    return worker.worker_callback(start.timestamp(), stop.timestamp(), source=source, output=output,
+                                  probe="1", data_rate=data_rate, long_ranges=long_ranges)
 
 
 def test_returns_requested_spectrum(fake):
@@ -139,6 +139,41 @@ def test_store_cleared_even_on_error(fake):
     with pytest.raises(RuntimeError):
         _call("energy", T0, T0 + timedelta(minutes=30))
     assert fake.cleared == 1
+
+
+def test_a_long_range_says_how_long_it_takes_before_computing(fake):
+    with pytest.raises(ValueError, match=r"24 hours .* about 16 min.*6 hours.*Compute long ranges.*Properties pane"):
+        _call("energy", T0, T0 + timedelta(days=1), long_ranges=False)
+    assert fake.calls == []
+
+
+def test_a_long_burst_range_does_not_promise_a_time(fake):
+    with pytest.raises(ValueError, match="several minutes per hour"):
+        _call("energy", T0, T0 + timedelta(days=1), data_rate="brst", long_ranges=False)
+
+
+def test_the_message_is_one_line(fake):
+    # The plot only shows the last line of the worker's error.
+    with pytest.raises(ValueError) as error:
+        _call("energy", T0, T0 + timedelta(days=1), long_ranges=False)
+    assert "\n" not in str(error.value)
+
+
+def test_a_range_at_the_limit_is_computed(fake):
+    assert _call("energy", T0, T0 + timedelta(hours=6), long_ranges=False) is not None
+    assert len(fake.calls) == 6
+
+
+def test_six_hours_that_do_not_start_on_the_hour_are_computed(fake):
+    # They touch seven clock hours, but the message says "6 hours or less".
+    start = T0 + timedelta(minutes=30)
+    assert _call("energy", start, start + timedelta(hours=6), long_ranges=False) is not None
+
+
+def test_hours_already_computed_do_not_count(fake):
+    _call("energy", T0, T0 + timedelta(hours=20))
+    assert _call("pa", T0, T0 + timedelta(hours=24), long_ranges=False) is not None
+    assert len(fake.calls) == 24
 
 
 def test_data_dir_is_inside_workspace():

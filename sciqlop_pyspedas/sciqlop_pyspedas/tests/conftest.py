@@ -10,11 +10,12 @@ os.environ.setdefault("SPEASY_CACHE_PATH", tempfile.mkdtemp(prefix="sciqlop_pysp
 
 import pytest
 
-for _name in ("SciQLop", "SciQLop.user_api", "SciQLop.user_api.virtual_products",
-              "SciQLop.components", "SciQLop.components.plotting",
-              "SciQLop.components.plotting.backend",
+import SciQLop.core.knobs.introspection  # noqa: F401  (the real one: knobs are read off the callbacks)
+import SciQLop.user_api.knobs  # noqa: F401
+
+for _name in ("SciQLop.user_api.virtual_products",
               "SciQLop.components.plotting.backend.easy_provider",
-              "SciQLop.core", "SciQLop.core.plot_hints"):
+              "SciQLop.core.plot_hints"):
     sys.modules.setdefault(_name, MagicMock())
 
 

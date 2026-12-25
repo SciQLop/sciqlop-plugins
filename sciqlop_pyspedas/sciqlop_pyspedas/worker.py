@@ -18,6 +18,11 @@ from .convert import empty_spectrum, spectrum_variable
 # One size for every data rate: bounds memory for burst electrons, and keeps
 # cache entries predictable (same key grid whatever window the user asks for).
 FRAGMENT = timedelta(hours=1)
+ASK_ABOVE = timedelta(hours=6)
+
+# Measured 2026-12-25 with the files already downloaded. Burst depends on how much of the hour
+# was recorded: 26 s for 3 minutes of FPI ions.
+SECONDS_PER_HOUR = {("fpi", "fast"): 40, ("hpca", "srvy"): 30}
 
 
 def configure_data_dir(environ=os.environ) -> None:
@@ -87,12 +92,20 @@ def _compute_fragment(source, probe, data_rate, start: datetime) -> dict:
     return spectra
 
 
-def _fragment_spectrum(start: datetime, *, source, output, probe, data_rate):
-    cached = get_item(_fragment_key(source, probe, data_rate, output, start))
-    if cached is not None:
-        return cached
-    variable = _compute_fragment(source, probe, data_rate, start)[output]
-    return variable if len(variable.time) else None
+def _duration(source: Source, data_rate: str, hours: int) -> str:
+    seconds = SECONDS_PER_HOUR.get((source.instrument, data_rate))
+    if seconds is None:
+        return "up to several minutes per hour"
+    return f"about {round(hours * seconds / 60)} min plus the downloads"
+
+
+def _ask_before_long_compute(source: Source, data_rate: str, asked: timedelta, hours: int) -> None:
+    """The worker can neither show progress nor be interrupted: say it before starting."""
+    limit = ASK_ABOVE // FRAGMENT
+    if asked > ASK_ABOVE and hours > limit:
+        raise ValueError(f"{hours} hours of data to compute: {_duration(source, data_rate, hours)}. "
+                         f"Zoom in to {limit} hours or less, or tick \"Compute long ranges\" "
+                         "in the Properties pane (this message stays until it is done)")
 
 
 def _trim(variable, start: datetime, stop: datetime):
@@ -102,10 +115,14 @@ def _trim(variable, start: datetime, stop: datetime):
 
 
 def worker_callback(start: float, stop: float, *, source: Source, output: str,
-                    probe: str, data_rate: str):
+                    probe: str, data_rate: str, long_ranges: bool = False):
     t0 = datetime.fromtimestamp(float(start), tz=timezone.utc)
     t1 = datetime.fromtimestamp(float(stop), tz=timezone.utc)
-    parts = [_fragment_spectrum(f, source=source, output=output, probe=probe, data_rate=data_rate)
-             for f in fragments(t0, t1)]
-    whole = merge([p for p in parts if p is not None])
+    spectra = {f: get_item(_fragment_key(source, probe, data_rate, output, f)) for f in fragments(t0, t1)}
+    missing = [f for f, spectrum in spectra.items() if spectrum is None]
+    if not long_ranges:
+        _ask_before_long_compute(source, data_rate, t1 - t0, len(missing))
+    for f in missing:
+        spectra[f] = _compute_fragment(source, probe, data_rate, f)[output]
+    whole = merge([s for s in spectra.values() if len(s.time)])
     return None if whole is None else _trim(whole, t0, t1)
