@@ -1,24 +1,31 @@
 # MSA plugin: what is left
 
-State on 2026-12-24: 0.7.0 released. Reviewed since, local and not released: records in time order, noise floors that differ,
-new Fit Inspector, menu and quick-looks, error bars, and a line in the panel that moves the Inspector.
-All tests pass. Looked at in SciQLop 0.13, 0.14 and 0.15. The archive has the six flybys, unchanged
-since April 2026, and nothing since the arrival at Mercury.
+State on 2026-12-25: 0.8.0 released and in the app store. Looked at in SciQLop 0.13, 0.14 and 0.15. The archive has the six
+flybys, unchanged since April 2026, and nothing since the arrival at Mercury.
 
 ## Needs a scientist
 
 - [ ] **The noise floor.** MSA compresses its counts on board: they can only be 13, 52, 117, 208... (13 n²). So the floors of 1, 2, 5
       and 10 counts of 0.7.0 kept the same points and gave the same fits. Two choices are left: the original one (flux 1e5, so
-      117 counts and more) and every detected point. The second one keeps more records but gives a much colder core.
-      A floor between them (flux 3e4, 52 counts and more, unweighted) was tried on a sample of H⁺ records:
+      117 counts and more) and every detected point. A floor between them (flux 3e4, 52 counts and more, unweighted) was tried.
+      All H⁺ records of three days, redone 2026-12-25 (the first table came from samples of 10 to 18 common records and was wrong
+      about the core on 2024-09-04). Ratios are medians over the records both floors accept, with the middle half in brackets:
 
-      | Day | Records accepted, original floor | with 3e4 | Density ratio | Core temperature ratio |
-      |---|---|---|---|---|
-      | 2025-01-08 | 16 | 24 | 0.94 | 1.16 |
-      | 2024-09-04 | 18 | 53 | 0.79 | 1.50 |
-      | 2023-06-19 | 10 | 9 | 1.00 | 1.00 |
+      | Day | Floor | Fits | Original fits lost | Density ratio | Core temperature ratio |
+      |---|---|---|---|---|---|
+      | 2023-06-19 | original | 30 | | | |
+      | 2023-06-19 | 3e4 | 30 | 3 | 0.99 (0.96-1.01) | 1.00 (0.91-1.02) |
+      | 2023-06-19 | every point | 86 | 22 | 1.04 (1.03-1.07) | 1.00 (0.96-1.02) |
+      | 2024-09-04 | original | 184 | | | |
+      | 2024-09-04 | 3e4 | 446 | 1 | 0.83 (0.63-1.01) | 1.03 (0.64-2.90) |
+      | 2024-09-04 | every point | 757 | 25 | 0.99 (0.70-1.17) | 0.12 (0.06-0.52) |
+      | 2025-01-08 | original | 52 | | | |
+      | 2025-01-08 | 3e4 | 75 | 2 | 0.95 (0.87-1.00) | 1.07 (1.00-1.93) |
+      | 2025-01-08 | every point | 116 | 38 | 0.88 (0.52-1.00) | 1.16 (1.00-2.99) |
 
-      Is it worth offering, or making the default? The χ² limit of the weighted fits would have to be set again for it.
+      Every point loses the brightest spectra: 84 of the 85 lost fits are above the χ² limit of 50, because their counting errors are
+      tiny. That limit has to change before this floor is used, and the method page should say so.
+      Is 3e4 worth offering, or making the default?
 - [ ] **The effective temperature with a kappa halo.** It is often not fixed by the data: κ stops at its lower limit (1.55), where the
       energy is in a tail beyond the last point. Number of H⁺ fits, and how many leave each moment free by more than a factor 3:
 
