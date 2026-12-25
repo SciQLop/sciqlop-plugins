@@ -7,6 +7,7 @@ Shape mirrors sciqlop_albert's backend; the differences are:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import uuid
 from pathlib import Path
@@ -21,6 +22,7 @@ from SciQLop.components.agents.chat import (
     ChatMessage,
     ImageBlock,
     TextBlock,
+    ToolActivityBlock,
     write_b64_image,
 )
 
@@ -187,7 +189,9 @@ class CopilotBackend:
                 except json.JSONDecodeError:
                     args = {}
 
+                yield ToolActivityBlock(tool_name=name, tool_input=args, tool_use_id=tc["id"])
                 result, images = await self._execute_tool(name, args)
+                yield ToolActivityBlock(tool_use_id=tc["id"], result=result)
                 self._history.append({
                     "role": "tool",
                     "tool_call_id": tc["id"],
@@ -265,9 +269,11 @@ class CopilotBackend:
                     "write actions disabled — ask user to toggle 'Allow write actions'",
                     images,
                 )
-            if self._write_mode != AgentWriteMode.YOLO and self._confirm_cb:
+            if self._write_mode != AgentWriteMode.YOLO:
+                if self._confirm_cb is None:
+                    return "no approval callback available", images
                 try:
-                    allowed = await self._confirm_cb(name, args)
+                    allowed = await _ask_user(self._confirm_cb, name, args)
                 except Exception as e:
                     return f"approval callback failed: {e}", images
                 if not allowed:
@@ -303,6 +309,13 @@ class CopilotBackend:
             return "\n".join(text_parts) or "OK", images
 
         return str(result), images
+
+
+async def _ask_user(confirm, name: str, args: dict) -> bool:
+    """SciQLop 0.15 wants to know that the tool is its own: it then offers to allow it for the whole conversation."""
+    if "sciqlop_tool" in inspect.signature(confirm).parameters:
+        return await confirm(name, args, sciqlop_tool=True)
+    return await confirm(name, args)
 
 
 def _closed_after_interruption(history: List[dict]) -> List[dict]:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import os
 import uuid
@@ -16,6 +17,7 @@ from SciQLop.components.agents.chat import (
     ChatMessage,
     ImageBlock,
     TextBlock,
+    ToolActivityBlock,
     write_b64_image,
 )
 from SciQLop.components.agents.settings import AgentWriteMode
@@ -215,7 +217,9 @@ class AlbertBackend:
                 except json.JSONDecodeError:
                     args = {}
 
+                yield ToolActivityBlock(tool_name=name, tool_input=args, tool_use_id=tc["id"])
                 result, images = await self._execute_tool(name, args)
+                yield ToolActivityBlock(tool_use_id=tc["id"], result=result)
                 self._history.append({
                     "role": "tool",
                     "tool_call_id": tc["id"],
@@ -292,7 +296,7 @@ class AlbertBackend:
                 pass  # auto-approved
             elif self._confirm_cb:
                 try:
-                    allowed = await self._confirm_cb(name, args)
+                    allowed = await _ask_user(self._confirm_cb, name, args)
                 except Exception as e:
                     return f"approval callback failed: {e}", images
                 if not allowed:
@@ -330,6 +334,13 @@ class AlbertBackend:
             return "\n".join(text_parts) or "OK", images
 
         return str(result), images
+
+
+async def _ask_user(confirm, name: str, args: dict) -> bool:
+    """SciQLop 0.15 wants to know that the tool is its own: it then offers to allow it for the whole conversation."""
+    if "sciqlop_tool" in inspect.signature(confirm).parameters:
+        return await confirm(name, args, sciqlop_tool=True)
+    return await confirm(name, args)
 
 
 def _closed_after_interruption(history: List[dict]) -> List[dict]:
