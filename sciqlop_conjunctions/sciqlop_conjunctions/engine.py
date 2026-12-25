@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 
 from .intervals import Span, drop_short, intersect, merge, spans_within
 from .model import (Condition, ConditionUse, ConjunctionError, Curves, Evaluation, Event, InvalidSearch, Limit, OrbitError,
-                    OrbitLike, Search, SearchResult)
+                    OrbitLike, Search, SearchResult, from_epoch)
 from .orbits import STEP
 
 Orbits = Callable[[str], OrbitLike]
@@ -230,7 +230,7 @@ def _iso(epoch: float) -> str:
 
 
 def _datetime(epoch: float) -> datetime:
-    return datetime.fromtimestamp(round(epoch, 3), tz=timezone.utc)
+    return from_epoch(round(epoch, 3))
 
 
 def _at(when: list[float], times: np.ndarray, numbers: np.ndarray) -> np.ndarray:

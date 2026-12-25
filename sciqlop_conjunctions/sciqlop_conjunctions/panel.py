@@ -110,8 +110,9 @@ class ConjunctionsPanel(QWidget):
     def _load_bodies(self) -> None:
         try:
             self.form.set_bodies(self._api.bodies())
-        except ConjunctionError as e:
-            self._say(str(e))
+        except Exception as e:  # with no list, every name would be refused
+            log.exception("could not list the spacecraft")
+            self._say(str(e) if isinstance(e, ConjunctionError) else f"The list of spacecraft could not be loaded: {e}")
             self.retry_button.show()
             return
         self._has_bodies = True

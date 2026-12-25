@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDateTimeEdit, 
 from . import catalog
 from .chooser import CatalogField
 from .conditions import RADIAL_ALIGNMENT
-from .model import Condition, ConditionUse, InvalidSearch, Limit, Search
+from .model import Condition, ConditionUse, InvalidSearch, Limit, Search, from_epoch
 from .orbits import unknown_body
 from .measurements import SPEED_PRODUCTS
 from .presentation import explain, unit_of
@@ -376,7 +376,7 @@ def _hours(name: str, tip: str) -> QDoubleSpinBox:
 
 
 def _to_datetime(edit: QDateTimeEdit) -> datetime:
-    return datetime.fromtimestamp(edit.dateTime().toSecsSinceEpoch(), tz=timezone.utc)
+    return from_epoch(edit.dateTime().toSecsSinceEpoch())
 
 
 class SearchForm(QWidget):

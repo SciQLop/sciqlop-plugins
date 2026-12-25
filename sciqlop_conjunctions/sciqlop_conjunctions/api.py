@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from functools import partial
 from typing import TYPE_CHECKING, Callable, Mapping, Optional
 
@@ -11,7 +11,8 @@ import numpy as np
 
 from . import catalog, engine, measurements
 from .footpoints import with_feet
-from .model import Cancelled, Condition, ConditionUse, ConjunctionError, Evaluation, InvalidSearch, Limit, OrbitLike, Search, SearchResult
+from .model import (Cancelled, Condition, ConditionUse, ConjunctionError, Evaluation, InvalidSearch, Limit, OrbitLike,
+                    Search, SearchResult, from_epoch)
 from .orbits import CHUNK, CircularOrbit, ThreeDViewOrbits, bodies_3dview
 from .places import with_places
 
@@ -138,7 +139,7 @@ class ConjunctionsApi:
 
     def bodies(self) -> dict[str, tuple[datetime, datetime]]:
         """The spacecraft, planets and comets 3DView can locate, and when."""
-        return {body: tuple(datetime.fromtimestamp(t, tz=timezone.utc) for t in coverage)
+        return {body: tuple(from_epoch(t) for t in coverage)
                 for body, coverage in bodies_3dview().items()}
 
     def reload_bodies(self) -> None:

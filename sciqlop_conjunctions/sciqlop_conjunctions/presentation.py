@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from html import escape
 from typing import Any, Callable, Mapping, Optional
 
@@ -13,7 +13,7 @@ from pydantic.fields import FieldInfo
 
 from .engine import attribute_keys, partner_interval, partner_prefix
 from .footpoints import Foot
-from .model import Condition, Event, Limit, Search, SearchResult
+from .model import Condition, Event, Limit, Search, SearchResult, from_epoch
 from .places import Place, best_time
 
 Conditions = Mapping[str, Condition]
@@ -214,7 +214,7 @@ def picks(events: tuple[Event, ...]) -> list[tuple[str, tuple[int, ...]]]:
 
 def about(event: Event) -> str:
     """When it holds best, then its notes."""
-    best, notes = datetime.fromtimestamp(best_time(event), tz=timezone.utc), "; ".join(_notes(event))
+    best, notes = from_epoch(best_time(event)), "; ".join(_notes(event))
     return f"Best match on {best:%Y-%m-%d} at {best:%H:%M} UTC." + (f" {notes[0].upper()}{notes[1:]}." if notes else "")
 
 
@@ -275,7 +275,7 @@ class Moment:
 def moments(search: Search, event: Event) -> list[Moment]:
     """At the reference, then at each partner that sees it at another time."""
     here = Moment(search.reference, event.start, event.stop)
-    there = [Moment(p, *(datetime.fromtimestamp(t, tz=timezone.utc) for t in partner_interval(event, partner_prefix(search, p))))
+    there = [Moment(p, *(from_epoch(t) for t in partner_interval(event, partner_prefix(search, p))))
              for p in event.partners]
     return [here, *(m for m in there if (m.start, m.stop) != (here.start, here.stop))]
 

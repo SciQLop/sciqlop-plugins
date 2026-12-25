@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
 
 from .engine import Orbits, attribute_keys, partner_interval, partner_prefix
-from .model import Cancelled, Condition, Event, Search, SearchResult
+from .model import Cancelled, Condition, Event, Search, SearchResult, from_epoch
 from .orbits import STEP
 
 SPEED_PRODUCTS: Mapping[str, str] = {
@@ -70,7 +69,7 @@ def why(error: Exception) -> str:
 def _from_cdaweb(product: str, start: float, stop: float) -> Optional[Samples]:
     """One row per time, whatever the shape of the product."""
     import speasy
-    data = speasy.get_data(f"cda/{product}", *(datetime.fromtimestamp(t, tz=timezone.utc) for t in (start, stop)))
+    data = speasy.get_data(f"cda/{product}", *(from_epoch(t) for t in (start, stop)))
     if data is None or len(data.time) == 0:
         return None
     known = data.replace_fillval_by_nan(inplace=False, convert_to_float=True)

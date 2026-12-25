@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any, Callable, Literal, Mapping, Optional, Sequence
 
 import numpy as np
@@ -65,8 +65,16 @@ class ConditionUse(_Data):
     params: dict[str, Any] = {}
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
 def as_utc(t: datetime) -> datetime:
     return t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t.astimezone(timezone.utc)
+
+
+def from_epoch(seconds: float) -> datetime:
+    """datetime.fromtimestamp fails before 1970 on Windows: https://github.com/python/cpython/issues/80620"""
+    return _EPOCH + timedelta(seconds=seconds)
 
 
 def _usable_in_a_catalog_path(name: str) -> str:

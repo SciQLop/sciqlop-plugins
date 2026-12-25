@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from difflib import get_close_matches
 from functools import partial
 from os.path import commonprefix
-from typing import Callable, Iterable, Mapping, Optional
+from typing import Callable, Collection, Iterable, Mapping, Optional
 
 import numpy as np
 
-from .model import ConjunctionError, InvalidSearch, OrbitError, OrbitLike, as_utc
+from .model import ConjunctionError, InvalidSearch, OrbitError, OrbitLike, as_utc, from_epoch
 
 AU_KM = 1.495978707e8
 STEP = 600.0  # between the times a search looks at
@@ -75,10 +75,6 @@ class _Track:
     spacing: float
 
 
-def _utc(epoch: float) -> datetime:
-    return datetime.fromtimestamp(epoch, tz=timezone.utc)
-
-
 def epoch(iso: str) -> float:
     return as_utc(datetime.fromisoformat(iso.replace("Z", "+00:00"))).timestamp()
 
@@ -87,7 +83,7 @@ def _from_speasy(body: str, start: float, stop: float, frame: str, sampling: flo
     """From 3DView itself: Speasy's proxy gives a point every 10 minutes whatever it is asked, 4 times slower.
     The proxy may still know the orbit when 3DView is down."""
     import speasy
-    get = partial(speasy.get_data, f"cdpp3dview/{body}", _utc(start), _utc(stop), coordinate_frame=frame,
+    get = partial(speasy.get_data, f"cdpp3dview/{body}", from_epoch(start), from_epoch(stop), coordinate_frame=frame,
                   sampling=str(int(sampling)))
     try:
         return get(disable_proxy=True)
@@ -168,7 +164,9 @@ def _hints(name: str, known: Iterable[str]) -> list[str]:
     return list(dict.fromkeys((*_abbreviated_by(short, known), *close)))[:3] if short else []
 
 
-def unknown_body(name: str, known: Iterable[str]) -> InvalidSearch:
+def unknown_body(name: str, known: Collection[str]) -> InvalidSearch:
+    if not known:
+        return InvalidSearch("The list of spacecraft is not loaded: 3DView gave no orbits")
     hints = _hints(name, known)
     hint = f": did you mean {' or '.join(hints)}?" if hints else ""
     return InvalidSearch(f"3DView has no spacecraft or body named {name!r}{hint}")

@@ -243,6 +243,26 @@ def test_3dview_down_is_said_and_can_be_retried(qtbot, api):
     assert panel.form.reference.count() == 3 and not panel.message.isVisible()
 
 
+def test_any_failure_to_list_the_spacecraft_is_said_and_can_be_retried(qtbot, api):
+    """It was only written in the log: the form looked ready, and refused every name."""
+    from sciqlop_conjunctions.panel import ConjunctionsPanel
+    api.known = OSError(22, "Invalid argument")
+    panel = ConjunctionsPanel(api)
+    qtbot.addWidget(panel)
+    panel.show()
+    assert "Invalid argument" in panel.message.text() and panel.retry_button.isVisible()
+
+
+def test_a_name_is_not_called_unknown_when_no_list_came(qtbot, api):
+    from sciqlop_conjunctions.panel import ConjunctionsPanel
+    api.known = ConjunctionError("no 3DView orbits")
+    panel = ConjunctionsPanel(api)
+    qtbot.addWidget(panel)
+    panel.show()
+    panel.form.partners.add("solar orbiter")
+    assert "has no spacecraft" not in panel.message.text() and "not loaded" in panel.message.text()
+
+
 @pytest.fixture
 def saved(monkeypatch):
     """Stands in for the catalogs, by path."""
