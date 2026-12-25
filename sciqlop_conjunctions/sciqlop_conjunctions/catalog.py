@@ -11,6 +11,7 @@ DEFAULT_PROVIDER = "Catalogs (cocat-rs)"
 SEARCH = "conjunctions_search"
 """The attribute with the search that found an event, so that its catalog can be opened again, here or by a colleague."""
 _OF_SCIQLOP = "__sciqlop_uuid__"
+_CATALOGS_OFF = "SciQLop's catalogs are switched off. Switch on Shared Catalogs (sciqlop_cocat) in Settings, Plugins"
 
 
 def _exists(path: str) -> bool:
@@ -104,5 +105,9 @@ def save_result(result: SearchResult, path: Optional[str] = None, replace: bool 
             raise FileExistsError(f"there is already a catalog {path!r}: save under another path, or with "
                                   "replace=True to replace its events")
     asked = result.search.model_dump_json(fallback=str)
-    catalogs.save(path, [(e.start, e.stop, {**e.attributes, SEARCH: asked}) for e in result.events])
+    try:
+        catalogs.save(path, [(e.start, e.stop, {**e.attributes, SEARCH: asked}) for e in result.events])
+    except KeyError as e:
+        off = e.args[0].startswith(f"Provider not found: {DEFAULT_PROVIDER!r}")
+        raise ConjunctionError(_CATALOGS_OFF if off else e.args[0]) from e
     return path

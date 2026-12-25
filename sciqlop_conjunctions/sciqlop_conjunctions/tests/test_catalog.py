@@ -93,6 +93,17 @@ class SignedOut:
         return None
 
 
+def test_saving_says_what_to_switch_on_when_catalogs_are_off(provider):
+    """The default provider is a plugin of SciQLop, which can be switched off."""
+    with pytest.raises(ConjunctionError, match="Shared Catalogs.*Settings"):
+        result(ATTRIBUTES).save()
+
+
+def test_saving_where_nothing_exists_says_what_is_missing(provider):
+    with pytest.raises(ConjunctionError, match="Provider not found: 'Elsewhere'"):
+        result(ATTRIBUTES).save("Elsewhere//found")
+
+
 @pytest.fixture
 def cocat_project(qapp, tmp_path):
     """The provider SciQLop saves to by default, on a computer that never signed in."""

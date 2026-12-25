@@ -89,10 +89,14 @@ def test_any_period_has_a_few_ticks_inside(days):
     assert len({text for _, text in found}) == len(found)
 
 
-def test_thousands_of_events_are_drawn_at_once(view):
+def _drawing_time(view, n):
     from time import thread_time
-    many = tuple(event(d / 10, 0.02, "A", "B") for d in range(3600))
-    view.show_events(many, START, STOP, {})
+    view.show_events(tuple(event(360 * i / n, 0.02, "A", "B") for i in range(n)), START, STOP, {})
     before = thread_time()
     view.grab()
-    assert thread_time() - before < 0.3
+    return thread_time() - before
+
+
+def test_drawing_time_only_grows_with_the_number_of_events(view):
+    """A ratio, not seconds: it holds on a busy machine too. Ten times more events, 100 times longer if quadratic."""
+    assert _drawing_time(view, 4000) < 30 * _drawing_time(view, 400)

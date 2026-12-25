@@ -78,5 +78,6 @@ def test_register_condition_from_another_thread_and_twice(api, qtbot):
 def test_core_modules_import_without_sciqlop_or_qt():
     code = ("import sys, sciqlop_conjunctions.engine, sciqlop_conjunctions.conditions\n"
             "print([m for m in sys.modules if m.split('.')[0] in ('SciQLop', 'PySide6', 'speasy')])")
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                          cwd=Path(sciqlop_conjunctions.__file__).parents[1])
     assert done.stdout.strip() == "[]"
