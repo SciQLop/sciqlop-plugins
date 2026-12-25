@@ -320,12 +320,13 @@ def test_the_same_event_with_several_partners_is_downloaded_once():
 
 
 def test_hourly_medians_of_a_long_event_are_quick():
+    """0.1 s, up to 2 s on a machine busy compiling; 57 s when each hour looks through all the samples."""
     import time
     from sciqlop_conjunctions.measurements import _hourly
     times = np.arange(T0, T0 + 120 * 86400, 7.0)
     before = time.thread_time()
     hours, speeds = _hourly(times, np.where(times < T0 + 3600, 300.0, 400.0))
-    assert time.thread_time() - before < 0.5
+    assert time.thread_time() - before < 10
     assert len(hours) == 120 * 24 and speeds[0] == 300 and (speeds[1:] == 400).all()
 
 

@@ -55,7 +55,8 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 1. Choose a reference and one or several partners. Type the first letters of a name to find it, or add the usual solar wind
    spacecraft at once.
 2. Choose the period and the conditions. An event is found when all the conditions hold.
-   *Only during* keeps the conjunctions that overlap an event of one of your catalogs, for example a list of CMEs.
+   *Only during* keeps the conjunctions that overlap an event of a catalog, yours or AMDA's, for example a list of CMEs.
+   Type words of its name or folder to find it.
 3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue. A map seen from above
    the Sun shows where the spacecraft are, with their Parker spirals. The sentence above the curve says how far apart they are, and
    the Carrington longitude and rotation where each field line leaves the Sun, to look for its source on a synoptic map.

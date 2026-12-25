@@ -9,7 +9,7 @@ pytest.importorskip("SciQLop")
 from pydantic import BaseModel, Field
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QLineEdit
+from PySide6.QtWidgets import QApplication, QFormLayout, QGroupBox, QLineEdit, QProxyStyle, QStyle
 
 from sciqlop_conjunctions.api import ConjunctionsApi
 from sciqlop_conjunctions.conditions import BUILTIN, RADIAL_ALIGNMENT
@@ -948,23 +948,50 @@ def test_examples_wait_for_the_orbits(qtbot, api, monkeypatch):
     assert p.results.examples == []
 
 
+def test_long_catalog_names_do_not_widen_the_form(panel):
+    """SciQLop gives every drop-down the width of its longest entry: the form took 1161 px once a catalog was offered."""
+    form = panel.form
+    before = form.minimumSizeHint().width(), form.width()
+    form.during.choose(f"Remote//amda//{'a long name ' * 20}")
+    QApplication.processEvents()
+    assert (form.minimumSizeHint().width(), form.width()) == before
+
+
+class _MacRules(QProxyStyle):
+    """Where forms differ on macOS: fields keep their own width, and the form is centered."""
+
+    def styleHint(self, hint, *args):
+        return {QStyle.SH_FormLayoutFieldGrowthPolicy: QFormLayout.FieldsStayAtSizeHint.value,
+                QStyle.SH_FormLayoutFormAlignment: int(Qt.AlignHCenter | Qt.AlignTop)}.get(hint, super().styleHint(hint, *args))
+
+
+def _places(form, style):
+    box = form.findChildren(QGroupBox)[0]
+    for w in (form, box):
+        w.setStyle(style)
+    form.resize(form.width() + 1, form.height())
+    form.resize(form.width() - 1, form.height())
+    QApplication.processEvents()
+    return [(w.x(), w.width()) for w in (form.reference, form.during, form.match, form.start, box.maximum)]
+
+
+def test_the_form_looks_the_same_on_macos(panel):
+    fill(panel)
+    here, there = QProxyStyle(), _MacRules()
+    assert _places(panel.form, there) == _places(panel.form, here)
+
+
 def test_a_search_can_be_limited_to_the_events_of_a_catalog(qtbot, panel, monkeypatch):
     from sciqlop_conjunctions import catalog
-    known = ["Provider//Mine//CMEs"]
-    monkeypatch.setattr(catalog, "paths", lambda: known)
+    monkeypatch.setattr(catalog, "paths", lambda: ["Provider//Mine//CMEs", "Provider//Mine//Another"])
     monkeypatch.setattr(catalog, "intervals", lambda path: [(0.0, 1.0)])
     fill(panel)
     during = panel.form.during
     assert panel.form.search().during is None
-    during.showPopup()
-    during.hidePopup()
-    assert [during.itemText(i) for i in range(during.count())] == ["Any time", "Mine / CMEs"]
-    during.setCurrentIndex(1)
+    qtbot.mouseClick(during.button, Qt.LeftButton)
+    qtbot.keyClicks(during.chooser.search, "cme")
+    qtbot.keyClick(during.chooser.search, Qt.Key_Return)
     assert panel.form.search().during == "Provider//Mine//CMEs"
-    known.append("Provider//Mine//Another")
-    during.showPopup()
-    during.hidePopup()
-    assert during.count() == 3 and panel.form.search().during == "Provider//Mine//CMEs"
     search(qtbot, panel)
     assert panel.results.result.events == ()
 
@@ -1111,15 +1138,9 @@ def test_a_catalog_removed_since_is_not_offered(qtbot, panel, opened, monkeypatc
 def test_any_catalog_can_be_looked_for(qtbot, panel, opened):
     panel.open.menu().aboutToShow.emit()
     panel.open.menu().actions()[-1].trigger()
-    chooser = panel.chooser
-    assert chooser.isVisible() and [chooser.box.itemText(i) for i in range(chooser.box.count())] == ["Provider / broken", "Provider / CMEs", "Provider / My project / mine"]
-    chooser.box.setEditText("provider / my project / MINE")
-    chooser.accept()
+    qtbot.keyClicks(panel.chooser.search, "MINE project")
+    qtbot.keyClick(panel.chooser.search, Qt.Key_Return)
     qtbot.waitUntil(lambda: opened == ["Provider//My project//mine"] and not panel.searching)
-    panel.open.menu().actions()[-1].trigger()
-    panel.chooser.box.setEditText("nothing")
-    panel.chooser.accept()
-    assert "no catalog named 'nothing'" in panel.message.text().lower()
 
 
 def test_only_some_events_can_be_ticked_at_once(qtbot, panel):

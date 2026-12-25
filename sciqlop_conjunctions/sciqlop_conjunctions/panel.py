@@ -137,16 +137,10 @@ class ConjunctionsPanel(QWidget):
         menu.addAction("Another catalog…").triggered.connect(self._choose_catalog)
 
     def _choose_catalog(self) -> None:
-        self.chooser = chooser = CatalogChooser(catalog.paths(), self)
-        chooser.accepted.connect(lambda: self._open_chosen(chooser))
-        chooser.open()
-
-    def _open_chosen(self, chooser: CatalogChooser) -> None:
-        path = chooser.path()
-        if path is None:
-            self._say(f"There is no catalog named {chooser.typed()!r}.")
-        else:
-            self.open_catalog(path)
+        self.chooser = CatalogChooser(catalog.paths(), title="Open a catalog", verb="Open", parent=self,
+                                      hint="A catalog saved from this panel, by you or by a colleague.")
+        self.chooser.chosen.connect(self.open_catalog)
+        self.chooser.open()
 
     def open_catalog(self, path: str) -> None:
         """Shows the events of a catalog, and fills the form with the search that found them."""
