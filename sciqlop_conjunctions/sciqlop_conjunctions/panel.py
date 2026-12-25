@@ -15,7 +15,7 @@ from .api import ConjunctionsApi
 from .background import Task
 from .chooser import CatalogChooser
 from .examples import Example, examples
-from .form import Coverage, SearchForm
+from .form import OTHER_LIST, Coverage, SearchForm
 from .history import History, Remembered, SavedCatalogs
 from .model import ConjunctionError, InvalidSearch, Search, SearchResult
 from .presentation import search_text, summary
@@ -66,7 +66,10 @@ class ConjunctionsPanel(QWidget):
         self.same_cme_button = QPushButton("Find the same CMEs")
         self.same_cme_button.setToolTip("Every CME seen by the reference and by a partner, from lists of CMEs. Uses your partners and dates; "
                                         "without partners, all the spacecraft that have a list.")
-        self.same_cme_button.clicked.connect(self._find_same_cme)
+        self.same_cme_button.clicked.connect(lambda: self._find_same_cme())
+        self.other_list_button = QPushButton(OTHER_LIST)
+        self.other_list_button.setToolTip("Find the same CMEs with a catalog of your choice for those seen by the reference.")
+        self.other_list_button.clicked.connect(self._choose_reference_list)
         self.progress = QProgressBar()
         self.progress.setAccessibleName("Search progress")
         self.cancel_button = QPushButton("Cancel")
@@ -97,10 +100,11 @@ class ConjunctionsPanel(QWidget):
         layout.addWidget(scroll, 1)
         layout.addWidget(self.message)
         layout.addWidget(self.retry_button)
-        find = QHBoxLayout()
-        find.addWidget(self.find_button, 1)
-        find.addWidget(self.same_cme_button, 1)
-        layout.addLayout(find)
+        layout.addWidget(self.find_button)
+        same_cme = QHBoxLayout()
+        same_cme.addWidget(self.same_cme_button, 1)
+        same_cme.addWidget(self.other_list_button, 1)
+        layout.addLayout(same_cme)
         layout.addLayout(running)
         split = QSplitter()
         split.addWidget(left)
@@ -204,6 +208,7 @@ class ConjunctionsPanel(QWidget):
             shown.setFocus()
         hidden.hide()
         self.same_cme_button.setVisible(not searching)
+        self.other_list_button.setVisible(not searching)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
 
@@ -217,20 +222,34 @@ class ConjunctionsPanel(QWidget):
         self._remember(search)
         self._run(self._on_found, self._api.find, search)
 
-    def _find_same_cme(self) -> None:
+    def _choose_reference_list(self) -> None:
+        try:
+            reference = self.form.known_reference()
+        except InvalidSearch as e:
+            self._say(str(e))
+            return
+        self.chooser = CatalogChooser(catalog.paths(), title=f"CMEs seen by {reference}", verb="Find the same CMEs", parent=self,
+                                      hint="A catalog with the start and the stop of each CME. If it mixes spacecraft, their names must be "
+                                           "in an attribute named spacecraft.")
+        self.chooser.chosen.connect(self._find_same_cme)
+        self.chooser.open()
+
+    def _find_same_cme(self, path: Optional[str] = None) -> None:
+        """With the list of the reference in `path`, or the one already chosen, or the usual one."""
         try:
             reference, partners, chosen = self.form.same_cme_lists()
         except InvalidSearch as e:
             self._say(str(e))
             return
-        self._run(partial(self._on_lists, reference), _cme_lists, self._api, [reference, *partners], chosen)
+        chosen |= {reference: path} if path else {}
+        self._run(partial(self._on_lists, reference, path), _cme_lists, self._api, [reference, *partners], chosen)
         self.progress.setRange(0, 0)  # busy
         self._say("Reading the lists of CMEs. The first time, they are downloaded.")
 
-    def _on_lists(self, reference: str, covered: Coverage) -> None:
+    def _on_lists(self, reference: str, path: Optional[str], covered: Coverage) -> None:
         self._end()
         try:
-            self.form.show_same_cme(reference, covered)
+            self.form.show_same_cme(reference, path, covered)
         except InvalidSearch as e:
             self._say(str(e))
             return

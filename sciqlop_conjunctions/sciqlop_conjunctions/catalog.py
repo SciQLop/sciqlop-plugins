@@ -54,9 +54,13 @@ def events_of(path: str) -> list[Any]:
     return list(events)
 
 
+def span(event: Any) -> tuple[float, float]:
+    return as_utc(event.start_time).timestamp(), as_utc(event.stop_time).timestamp()
+
+
 def intervals(path: str) -> list[tuple[float, float]]:
     """When the events of a catalog start and stop."""
-    return [(as_utc(e.start_time).timestamp(), as_utc(e.stop_time).timestamp()) for e in events_of(path)]
+    return [span(e) for e in events_of(path)]
 
 
 def _event(saved: Any, search: Search) -> Event:

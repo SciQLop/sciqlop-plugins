@@ -167,3 +167,57 @@ def test_the_names_of_the_lists_can_be_read(qtbot, panel):
     qtbot.waitUntil(lambda: lists(panel).fields["JUICE"].button.width() > 0)
     qtbot.wait(50)
     assert all(f.button.text() == f.button._full for f in lists(panel).fields.values())
+
+
+def pick(qtbot, panel, path):
+    qtbot.mouseClick(panel.other_list_button, Qt.LeftButton)
+    panel.chooser.chosen.emit(path)
+    panel.chooser.close()
+    qtbot.waitUntil(lambda: not panel.searching, timeout=8000)
+
+
+def test_the_list_of_the_reference_can_be_chosen(qtbot, panel):
+    save("Solar Orbiter", (100, 117))
+    save("Wind", (143, 170))
+    mine = save("In memory//mine", (104, 120))
+    panel.form.reference.setEditText("Solar Orbiter")
+    pick(qtbot, panel, mine)
+    asked, = panel._api.searches
+    assert asked.conditions[0].params["catalogs"] == {"Solar Orbiter": mine}
+    assert [e.start for e in panel.results.result.events] == [at(104)]
+    assert lists(panel).fields["Solar Orbiter"].path() == mine
+    ask(qtbot, panel)
+    assert panel._api.searches[1].conditions == asked.conditions
+
+
+def test_a_reference_without_a_usual_list_can_be_used(qtbot, panel):
+    save("Wind", (143, 170))
+    mine = save("In memory//mine", (120, 135))
+    panel.form.reference.setEditText("JUICE")
+    ask(qtbot, panel)
+    assert panel.other_list_button.text().rstrip("…") in panel.message.text()
+    pick(qtbot, panel, mine)
+    assert panel._api.searches[0].reference == "JUICE" and len(panel.results.result.events) == 1
+
+
+def test_choosing_a_list_needs_a_reference(qtbot, panel):
+    qtbot.mouseClick(panel.other_list_button, Qt.LeftButton)
+    assert "reference" in panel.message.text() and panel.chooser is None
+
+
+def test_the_choices_for_the_partners_are_kept(qtbot, panel):
+    ours, theirs = save("In memory//ours", (100, 117)), save("In memory//theirs", (135, 150))
+    panel.form.reference.setEditText("Solar Orbiter")
+    panel.form.partners.add("JUICE")
+    panel.form.add_condition(SAME_CME.id)
+    lists(panel).fields["JUICE"].choose(theirs)
+    pick(qtbot, panel, ours)
+    assert panel._api.searches[0].conditions[-1].params["catalogs"] == {"Solar Orbiter": ours, "JUICE": theirs}
+
+
+def test_a_list_that_cannot_be_used_changes_nothing(qtbot, panel):
+    save("Wind", (143, 170))
+    panel.form.reference.setEditText("Solar Orbiter")
+    before = conditions(panel)
+    pick(qtbot, panel, "In memory//gone")
+    assert panel._api.searches == [] and "gone" in panel.message.text() and conditions(panel) == before

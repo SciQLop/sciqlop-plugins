@@ -82,8 +82,12 @@ The column *Same CME* says how the two are linked:
   *Tick only*, *Those linked by hand* leaves them out.
 
 The lists are HELIO4CAST's ICMECAT, one per spacecraft, and LineupCAT. They are public catalogs of CoCat: sign in from the Catalogs pane.
-Their authors ask to be contacted before you publish results made with them. In the condition *Sees the same CME*, you can choose a
-catalog of yours for any spacecraft, change the speeds and the largest angle, or add other conditions.
+Their authors ask to be contacted before you publish results made with them.
+
+*From another list…* does the same with a catalog of your choice for the CMEs of the reference. It needs the start and the stop of each
+CME. If it mixes spacecraft, each event must name its own in an attribute `spacecraft`, and only those of the reference are used. A link
+of LineupCAT goes to the CME of your list that starts the closest to it, at most 12 h away. In the condition *Sees the same CME*, you can
+also choose a catalog for each partner, change the speeds and the largest angle, or add other conditions.
 
 *Recent searches* brings a search back, also after a restart. *Open a catalog* brings back a catalog that was saved here, by you or
 by a colleague: its events as they are now, the search, the curves and the map.

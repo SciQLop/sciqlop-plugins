@@ -35,6 +35,7 @@ _LAST_WIND = {"Helios1": datetime(1981, 12, 31, tzinfo=timezone.utc),
 """3DView gives their orbits for years after they stopped measuring."""
 _WITH_CMES = ["Parker Solar Probe", "Solar Orbiter", "BepiColombo", "WIND", "Stereo-A", "Stereo-B", "MESSENGER", "Venus", "Juno", "MAVEN",
               "ULYSSES"]
+OTHER_LIST = "From another list…"
 _TRAVEL = timedelta(days=30)  # the first CME of a partner may have passed the reference that long before
 _LAST_YEARS = timedelta(days=730)  # the orbits of a dozen spacecraft over decades take minutes
 _READ_FROM_TEXT = (int, float, str, date, datetime)
@@ -227,6 +228,9 @@ class _Lists(QWidget):
         self._chosen = dict(chosen)
         for body, field in self.fields.items():
             field.choose(self._chosen.get(body))
+
+    def choose_for(self, body: str, path: str) -> None:
+        self.choose(self.chosen() | {body: path})
 
     def set_spacecraft(self, bodies: list[str]) -> None:
         if list(self.fields) == bodies:
@@ -597,33 +601,43 @@ class SearchForm(QWidget):
         box.hide()
         box.deleteLater()
 
-    def same_cme_lists(self) -> tuple[str, list[str], dict[str, str]]:
-        """The reference, the partners to look at, all of them when none is chosen, and the lists chosen here."""
-        self.partners.take_typed()
+    def known_reference(self) -> str:
         reference = _known_name(self.reference.currentText(), self._bodies)
         if reference is None:
             raise InvalidSearch("Choose a reference spacecraft first.")
+        return reference
+
+    def _same_cme_box(self) -> Optional[ConditionBox]:
+        return next((b for b in self.conditions if b.condition.id == cme.SAME_CME.id), None)
+
+    def same_cme_lists(self) -> tuple[str, list[str], dict[str, str]]:
+        """The reference, the partners to look at, all of them when none is chosen, and the lists chosen here."""
+        self.partners.take_typed()
+        reference = self.known_reference()
         paths = catalog.paths()
         listed = [b for b in _WITH_CMES if b in self._bodies and b != reference and cme.default_list(b, paths)]
-        box = next((b for b in self.conditions if b.condition.id == cme.SAME_CME.id), None)
+        box = self._same_cme_box()
         return reference, self.partners.names() or listed, box.use().params.get("catalogs", {}) if box else {}
 
-    def show_same_cme(self, reference: str, covered: Coverage) -> None:
-        """Asks for the same CMEs, with the partners and the period that have lists. Raises InvalidSearch when there are none."""
+    def show_same_cme(self, reference: str, path: Optional[str], covered: Coverage) -> None:
+        """Asks for the same CMEs, with the partners and the period that have lists, and the list just chosen for the reference if any.
+        Raises InvalidSearch when there are none."""
         if reference not in covered:
-            raise InvalidSearch(f"{reference}: {cme.NO_LIST}.")
+            raise InvalidSearch(f"{reference}: {cme.NO_LIST} with \"{OTHER_LIST}\".")
         partners = [b for b in covered if b != reference]
         chosen = bool(self.partners.names())
         if not partners:
-            raise InvalidSearch(f"No partner has a list of CMEs. For each of them, {cme.NO_LIST.split('. ', 1)[1]}.")
+            raise InvalidSearch(f"No partner has a list of CMEs. For each of them, {cme.NO_LIST.split('. ', 1)[1]} in the condition \"{cme.SAME_CME.label}\".")
         self._cover(covered[reference], [covered[p] for p in partners])
         start, stop = _to_datetime(self.start), _to_datetime(self.stop)
         for partner in (p for p in partners if not chosen and covered[p][0] - _TRAVEL < stop and covered[p][1] + _TRAVEL > start):
             self.partners.add(partner)
-        if all(box.condition.id != cme.SAME_CME.id for box in self.conditions):
+        if self._same_cme_box() is None:
             for box in list(self.conditions):
                 self._remove_condition(box)
             self.add_condition(cme.SAME_CME.id)
+        if path:
+            self._same_cme_box().field("catalogs").choose_for(reference, path)
 
     def _cover(self, reference: tuple[datetime, datetime], partners: list[tuple[datetime, datetime]]) -> None:
         """Keeps the period if the lists cover a part of it. If not, the last years they cover, in whole days."""

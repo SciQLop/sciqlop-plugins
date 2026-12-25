@@ -312,3 +312,53 @@ def test_the_name_of_a_cme_keeps_its_capitals(c):
     save("Wind", (143, 170))
     asked, conditions = find(c).search, {k.id: k for k in BUILTIN}
     assert default_name(asked, conditions).endswith("sees the same CME") and search_text(asked, conditions).endswith("sees the same CME")
+
+
+def save_mixed(path, *rows):
+    from SciQLop.user_api.catalogs import catalogs
+    catalogs.save(path, [(at(start), at(stop), {"spacecraft": body}) for body, start, stop in rows])
+    return path
+
+
+def test_a_catalog_of_several_spacecraft_gives_those_of_the_one_asked(c):
+    save("Wind", (143, 170), (343, 370))
+    mixed = save_mixed("In memory//all", ("SolarOrbiter", 100, 117), ("STEREO-A", 110, 130), ("PSP", 300, 317))
+    assert spans(find(c, conditions=[c.same_cme(catalogs={"Solar Orbiter": mixed})])) == [(100, 117)]
+
+
+def test_a_catalog_of_other_spacecraft_is_refused(c):
+    save("Wind", (143, 170))
+    mixed = save_mixed("In memory//all", ("STEREO-A", 110, 130), ("PSP", 100, 117))
+    with pytest.raises(ConjunctionError, match="CMEs of PSP, STEREO-A, not its own"):
+        find(c, conditions=[c.same_cme(catalogs={"Solar Orbiter": mixed})])
+
+
+def test_a_catalog_of_one_spacecraft_is_taken_as_it_is(c):
+    """Whoever chose it knows why, for example ACE for Wind."""
+    save("Wind", (143, 170))
+    other = save_mixed("In memory//one", ("SolO MAG", 100, 117))
+    assert spans(find(c, conditions=[c.same_cme(catalogs={"Solar Orbiter": other})])) == [(100, 117)]
+
+
+def test_links_by_hand_are_found_with_another_list(c):
+    """Whose authors saw the same CME start some hours apart."""
+    mine = save("In memory//mine", (96, 117), (130, 140))
+    save("Wind", (143, 170), (175, 190))
+    link(("M1", "SolarOrbiter", 100), ("M1", "Wind", 175))
+    first = find(c, conditions=[c.same_cme(catalogs={"Solar Orbiter": mine})]).events[0]
+    assert first.attributes["same_cme_link"] == BY_HAND and first.attributes["partner_start"].startswith(f"{at(175):%Y-%m-%dT%H}")
+
+
+def test_a_link_by_hand_is_not_stretched_to_another_cme(c):
+    mine = save("In memory//mine", (60, 80), (130, 140))
+    save("Wind", (143, 170))
+    link(("M1", "SolarOrbiter", 100), ("M1", "Wind", 143))
+    result = find(c, conditions=[c.same_cme(catalogs={"Solar Orbiter": mine})])
+    assert all(e.attributes["same_cme_link"] != BY_HAND for e in result.events)
+
+
+def test_a_reference_list_of_instants_is_refused(c):
+    save("Wind", (143, 170))
+    shocks = save("In memory//shocks", (100, 100), (200, 200))
+    with pytest.raises(ConjunctionError, match="start and the stop"):
+        find(c, conditions=[c.same_cme(catalogs={"Solar Orbiter": shocks})])

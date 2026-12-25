@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import catalog
 from .conditions import FRAME, angle, norm
-from .model import BodyError, Condition, ConjunctionError, Evaluation, Limit, Listed, OrbitLike, as_utc, from_epoch, seen_at
+from .model import BodyError, Condition, ConjunctionError, Evaluation, Limit, Listed, OrbitLike, from_epoch, seen_at
 from .orbits import AU_KM
 
 log = logging.getLogger(__name__)
@@ -19,15 +19,15 @@ log = logging.getLogger(__name__)
 BY_HAND, FITS = "by hand (LineupCAT)", "possible: arrival time fits"
 _HOUR = 3600.0
 _LISTS, _LINEUPS = "icmecat", "lineupcat"
-_LISTED_AS = {"earth": "wind", "venus": "vex"}
-_LINEUP_NAMES = {"solarorbiter": "solar orbiter", "psp": "parker solar probe"}
-_SAME_START = 60.0  # s: the catalogs give minutes
+_OTHER_NAMES = {"earth": "wind", "vex": "venus", "venusexpress": "venus", "psp": "parkersolarprobe", "solo": "solarorbiter", "so": "solarorbiter",
+                "sta": "stereoa", "stb": "stereob"}
+_SAME_CME = 12 * _HOUR  # two authors rarely see the same CME start at the same time, and two CMEs are rarely that close
 _QUIET = 60 * 86400.0  # s: so long without a CME can happen in a list that goes on
 _LONGEST_WAY = 40 * 86400.0  # s: more than a CME takes between two spacecraft
 _TOO_FAST = 3000.0  # km/s: seen almost at once by both, a CME is wide, it did not go from one to the other
 _SHORT_WAY = 0.05  # au: closer, the spacecraft say nothing of the speed
 NO_LIST = ("no list of its CMEs. Sign in to CoCat to get those of HELIO4CAST (right-click Catalogs (cocat-rs) in the Catalogs pane), "
-           "or choose a catalog of yours in the condition")
+           "or choose a catalog")
 CREDIT = ("The lists are HELIO4CAST's ICMECAT and LineupCAT (Moestl, Weiler, Davies et al.), whose authors ask to be contacted "
           "before you publish results made with them.")
 
@@ -69,19 +69,26 @@ def _said(pair: Pair) -> str:
     return f"{pair.link}, {pair.candidates} candidates" if unsure else pair.link
 
 
-class NoList(BodyError):
+class ListError(BodyError):
     def __init__(self, body: str, reason: str):
         super().__init__(f"{body}: {reason}")
         self.body = body
 
 
-def _listed_as(body: str) -> str:
-    return _LISTED_AS.get(body.lower(), body.lower())
+class NoList(ListError):
+    """That spacecraft can be left out, while a list that cannot be used is a mistake to tell."""
+
+
+def _key(spacecraft: Any) -> str:
+    """The same for all the ways to write the name of a spacecraft."""
+    name = "".join(c for c in str(spacecraft).lower() if c.isalnum())
+    return _OTHER_NAMES.get(name, name)
 
 
 def default_list(body: str, paths: list[str]) -> Optional[str]:
     """The catalog of the CMEs seen by a spacecraft, among those of SciQLop."""
-    return next((p for p in paths if p.lower().split("//")[-2:] == [_LISTS, _listed_as(body)]), None)
+    ends = ((p, p.split("//")[-2:]) for p in paths)
+    return next((p for p, end in ends if len(end) == 2 and end[0].lower() == _LISTS and _key(end[1]) == _key(body)), None)
 
 
 def _without_overlap(cmes: list[Cme]) -> list[Cme]:
@@ -91,15 +98,27 @@ def _without_overlap(cmes: list[Cme]) -> list[Cme]:
     return [Cme(c.start, max(c.start, min(c.stop, following))) for c, following in zip(ordered, following)]
 
 
-def _cmes(path: str) -> list[Cme]:
-    return _without_overlap([Cme(*span) for span in catalog.intervals(path)])
+def _of(body: str, path: str, events: list[Any]) -> list[Any]:
+    """A catalog can mix spacecraft. One of a single spacecraft is taken as it is: whoever chose it knows why."""
+    seen_by = [e.meta.get("spacecraft") for e in events]
+    others = sorted({str(name) for name in seen_by if name})
+    if len(others) < 2:
+        return events
+    its = [e for e, name in zip(events, seen_by) if _key(name) == _key(body)]
+    if not its:
+        raise ListError(body, f"the catalog {catalog.shown(path)} has the CMEs of {', '.join(others)}, not its own")
+    return its
+
+
+def _cmes(body: str, path: str) -> list[Cme]:
+    return _without_overlap([Cme(*catalog.span(e)) for e in _of(body, path, catalog.events_of(path))])
 
 
 def _list_of(body: str, params: SameCmeParams) -> tuple[str, list[Cme]]:
     path = params.catalogs.get(body) or default_list(body, catalog.paths())
     if path is None:
-        raise NoList(body, NO_LIST)
-    return path, _cmes(path)
+        raise NoList(body, f'{NO_LIST} in the condition "Sees the same CME"')
+    return path, _cmes(body, path)
 
 
 def covered(bodies: list[str], params: SameCmeParams) -> dict[str, tuple[datetime, datetime]]:
@@ -119,14 +138,16 @@ def _lineups() -> dict[str, list[tuple[float, str]]]:
     path = next((p for p in catalog.paths() if p.lower().endswith(f"//{_LINEUPS}")), None)
     rows: dict[str, list[tuple[float, str]]] = {}
     for event in catalog.events_of(path) if path else []:
-        name = str(event.meta.get("spacecraft", "")).lower()
-        rows.setdefault(_LINEUP_NAMES.get(name, name), []).append(
-            (as_utc(event.start_time).timestamp(), str(event.meta.get("lineupcat_id", ""))))
+        rows.setdefault(_key(event.meta.get("spacecraft", "")), []).append(
+            (catalog.span(event)[0], str(event.meta.get("lineupcat_id", ""))))
     return rows
 
 
 def _ids(cmes: list[Cme], rows: list[tuple[float, str]]) -> list[set[str]]:
-    return [{id for start, id in rows if abs(start - c.start) < _SAME_START} for c in cmes]
+    """Of LineupCAT, for each CME: those of the rows it is the nearest to."""
+    starts = np.array([c.start for c in cmes])
+    nearest = [(int(np.abs(starts - start).argmin()), start, id) for start, id in rows]
+    return [{id for i, start, id in nearest if i == n and abs(start - c.start) <= _SAME_CME} for n, c in enumerate(cmes)]
 
 
 def _linked(reference: str, here: list[Cme], partner: str, there: list[Cme]) -> tuple[set[tuple[int, int]], tuple[str, ...]]:
@@ -134,7 +155,7 @@ def _linked(reference: str, here: list[Cme], partner: str, there: list[Cme]) -> 
         rows = _lineups()
     except ConjunctionError as e:
         return set(), (f"The links made by hand are missing: {e}",)
-    ours, theirs = (_ids(cmes, rows.get(_listed_as(body), [])) for body, cmes in ((reference, here), (partner, there)))
+    ours, theirs = (_ids(cmes, rows.get(_key(body), [])) for body, cmes in ((reference, here), (partner, there)))
     return {(i, j) for i, a in enumerate(ours) for j, b in enumerate(theirs) if a & b}, ()
 
 
@@ -186,6 +207,9 @@ def _travel_speed(way: float, delay: float) -> dict[str, float]:
 def same_cme(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: SameCmeParams) -> Evaluation:
     here_path, here = _list_of(reference.body, params)
     there_path, there = _list_of(partner.body, params)
+    if all(c.stop <= c.start for c in here):
+        raise ListError(reference.body, f"the events of {catalog.shown(here_path)} are instants, a list with the start and the stop "
+                                        "of each CME is needed")
     here, late_here = _in_period(reference.body, here, times[0], times[-1])
     there, late_there = _in_period(partner.body, there, times[0], times[-1], reach=_LONGEST_WAY)
     distance_here, distance_there = norm(_positions(reference, here)), norm(_positions(partner, there))

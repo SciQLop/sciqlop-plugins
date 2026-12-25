@@ -33,6 +33,13 @@ both spacecraft). Without the CMEs linked by hand, shifted lists still give 74 +
 arrival time are coincidences**. So they are called possible, and the panel says it. Using the measured speed of each CME did not do
 better than a fixed range.
 
+## Another list for the reference
+
+A button next to the shortcut opens the catalog picker for the reference, and the choice stays visible in the condition. Two things differ
+from ICMECAT in lists found on AMDA: other authors see the same CME start up to some hours apart, so links by hand go to the nearest start
+within 12 h; and one catalog mixes 13 spacecraft, so only the events whose attribute `spacecraft` names the reference are kept. With
+AMDA's `ICME_multi-catalog` in place of ICMECAT, Wind gives the same 24 events from April 2020 to October 2022, 17 of them by hand.
+
 ## Approaches considered
 
 - **A condition of the engine** (chosen): everything built around conditions works. The engine learns that a condition can hold only
