@@ -88,6 +88,14 @@ def search_stations(
     return client.get_stations(**kwargs)
 
 
+def fetch_response(nslc: Tuple[str, str, str, str], routing: str = "iris-federator",
+                   timeout: float | None = None) -> Inventory:
+    """Every instrument response one channel ever had."""
+    net, sta, loc, chan = nslc
+    return _client_for(routing, timeout=timeout).get_stations(
+        network=net, station=sta, location=loc or "--", channel=chan, level="response")
+
+
 PROBE = timedelta(seconds=60)
 
 

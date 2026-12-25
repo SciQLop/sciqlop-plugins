@@ -16,7 +16,7 @@ import logging
 from typing import Annotated, Optional
 
 from .stream_to_variable import power_units
-from .worker import physical_units
+from .worker import UNIT_LABELS, physical_units
 
 # Module-level: SciQLop resolves the callback's annotations in this module's globals, and
 # silently drops the knobs when a name is missing.
@@ -33,6 +33,11 @@ BandMin = Annotated[float, Knob(min=0.001, max=500.0, step=0.01, unit="Hz", labe
                                 description="Low corner of the band-pass filter")]
 BandMax = Annotated[float, Knob(min=0.001, max=500.0, step=0.5, unit="Hz", label="Filter to",
                                 description="High corner of the band-pass filter")]
+FullResponse = Annotated[bool, Knob(
+    label="Full response",
+    description="Remove the whole instrument response instead of dividing by the sensitivity. It matters "
+                "for motions slower than the instrument was made for. The lower \"Filter from\" is, the "
+                "more slow noise is amplified too.")]
 
 KIND_PATHS = ("waveform", "raw", "spectrogram")
 
@@ -94,6 +99,13 @@ def sismo_display_name_for(kind: str, record: dict) -> str:
     )
 
 
+def _has_full_response(snapshot: dict) -> bool:
+    """Only for the units ObsPy returns as they are: it silently converts nm/s to m/s, 1e9 away
+    from what the axis says. A local file has no response to ask for."""
+    return (physical_units(snapshot["sensitivity"], snapshot["input_units"]) in UNIT_LABELS.values()
+            and not snapshot["routing"].startswith("local:"))
+
+
 def build_live_callback(kind: str, **snapshot):
     """Worker-safe live callback: a module-local closure over plain snapshot
     data only — no provider/Qt/VP capture.
@@ -125,12 +137,19 @@ def build_live_callback(kind: str, **snapshot):
     if kind == "raw":
         def sismo_live_callback(start: float, stop: float):
             return sismo_worker_callback(start, stop, **frozen)
-    else:
+    elif not _has_full_response(frozen):
         def sismo_live_callback(start: float, stop: float,
                                 band_min_hz: BandMin = frozen["bandpass_min_hz"],
                                 band_max_hz: BandMax = frozen["bandpass_max_hz"]):
             band = dict(bandpass_min_hz=band_min_hz, bandpass_max_hz=band_max_hz)
             return sismo_worker_callback(start, stop, **{**frozen, **band})
+    else:
+        def sismo_live_callback(start: float, stop: float,
+                                band_min_hz: BandMin = frozen["bandpass_min_hz"],
+                                band_max_hz: BandMax = frozen["bandpass_max_hz"],
+                                full_response: FullResponse = False):
+            band = dict(bandpass_min_hz=band_min_hz, bandpass_max_hz=band_max_hz)
+            return sismo_worker_callback(start, stop, **{**frozen, **band}, full_response=full_response)
 
     return sismo_live_callback
 

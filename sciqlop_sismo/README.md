@@ -19,10 +19,14 @@ Each NSLC channel exposes three parameters:
 | `/spectrogram` | 2-D colormap    | dB       | STFT of the waveform, 256-point Hann window, 50 % overlap |
 
 The filter band (0.01–10 Hz to start with) is a setting of each waveform and
-spectrogram plot. The sensitivity comes with the station search. It is one number for
-the whole band: the instrument response is not removed. Without it (local files, or
-channels added with 0.4.4 or before) the values stay in counts; search and add such a
-channel again to get its units.
+spectrogram plot. The sensitivity comes with the station search. Without it (local
+files, or channels added with 0.4.4 or before) the values stay in counts; search and add
+such a channel again to get its units.
+
+The sensitivity is one number, right only where the instrument is flat. For slower motions
+(below 0.01 Hz on many broadband stations) tick *Full response* in the Properties pane: the
+whole instrument response is asked from the data centre and removed. Next to a gap, or to the
+start of the data, the values fade to zero over 5 % of the piece.
 
 A plot that stays empty means the data centre has no data. When it could not be reached,
 the plot shows the error.

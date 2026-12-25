@@ -40,7 +40,7 @@ def remove_sensitivity(stream: Stream, sensitivity: float) -> Stream:
     """Counts → the instrument's input units.
 
     simplify: one number for the whole band, right where the instrument response is flat.
-    Upgrade path: `Stream.remove_response` with the full StationXML response."""
+    `response.remove_response` does it with the full StationXML response."""
     out = stream.copy()
     for tr in out:
         tr.data = tr.data / sensitivity

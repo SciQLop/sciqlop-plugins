@@ -25,6 +25,7 @@ from speasy.products.variable import SpeasyVariable
 
 from .fdsn_client import fetch_stream, is_router
 from .process import default_pipeline, remove_sensitivity
+from .response import margin, remove_response, trimmed
 from .stream_to_variable import (
     empty_variable,
     spectrogram_from_stream,
@@ -143,6 +144,14 @@ def physical_units(sensitivity: Optional[float], input_units: Optional[str]) -> 
     return UNIT_LABELS.get(input_units.upper(), input_units)
 
 
+def _as_product(processed, *, kind: str, channel: str, units: str) -> SpeasyVariable:
+    if kind == "waveform":
+        return stream_to_speasy_variable(processed, channel=channel, units=units)
+    if kind == "spectrogram":
+        return spectrogram_from_stream(processed, channel=channel, units=units)
+    raise ValueError(f"unknown kind: {kind!r}")
+
+
 def derive_product(stream, *, kind: str, channel: str, band: tuple[float, float],
                    sensitivity: Optional[float] = None,
                    input_units: Optional[str] = None) -> SpeasyVariable:
@@ -154,11 +163,20 @@ def derive_product(stream, *, kind: str, channel: str, band: tuple[float, float]
     units = physical_units(sensitivity, input_units)
     if units != "counts":
         processed = remove_sensitivity(processed, sensitivity)
-    if kind == "waveform":
-        return stream_to_speasy_variable(processed, channel=channel, units=units)
-    if kind == "spectrogram":
-        return spectrogram_from_stream(processed, channel=channel, units=units)
-    raise ValueError(f"unknown kind: {kind!r}")
+    return _as_product(processed, kind=kind, channel=channel, units=units)
+
+
+def _fully_corrected_product(start: datetime, stop: datetime, *, nslc, kind: str, band, units: str,
+                             read, routing: str, timeout_s: float) -> Optional[SpeasyVariable]:
+    """Like `derive_product`, with the full instrument response removed."""
+    fmin, fmax = sorted(band)
+    around = margin(stop - start, fmin)
+    stream = read(start - around, stop + around)
+    if not stream:
+        return None
+    motion = remove_response(stream, nslc, (fmin, fmax), routing=routing, timeout_s=timeout_s)
+    processed = trimmed(default_pipeline(motion, fmin=fmin, fmax=fmax), start, stop)
+    return _as_product(processed, kind=kind, channel=nslc[3], units=units) if processed else None
 
 
 def _raw_stream(nslc, start, stop, *, routing, sampling_rate_hz, path, fetch_timeout_s):
@@ -187,6 +205,7 @@ def sismo_worker_callback(
     fetch_timeout_s: float,
     sensitivity: Optional[float] = None,
     input_units: Optional[str] = None,
+    full_response: bool = False,
 ) -> Optional[SpeasyVariable]:
     """Module-level `(start, stop) → SpeasyVariable | None` worker callback.
 
@@ -198,10 +217,18 @@ def sismo_worker_callback(
     t0 = datetime.fromtimestamp(float(start), tz=timezone.utc)
     t1 = datetime.fromtimestamp(float(stop), tz=timezone.utc)
     nslc = tuple(nslc)
-    stream = _raw_stream(nslc, t0, t1, routing=routing, sampling_rate_hz=sampling_rate_hz,
-                         path=path, fetch_timeout_s=fetch_timeout_s)
-    if stream is None or len(stream) == 0:
+    band = (float(bandpass_min_hz), float(bandpass_max_hz))
+
+    def read(first, last):
+        return _raw_stream(nslc, first, last, routing=routing, sampling_rate_hz=sampling_rate_hz,
+                           path=path, fetch_timeout_s=fetch_timeout_s)
+
+    if full_response:
+        return _fully_corrected_product(
+            t0, t1, nslc=nslc, kind=kind, band=band, units=physical_units(sensitivity, input_units),
+            read=read, routing=routing, timeout_s=fetch_timeout_s)
+    stream = read(t0, t1)
+    if not stream:
         return None
-    return derive_product(stream, kind=kind, channel=nslc[3],
-                          band=(float(bandpass_min_hz), float(bandpass_max_hz)),
+    return derive_product(stream, kind=kind, channel=nslc[3], band=band,
                           sensitivity=sensitivity, input_units=input_units)
