@@ -16,6 +16,8 @@ from typing import List, Optional, Sequence
 
 from SciQLop.components.agents.chat import ThinkingBlock, write_b64_image
 
+from . import steps
+
 
 def current_workspace_dir() -> Path:
     try:
@@ -254,7 +256,7 @@ def _append_record(line, messages, tempdir, ChatMessage, TextBlock, ImageBlock,
         return
 
     if messages and messages[-1].role == kind:
-        messages[-1].blocks.extend(blocks)
+        steps.add_blocks(messages[-1].blocks, blocks)
         return
     messages.append(ChatMessage(role=kind, blocks=blocks, done=True))
 
@@ -278,11 +280,8 @@ def _render_blocks(content, tempdir, TextBlock, ImageBlock, ToolActivityBlock):
             if text.strip():
                 blocks.append(ThinkingBlock(text=text))
         elif btype == "tool_use":
-            blocks.append(ToolActivityBlock(
-                tool_name=str(block.get("name") or "").split("__")[-1],
-                tool_input=block.get("input") or {},
-                tool_use_id=block.get("id") or "",
-            ))
+            blocks.append(steps.tool_use(
+                str(block.get("name") or ""), block.get("input"), block.get("id") or "", ToolActivityBlock))
         elif btype == "tool_result":
             blocks.extend(_tool_result_images(block, tempdir, ImageBlock))
         elif btype == "image":
@@ -299,40 +298,14 @@ def _attach_tool_results(content, message, ToolActivityBlock) -> None:
         tool_use_id = block.get("tool_use_id") or ""
         if not tool_use_id:
             continue
-        summary = _tool_result_summary(block)
-        if not summary:
-            continue
         match = next(
             (b for b in message.blocks
              if isinstance(b, ToolActivityBlock) and b.tool_use_id == tool_use_id),
             None,
         )
         if match is not None:
-            match.result = summary
-
-
-def _tool_result_summary(block: dict) -> str:
-    """A short one-line summary of a transcript tool_result, for the activity log."""
-    content = block.get("content")
-    if isinstance(content, str):
-        text = content
-    elif isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, dict):
-                if item.get("type") == "text":
-                    parts.append(str(item.get("text", "")))
-                elif item.get("type") == "image":
-                    parts.append("[image]")
-            elif isinstance(item, str):
-                parts.append(item)
-        text = " ".join(parts)
-    else:
-        text = ""
-    text = " ".join(text.split())
-    if block.get("is_error") and text:
-        text = f"error: {text}"
-    return text[:200]
+            for field, value in steps.told(steps.result_text(block.get("content")), block.get("is_error")).items():
+                setattr(match, field, value)
 
 
 def _is_tool_result_only(content) -> bool:

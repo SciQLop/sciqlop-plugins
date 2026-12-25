@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import inspect
 import os
 import shutil
 import subprocess
@@ -34,6 +35,8 @@ from SciQLop.components.agents.chat import (
 from SciQLop.components.agents.model_capabilities import capabilities_for
 
 from . import sessions as _sessions
+from . import steps
+from .cli_auth import auth_status, is_subscription, login_status
 
 try:
     from claude_agent_sdk import (
@@ -99,7 +102,7 @@ _CHANGES_NOTHING = frozenset({
     "EnterPlanMode", "ExitPlanMode", "AskUserQuestion",
 })
 _READ_ONLY_REFUSAL = (
-    "write actions are currently disabled — ask the user to enable write mode in the SciQLop chat dock"
+    "The chat is in Read-only. Ask the user to choose another mode under the message box."
 )
 
 # claude_agent_sdk's stdio transport caps each newline-delimited JSON message at
@@ -287,6 +290,8 @@ class ClaudeBackend:
     # instances (tests, __new__) renderable
     _guidance: str = ""
     _main_window = None
+    _plan_calls: frozenset = frozenset()
+    _subscription: Optional[bool] = None  # None: not looked up yet
     _sign_in_offered = False  # at the chat's opening; a refused reply offers it again anyway
 
     def __init__(self, ctx: BackendContext):
@@ -443,6 +448,7 @@ class ClaudeBackend:
             self._resume = None
             self._slash_cache = None
             self._last_result = None
+            self._subscription = None  # the user may have signed in another way
 
     async def cancel(self) -> None:
         """Interrupt the in-flight turn.
@@ -599,9 +605,9 @@ class ClaudeBackend:
                 if isinstance(c, dict):
                     name = c.get("name")
                     if isinstance(name, str):
-                        names.append("/" + name.lstrip("/"))
+                        names.append(steps.command("/" + name.lstrip("/"), str(c.get("description") or "")))
                 elif isinstance(c, str):
-                    names.append("/" + c.lstrip("/"))
+                    names.append(steps.command("/" + c.lstrip("/")))
             self._slash_cache = names
             return names
 
@@ -625,6 +631,16 @@ class ClaudeBackend:
     def delete_session(self, session_id: str) -> None:
         _sessions.delete_session(session_id)
 
+    async def _on_subscription(self) -> bool:
+        if self._subscription is None:
+            self._subscription = await asyncio.to_thread(self._look_up_subscription)
+        return self._subscription
+
+    @staticmethod
+    def _look_up_subscription() -> bool:
+        cli = resolve_claude_executable()
+        return cli is not None and is_subscription(auth_status(cli))
+
     async def usage_snapshot(self) -> Optional[UsageSnapshot]:
         """Describe the session as it stands, not merely the last turn.
 
@@ -635,7 +651,7 @@ class ClaudeBackend:
         the strip blank through the whole first turn.
         """
         snapshot = (
-            result_to_usage(self._last_result)
+            result_to_usage(self._last_result, await self._on_subscription())
             if self._last_result is not None
             else UsageSnapshot()
         )
@@ -722,7 +738,9 @@ class ClaudeBackend:
         if self._write_mode == AgentWriteMode.YOLO:
             return PermissionResultAllow(updated_input=tool_input)
         try:
-            allowed = await self._confirm_cb(self._tool_label(tool_name, context), tool_input)
+            allowed = await _ask_user(
+                self._confirm_cb, self._tool_label(tool_name, context), tool_input,
+                self._sciqlop_tool(tool_name) is not None)
         except Exception as e:
             return PermissionResultDeny(message=f"approval callback failed: {e}")
         if allowed:
@@ -738,7 +756,6 @@ class ClaudeBackend:
         threading.Thread(target=self._offer_if_signed_out, daemon=True).start()
 
     def _offer_if_signed_out(self) -> None:
-        from .sign_in import login_status
         cli = resolve_claude_executable()
         if cli is not None and login_status(cli) is False:
             _offer_sign_in_later(self)
@@ -759,25 +776,19 @@ class ClaudeBackend:
                     continue
                 name = getattr(block, "name", None)
                 if name is not None:  # ToolUseBlock
-                    blocks.append(
-                        ToolActivityBlock(
-                            tool_name=str(name).split("__")[-1],
-                            tool_input=getattr(block, "input", {}) or {},
-                            tool_use_id=getattr(block, "id", "") or "",
-                        )
-                    )
+                    use_id = getattr(block, "id", "") or ""
+                    did = steps.tool_use(str(name), getattr(block, "input", {}), use_id)
+                    if not isinstance(did, ToolActivityBlock):
+                        self._plan_calls |= {use_id}  # nothing to say about their results
+                    blocks.append(did)
             return blocks
         if isinstance(message, UserMessage):
             for block in _iter_tool_results(message):
                 blocks.extend(self._tool_result_blocks(block))
-                summary = _result_summary(block)
-                if summary:
-                    blocks.append(
-                        ToolActivityBlock(
-                            tool_use_id=getattr(block, "tool_use_id", "") or "",
-                            result=summary,
-                        )
-                    )
+                use_id = getattr(block, "tool_use_id", "") or ""
+                told = steps.told(steps.result_text(block.content), getattr(block, "is_error", False))
+                if use_id not in self._plan_calls and (told["result"] or steps.NEW_CHAT):
+                    blocks.append(ToolActivityBlock(tool_use_id=use_id, **told))
         return blocks
 
     def _tool_result_blocks(self, block) -> List[StreamBlock]:
@@ -797,6 +808,13 @@ class ClaudeBackend:
                     if path:
                         out.append(ImageBlock(path=path))
         return out
+
+
+async def _ask_user(confirm, name: str, tool_input: dict, is_sciqlops: bool) -> bool:
+    """SciQLop 0.15 offers to allow its own tools for the whole conversation, and wants to know which they are."""
+    if "sciqlop_tool" in inspect.signature(confirm).parameters:
+        return await confirm(name, tool_input, sciqlop_tool=is_sciqlops)
+    return await confirm(name, tool_input)
 
 
 def _offer_sign_in_later(backend) -> None:
@@ -822,35 +840,12 @@ def _iter_tool_results(message) -> list:
     return [b for b in content if isinstance(b, ToolResultBlock)]
 
 
-def _result_summary(block) -> str:
-    """A short one-line summary of a tool result, for the activity log."""
-    content = getattr(block, "content", None)
-    if isinstance(content, str):
-        text = content
-    elif isinstance(content, list):
-        parts = []
-        for item in content:
-            if isinstance(item, dict):
-                if item.get("type") == "text":
-                    parts.append(str(item.get("text", "")))
-                elif item.get("type") == "image":
-                    parts.append("[image]")
-            elif isinstance(item, str):
-                parts.append(item)
-            else:
-                t = getattr(item, "text", None)
-                if t:
-                    parts.append(str(t))
-        text = " ".join(parts)
-    else:
-        text = ""
-    text = " ".join(str(text).split())
-    if getattr(block, "is_error", False) and text:
-        text = f"error: {text}"
-    return text[:200]
+def _cost(amount: float, on_subscription: bool) -> Cost:
+    # the CLI counts at API prices, also when a subscription pays
+    return Cost(amount=amount, estimated=on_subscription) if steps.NEW_CHAT else Cost(amount=amount)
 
 
-def result_to_usage(result) -> "UsageSnapshot":
+def result_to_usage(result, on_subscription: bool = False) -> "UsageSnapshot":
     """Map a ResultMessage into a UsageSnapshot. Pure — no client needed."""
     raw = getattr(result, "usage", None) or {}
     tokens = TokenCounts(
@@ -863,7 +858,7 @@ def result_to_usage(result) -> "UsageSnapshot":
     return UsageSnapshot(
         model=_display_model(result),
         tokens=tokens,
-        cost=Cost(amount=cost_usd) if cost_usd is not None else None,
+        cost=_cost(cost_usd, on_subscription) if cost_usd is not None else None,
         num_turns=getattr(result, "num_turns", None),
         duration_api_ms=getattr(result, "duration_api_ms", None),
         session_id=getattr(result, "session_id", None),

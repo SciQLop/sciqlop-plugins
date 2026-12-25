@@ -67,8 +67,9 @@ def test_replay_skips_blank_thinking(monkeypatch):
     assert blocks == []
 
 
-def test_replay_renders_tool_use_as_activity_block():
+def test_replay_renders_tool_use_as_activity_block(monkeypatch):
     from sciqlop_claude import sessions
+    monkeypatch.setattr(sessions.steps, "NEW_CHAT", False)
 
     blocks = sessions._render_blocks(
         [{"type": "tool_use", "id": "tu1",
@@ -99,12 +100,13 @@ def test_replay_skips_task_notification_user_message(tmp_path):
     assert messages == []
 
 
-def test_replay_attaches_tool_result_to_matching_activity(tmp_path):
+def test_replay_attaches_tool_result_to_matching_activity(tmp_path, monkeypatch):
     """A tool_result-only user record must fill the matching activity block's
     result (live-path parity), not just append images."""
     import json
     from sciqlop_claude import sessions
 
+    monkeypatch.setattr(sessions.steps, "NEW_CHAT", False)
     ChatMessage, TextBlock, ImageBlock, ToolActivityBlock = _stub_message_types()
     messages = []
     sessions._append_record(json.dumps({

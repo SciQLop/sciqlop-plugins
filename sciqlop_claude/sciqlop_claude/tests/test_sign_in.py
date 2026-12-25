@@ -66,7 +66,7 @@ def test_a_failed_sign_in_says_so_and_can_start_again(fake_cli):
 
 
 def test_login_status_reads_the_cli_answer(monkeypatch):
-    from sciqlop_claude import sign_in
+    from sciqlop_claude import cli_auth as sign_in
     answers = {"loggedIn": True}
     monkeypatch.setattr(sign_in.subprocess, "run", lambda *a, **k: MagicMock(stdout=sign_in.json.dumps(answers)))
     assert sign_in.login_status("claude") is True

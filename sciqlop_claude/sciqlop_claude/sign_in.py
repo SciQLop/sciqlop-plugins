@@ -7,9 +7,7 @@ keeps the sign-in in ``~/.claude``, where the chat's CLI reads it.
 """
 from __future__ import annotations
 
-import json
 import re
-import subprocess
 from typing import Optional
 
 import shiboken6
@@ -30,15 +28,6 @@ _INTRO = (
     "Press <b>Sign in</b>: your browser opens the Claude sign-in page. Sign in there and authorize "
     "Claude Code. This window closes by itself when it is done."
 )
-
-
-def login_status(cli: str, timeout: float = 15) -> Optional[bool]:
-    """Whether the CLI has a sign-in; None when it cannot tell (it would not start)."""
-    try:
-        answer = subprocess.run([cli, "auth", "status", "--json"], capture_output=True, text=True, timeout=timeout)
-        return bool(json.loads(answer.stdout).get("loggedIn"))
-    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
-        return None
 
 
 class SignInDialog(QDialog):
