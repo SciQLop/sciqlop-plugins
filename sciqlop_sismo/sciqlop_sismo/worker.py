@@ -125,10 +125,10 @@ def read_local(path: Optional[str]):
     """Read a local file, or say which file could not be read."""
     if not path or not Path(path).is_file():
         raise FileNotFoundError(f"local file not found: {path}")
-    import obspy
+    from .local_files import read_waveforms
 
     try:
-        return obspy.read(str(path))
+        return read_waveforms(Path(path))
     except Exception as exc:  # noqa: BLE001 — ObsPy raises anything on a damaged file
         raise ValueError(f"cannot read local file {path}: {exc}") from exc
 

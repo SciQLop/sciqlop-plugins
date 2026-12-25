@@ -85,6 +85,6 @@ def test_import_file_raises_on_empty_stream(tmp_path, monkeypatch):
     from obspy import Stream
     p = tmp_path / "empty.mseed"
     p.write_bytes(b"")  # any path — we monkeypatch the read
-    monkeypatch.setattr("sciqlop_sismo.local_files.obspy.read", lambda _: Stream([]))
+    monkeypatch.setattr("sciqlop_sismo.local_files.read_waveforms", lambda _: Stream([]))
     with pytest.raises(ValueError, match="no traces"):
         import_file(p)

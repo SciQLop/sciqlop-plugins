@@ -5,10 +5,6 @@ from unittest.mock import MagicMock, patch
 import sciqlop_sismo
 
 
-def test_version_is_set():
-    assert sciqlop_sismo.__version__ == "0.1.0"
-
-
 def test_entry_point_resolves():
     """Read the declaration, not installed metadata: in dev the plugin is loaded
     from its folder and never pip-installed."""

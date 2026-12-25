@@ -156,3 +156,34 @@ def test_strong_low_frequencies_do_not_leak_as_stripes_over_the_high_ones():
     v = spectrogram_from_stream(Stream([swell]), channel="HHZ")
     high = v.values[:, v.axes[1].values > 20.0]
     assert np.nanmax(v.values) - np.nanmax(high) > 100  # dB; 88 with SciPy's default window
+
+
+class _RunsCode:
+    def __init__(self, flag):
+        self.flag = flag
+
+    def __reduce__(self):
+        return open, (self.flag, "w")
+
+
+@pytest.mark.parametrize("read", ["worker.read_local", "local_files.import_file"])
+def test_a_disguised_pickle_file_never_runs_its_code(tmp_path, read):
+    import importlib
+    import pickle
+    flag, disguised = tmp_path / "it_ran", tmp_path / "quake.mseed"
+    looks_like_a_stream = b"\x80\x02cobspy.core.stream\nStream\n0"  # ObsPy < 1.5.2 then unpickles it
+    disguised.write_bytes(looks_like_a_stream + pickle.dumps(_RunsCode(str(flag)), protocol=2)[2:])
+    module, function = read.split(".")
+    with pytest.raises(ValueError, match="quake.mseed"):
+        getattr(importlib.import_module(f"sciqlop_sismo.{module}"), function)(disguised)
+    assert not flag.exists()
+
+
+@pytest.mark.parametrize("fmt", ["MSEED", "SAC", "GSE2", "SEGY"])
+def test_the_offered_formats_are_read(tmp_path, fmt):
+    from sciqlop_sismo.worker import read_local
+    path = tmp_path / f"quake.{fmt.lower()}"
+    trace = _trace(0, 500)
+    trace.data = trace.data.astype(np.int32 if fmt in ("MSEED", "GSE2") else np.float32)
+    trace.write(str(path), format=fmt)
+    assert read_local(path)[0].stats.npts == 500

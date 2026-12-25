@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from importlib.metadata import entry_points
 from pathlib import Path
 from typing import List
 
@@ -35,12 +36,25 @@ def _sha1_of_path(p: Path) -> str:
     return hashlib.sha1(str(p.resolve()).encode("utf-8")).hexdigest()
 
 
+_FORMATS = ("MSEED", "SAC", "SACXY", "GSE2", "GSE1", "SEGY", "SU")
+
+
+def read_waveforms(path: Path) -> obspy.Stream:
+    """Never `obspy.read(path)` alone: to guess the format, ObsPy < 1.5.2 unpickles files, whatever
+    their name, and so runs code hidden in them."""
+    for name in _FORMATS:
+        [is_format] = entry_points(group=f"obspy.plugin.waveform.{name}", name="isFormat")
+        if is_format.load()(str(path)):
+            return obspy.read(str(path), format=name)
+    raise ValueError(f"{path} is in none of the formats {', '.join(_FORMATS)}")
+
+
 def import_file(path: Path) -> List[ChannelInfo]:
     """Read a miniSEED / SAC file and return one ChannelInfo per channel."""
     p = Path(path)
     if not p.exists():
         raise FileNotFoundError(p)
-    stream = obspy.read(str(p))
+    stream = read_waveforms(p)
     if len(stream) == 0:
         raise ValueError(f"no traces in {p}")
     routing = f"local:{_sha1_of_path(p)}"
