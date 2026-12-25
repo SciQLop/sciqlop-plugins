@@ -47,12 +47,12 @@ exposes three read-only tools to the model by default:
 - `sciqlop_list_panels` — all open plot panels with time ranges
 - `sciqlop_active_panel` — the currently active panel's products + time range
 
-Flip **Allow write actions** in the dock header to unlock write tools
-(`sciqlop_set_time_range` for now). Writes stay off by default.
+What Claude may do is chosen at the bottom of the chat: "Read-only", "Asks first"
+(each change asks you) or "Auto-approve".
 
 ## Development notes
 
 - `agent.py` runs on the qasync event loop; don't wrap it in a `QThread`.
 - All tool handlers use `@on_main_thread` from `SciQLop.user_api.threading`.
 - Conversation state lives on the dock widget. Closing the dock keeps the
-  session; "New session" resets it explicitly.
+  session; "New conversation" starts another one.

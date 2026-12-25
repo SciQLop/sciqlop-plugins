@@ -34,7 +34,7 @@ _WRITES_ENABLED = (
 )
 _WRITES_DISABLED = (
     "Write functions are DISABLED. Do NOT call write tools — they will be rejected. "
-    "Tell the user to enable 'Allow write actions' first."
+    "Tell the user that the chat is in \"Read-only\" mode, and that the mode is chosen at the bottom of the chat."
 )
 
 
@@ -141,8 +141,7 @@ class CopilotBackend:
     async def _answer(self, prompt: str) -> AsyncIterator[StreamBlock]:
         if self._refresh_token_cache() is None:
             raise RuntimeError(
-                "GitHub Copilot not signed in. Click 'Sign in to GitHub Copilot' "
-                "in the Agents dock header."
+                "GitHub Copilot is not signed in. Use the menu Tools, GitHub Copilot…, then Sign in…"
             )
         self._history.append({"role": "user", "content": prompt})
 
@@ -266,7 +265,7 @@ class CopilotBackend:
         if name in self._gated_names:
             if self._write_mode == AgentWriteMode.NONE:
                 return (
-                    "write actions disabled — ask user to toggle 'Allow write actions'",
+                    "refused: the user chose \"Read-only\" at the bottom of the chat",
                     images,
                 )
             if self._write_mode != AgentWriteMode.YOLO:

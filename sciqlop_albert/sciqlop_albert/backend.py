@@ -64,7 +64,8 @@ sciqlop_insert_notebook_cell, sciqlop_delete_notebook_cell
 _WRITES_DISABLED = """\
 Write functions are DISABLED. Do NOT call sciqlop_create_panel, \
 sciqlop_set_time_range, sciqlop_exec_python, or notebook-editing tools — \
-they will be rejected. Tell the user to enable 'Allow write actions' first.
+they will be rejected. Tell the user that the chat is in "Read-only" mode, \
+and that the mode is chosen at the bottom of the chat.
 
 """
 

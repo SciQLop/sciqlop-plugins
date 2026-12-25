@@ -41,8 +41,7 @@ uv pip install -e /path/to/plugins_sciqlop/sciqlop_copilot
    you authorize in your browser, and it closes itself. To disconnect
    later, open the same menu entry and click **Sign out**.
 2. `Tools → Agent Chat` — opens the shared Agents dock. Pick
-   **GitHub Copilot** from the backend dropdown and any model from
-   the model dropdown.
+   **GitHub Copilot** and a model with the button below the text you type.
 
 **You only sign in once.** The long-lived GitHub OAuth token is saved in
 your system keyring (`sciqlop_copilot / github_token`) and survives
