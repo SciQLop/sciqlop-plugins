@@ -35,19 +35,19 @@ class WindParams(BaseModel):
         return [WindParams(wind_speed=float(1 / s)) for s in slowness]
 
 
-def _norm(positions: np.ndarray) -> np.ndarray:
+def norm(positions: np.ndarray) -> np.ndarray:
     return np.linalg.norm(positions, axis=-1)
 
 
 def _refuse_the_sun(*positions: np.ndarray) -> None:
-    if any(np.any(_norm(p) < 1) for p in positions):
+    if any(np.any(norm(p) < 1) for p in positions):
         raise InvalidSearch("the Sun has no direction seen from itself: it can only be used with a distance")
 
 
-def _angle(p: np.ndarray, q: np.ndarray) -> np.ndarray:
+def angle(p: np.ndarray, q: np.ndarray) -> np.ndarray:
     """In degrees. Unlike arccos, accurate for small angles too."""
     _refuse_the_sun(p, q)
-    return np.degrees(np.arctan2(_norm(np.cross(p, q)), np.sum(p * q, axis=-1)))
+    return np.degrees(np.arctan2(norm(np.cross(p, q)), np.sum(p * q, axis=-1)))
 
 
 def _rotate_z(positions: np.ndarray, angle: np.ndarray) -> np.ndarray:
@@ -71,7 +71,7 @@ def _arrival_times(distance: np.ndarray, partner: OrbitLike, times: np.ndarray, 
     delay = np.zeros_like(times)
     for _ in range(_MAX_ITERATIONS):
         asked = times + delay
-        updated = (_filled(asked, _norm(partner(asked, FRAME))) - distance) / speed
+        updated = (_filled(asked, norm(partner(asked, FRAME))) - distance) / speed
         settled, delay = not np.any(np.abs(updated - delay) > _DELAY_TOLERANCE), updated
         if settled:
             return times + delay
@@ -80,21 +80,21 @@ def _arrival_times(distance: np.ndarray, partner: OrbitLike, times: np.ndarray, 
 
 def _sun_footpoint(positions: np.ndarray, speed: float) -> np.ndarray:
     """The position followed back to the Sun along its Parker spiral; only its direction is meaningful."""
-    return _rotate_z(positions, SOLAR_ROTATION * _norm(positions) / speed)
+    return _rotate_z(positions, SOLAR_ROTATION * norm(positions) / speed)
 
 
 def radial_alignment(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
-    return Evaluation(_angle(reference(times, FRAME), partner(times, FRAME)))
+    return Evaluation(angle(reference(times, FRAME), partner(times, FRAME)))
 
 
 def same_plasma(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: WindParams) -> Evaluation:
     here = reference(times, FRAME)
-    arrival = _arrival_times(_norm(here), partner, times, params.wind_speed)
-    return Evaluation(_angle(here, partner(arrival, FRAME)), partner_times=arrival)
+    arrival = _arrival_times(norm(here), partner, times, params.wind_speed)
+    return Evaluation(angle(here, partner(arrival, FRAME)), partner_times=arrival)
 
 
 def parker_connection(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: WindParams) -> Evaluation:
-    return Evaluation(_angle(_sun_footpoint(reference(times, FRAME), params.wind_speed),
+    return Evaluation(angle(_sun_footpoint(reference(times, FRAME), params.wind_speed),
                              _sun_footpoint(partner(times, FRAME), params.wind_speed)))
 
 
@@ -107,12 +107,12 @@ def same_plasma_with_wind(reference: OrbitLike, partner: OrbitLike, times: np.nd
 
 def parker_connection_with_wind(reference: OrbitLike, partner: OrbitLike, times: np.ndarray,
                                 reference_speed: float, partner_speed: float) -> np.ndarray:
-    return _angle(_sun_footpoint(reference(times, FRAME), reference_speed),
+    return angle(_sun_footpoint(reference(times, FRAME), reference_speed),
                   _sun_footpoint(partner(times, FRAME), partner_speed))
 
 
 def distance(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
-    return Evaluation(_norm(reference(times, FRAME) - partner(times, FRAME)) / AU_KM)
+    return Evaluation(norm(reference(times, FRAME) - partner(times, FRAME)) / AU_KM)
 
 
 def _longitude(positions: np.ndarray) -> np.ndarray:
@@ -135,11 +135,11 @@ def latitude_difference(reference: OrbitLike, partner: OrbitLike, times: np.ndar
 
 
 def reference_sun_distance(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
-    return Evaluation(_norm(reference(times, FRAME)) / AU_KM)
+    return Evaluation(norm(reference(times, FRAME)) / AU_KM)
 
 
 def partner_sun_distance(reference: OrbitLike, partner: OrbitLike, times: np.ndarray, params: NoParams) -> Evaluation:
-    return Evaluation(_norm(partner(times, FRAME)) / AU_KM)
+    return Evaluation(norm(partner(times, FRAME)) / AU_KM)
 
 
 RADIAL_ALIGNMENT = Condition(
@@ -186,6 +186,3 @@ PARTNER_SUN_DISTANCE = Condition(
     id="sciqlop_conjunctions.partner_sun_distance", label="Partner's distance to the Sun",
     description="How far from the Sun the partner is.",
     quantity="Distance to the Sun", unit="AU", default_limit=Limit(max=0.5), evaluate=partner_sun_distance)
-
-BUILTIN = (RADIAL_ALIGNMENT, SAME_PLASMA, PARKER_CONNECTION, DISTANCE, LONGITUDE_DIFFERENCE, LATITUDE_DIFFERENCE,
-           REFERENCE_SUN_DISTANCE, PARTNER_SUN_DISTANCE)

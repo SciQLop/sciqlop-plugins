@@ -122,7 +122,7 @@ def test_cocat_keeps_every_attribute(cocat_project):
 def test_only_events_that_overlap_one_of_the_catalog_are_kept(provider):
     from sciqlop_conjunctions.api import ConjunctionsApi
     from .test_api import ORBITS, Conditions, search
-    from sciqlop_conjunctions.conditions import BUILTIN
+    from sciqlop_conjunctions.builtin import BUILTIN
     from SciQLop.user_api.catalogs import catalogs
     c = ConjunctionsApi(Conditions(*BUILTIN))
     every = c.find(search(c, stop="2027-01-01"), orbits=ORBITS).events
@@ -165,7 +165,7 @@ def found_by(c, **kwargs):
 @pytest.fixture
 def conjunctions(qapp):
     from sciqlop_conjunctions.api import ConjunctionsApi
-    from sciqlop_conjunctions.conditions import BUILTIN
+    from sciqlop_conjunctions.builtin import BUILTIN
     from .test_api import Conditions
     return ConjunctionsApi(Conditions(*BUILTIN))
 

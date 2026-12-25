@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from sciqlop_conjunctions import engine
-from sciqlop_conjunctions.conditions import BUILTIN
+from sciqlop_conjunctions.builtin import BUILTIN
 from sciqlop_conjunctions.model import OrbitError, Search
 from sciqlop_conjunctions.orbits import AU_KM, CircularOrbit
 from sciqlop_conjunctions.places import earth, places, spiral, wind, with_places

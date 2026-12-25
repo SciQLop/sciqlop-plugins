@@ -17,7 +17,12 @@ class InvalidSearch(ConjunctionError, ValueError):
     pass
 
 
-class OrbitError(ConjunctionError):
+class BodyError(ConjunctionError):
+    """Something is missing for one spacecraft, its `body`. A search for any partner goes on without it."""
+    body: str
+
+
+class OrbitError(BodyError):
     def __init__(self, body: str, reason: str):
         super().__init__(f"could not get the orbit of {body}: {reason}")
         self.body = body
@@ -129,14 +134,36 @@ class NoParams(BaseModel):
 
 
 OrbitLike = Callable[[np.ndarray, str], np.ndarray]
-"""(epoch seconds, frame) -> (n, 3) positions in km, NaN where unknown."""
+"""(epoch seconds, frame) -> (n, 3) positions in km, NaN where unknown. A condition also gets the name of the spacecraft, as `body`."""
+
+
+@dataclass(frozen=True)
+class Listed:
+    """An interval taken from a list, when the partner sees the same thing, and what to add to the event."""
+    start: float
+    stop: float
+    partner_start: float
+    partner_stop: float
+    attributes: Mapping[str, Any] = field(default_factory=dict)
+
+
+def seen_at(listed: Sequence[Listed], times: np.ndarray) -> np.ndarray:
+    """When the partner sees what the reference sees at `times`: exact at the ends of each interval, guessed between them."""
+    if not listed:
+        return np.asarray(times, dtype=float)
+    delays = [(t, there - t) for i in listed for t, there in ((i.start, i.partner_start), (i.stop, i.partner_stop))]
+    return times + np.interp(times, *zip(*delays))
 
 
 @dataclass(frozen=True)
 class Evaluation:
-    """A condition's number at each time, and the time it looks at the partner when that is another one."""
+    """A condition's number at each time, and the time it looks at the partner when that is another one.
+
+    With `listed`, sorted and without overlap, the condition only holds during these intervals, each kept whole."""
     value: np.ndarray
     partner_times: Optional[np.ndarray] = None
+    listed: Optional[tuple[Listed, ...]] = None
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -152,7 +179,10 @@ class Condition:
     measured at each spacecraft, in km/s, for a condition that depends on the wind.
 
     ``largest`` is the largest number possible, 180 for an angle. With only a lower limit, it tells how fine the variants
-    must be."""
+    must be.
+
+    ``details`` are the attributes of its `Listed` intervals to show in the table, and their titles. ``otherwise`` says why
+    nothing was found although the number is within the limit."""
     id: str
     label: str
     description: str
@@ -164,6 +194,8 @@ class Condition:
     variants: Callable[[BaseModel, int], Sequence[BaseModel]] = lambda params, count: [params]
     with_wind: Optional[Callable[[OrbitLike, OrbitLike, np.ndarray, float, float], np.ndarray]] = None
     largest: Optional[float] = None
+    details: Mapping[str, str] = field(default_factory=dict)
+    otherwise: str = ""
 
     @property
     def short_name(self) -> str:
@@ -176,6 +208,10 @@ class Event:
     stop: datetime
     partners: tuple[str, ...]
     attributes: dict[str, Any]
+
+
+def seen_as_cme(event: Event) -> bool:
+    return any(name.endswith("same_cme_link") for name in event.attributes)
 
 
 Curves = Mapping[str, Mapping[str, tuple[np.ndarray, np.ndarray]]]

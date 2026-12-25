@@ -15,7 +15,7 @@ from .api import ConjunctionsApi
 from .background import Task
 from .chooser import CatalogChooser
 from .examples import Example, examples
-from .form import SearchForm
+from .form import Coverage, SearchForm
 from .history import History, Remembered, SavedCatalogs
 from .model import ConjunctionError, InvalidSearch, Search, SearchResult
 from .presentation import search_text, summary
@@ -27,6 +27,11 @@ log = logging.getLogger(__name__)
 def _with_wind(api: ConjunctionsApi, result: SearchResult, progress: Callable[[float], None],
                cancel: Callable[[], bool]) -> SearchResult:
     return api.with_measured_wind(result, cancel=cancel)  # nothing tells how long it takes
+
+
+def _cme_lists(api: ConjunctionsApi, bodies: list[str], chosen: dict[str, str], progress: Callable[[float], None],
+               cancel: Callable[[], bool]) -> Coverage:
+    return api.cme_lists(bodies, chosen)
 
 
 class ConjunctionsPanel(QWidget):
@@ -58,6 +63,10 @@ class ConjunctionsPanel(QWidget):
         self.find_button = QPushButton("Find conjunctions")
         self.find_button.setDefault(True)
         self.find_button.clicked.connect(self._find)
+        self.same_cme_button = QPushButton("Find the same CMEs")
+        self.same_cme_button.setToolTip("Every CME seen by the reference and by a partner, from lists of CMEs. Uses your partners and dates; "
+                                        "without partners, all the spacecraft that have a list.")
+        self.same_cme_button.clicked.connect(self._find_same_cme)
         self.progress = QProgressBar()
         self.progress.setAccessibleName("Search progress")
         self.cancel_button = QPushButton("Cancel")
@@ -88,7 +97,10 @@ class ConjunctionsPanel(QWidget):
         layout.addWidget(scroll, 1)
         layout.addWidget(self.message)
         layout.addWidget(self.retry_button)
-        layout.addWidget(self.find_button)
+        find = QHBoxLayout()
+        find.addWidget(self.find_button, 1)
+        find.addWidget(self.same_cme_button, 1)
+        layout.addLayout(find)
         layout.addLayout(running)
         split = QSplitter()
         split.addWidget(left)
@@ -191,6 +203,7 @@ class ConjunctionsPanel(QWidget):
         if had_focus:
             shown.setFocus()
         hidden.hide()
+        self.same_cme_button.setVisible(not searching)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
 
@@ -203,6 +216,25 @@ class ConjunctionsPanel(QWidget):
         self._say("")
         self._remember(search)
         self._run(self._on_found, self._api.find, search)
+
+    def _find_same_cme(self) -> None:
+        try:
+            reference, partners, chosen = self.form.same_cme_lists()
+        except InvalidSearch as e:
+            self._say(str(e))
+            return
+        self._run(partial(self._on_lists, reference), _cme_lists, self._api, [reference, *partners], chosen)
+        self.progress.setRange(0, 0)  # busy
+        self._say("Reading the lists of CMEs. The first time, they are downloaded.")
+
+    def _on_lists(self, reference: str, covered: Coverage) -> None:
+        self._end()
+        try:
+            self.form.show_same_cme(reference, covered)
+        except InvalidSearch as e:
+            self._say(str(e))
+            return
+        self._find()
 
     def _look_up_wind(self) -> None:
         """For the events that are shown: they can be used in the meantime, and stay if it fails or is skipped."""

@@ -38,7 +38,7 @@ def among(path: str, listed: list[str]) -> bool:
     return ends[0] in ends[1:]
 
 
-def _events(path: str) -> list[Any]:
+def events_of(path: str) -> list[Any]:
     """At least one. Waits for a catalog still loading, unless on the GUI thread."""
     from SciQLop.user_api.catalogs import catalogs
     try:
@@ -56,7 +56,7 @@ def _events(path: str) -> list[Any]:
 
 def intervals(path: str) -> list[tuple[float, float]]:
     """When the events of a catalog start and stop."""
-    return [(as_utc(e.start_time).timestamp(), as_utc(e.stop_time).timestamp()) for e in _events(path)]
+    return [(as_utc(e.start_time).timestamp(), as_utc(e.stop_time).timestamp()) for e in events_of(path)]
 
 
 def _event(saved: Any, search: Search) -> Event:
@@ -74,7 +74,7 @@ def _elsewhere(count: int) -> tuple[str, ...]:
 
 def saved_result(path: str) -> SearchResult:
     """The events of a catalog as they are now, and the search that found them. It has no curves."""
-    events = _events(path)
+    events = events_of(path)
     asked = next((e.meta[SEARCH] for e in events if SEARCH in e.meta), None)
     if asked is None:
         raise ConjunctionError(f"the catalog {path!r} was not saved by a search of conjunctions")

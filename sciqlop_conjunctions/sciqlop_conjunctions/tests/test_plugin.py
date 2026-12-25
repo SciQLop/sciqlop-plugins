@@ -8,7 +8,8 @@ import pytest
 pytest.importorskip("SciQLop")
 
 import sciqlop_conjunctions
-from sciqlop_conjunctions.conditions import BUILTIN, RADIAL_ALIGNMENT
+from sciqlop_conjunctions.builtin import BUILTIN
+from sciqlop_conjunctions.conditions import RADIAL_ALIGNMENT
 from sciqlop_conjunctions.model import Condition, Limit
 
 PLUGIN, POINT = "sciqlop_conjunctions", "sciqlop_conjunctions.conditions"

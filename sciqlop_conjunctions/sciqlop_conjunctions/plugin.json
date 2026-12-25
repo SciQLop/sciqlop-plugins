@@ -1,7 +1,7 @@
 {
   "name": "Conjunctions",
   "version": "0.1.2",
-  "description": "Find when spacecraft are aligned, see the same plasma or are magnetically connected, and save it as a catalog",
+  "description": "Find when spacecraft are aligned, see the same plasma or the same CME, or are magnetically connected, and save it as a catalog",
   "authors": [
     {
       "name": "Alexis Jeandet",
@@ -29,6 +29,7 @@
       "sciqlop_conjunctions.partner_sun_distance",
       "sciqlop_conjunctions.radial_alignment",
       "sciqlop_conjunctions.reference_sun_distance",
+      "sciqlop_conjunctions.same_cme",
       "sciqlop_conjunctions.same_plasma"
     ],
     "sciqlop.docks": [

@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from .cme import SAME_CME
 from .conditions import PARKER_CONNECTION, RADIAL_ALIGNMENT, SAME_PLASMA
 from .model import Search
 
@@ -24,6 +25,9 @@ def examples(now: datetime) -> list[Example]:
         Example("Magnetically connected to the Earth, early 2021",
                 Search(name="example", reference="Earth", partners=("Parker Solar Probe", "Solar Orbiter", "Stereo-A"),
                        start="2021-01-01", stop="2021-06-01", conditions=[{"id": PARKER_CONNECTION.id}]), measured_wind=True),
+        Example("CMEs seen by Solar Orbiter, then near the Earth, 2021 to 2023",
+                Search(name="example", reference="Solar Orbiter", partners=("WIND",), start="2021-01-01", stop="2024-01-01",
+                       conditions=[{"id": SAME_CME.id}])),
         Example("Aligned with JUICE in the coming year",
                 Search(name="example", reference="JUICE", partners=("Parker Solar Probe", "Solar Orbiter", "Stereo-A"),
                        start=today, stop=today + timedelta(days=365), conditions=[{"id": RADIAL_ALIGNMENT.id}]))]

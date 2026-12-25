@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from sciqlop_conjunctions.api import ConjunctionsApi
-from sciqlop_conjunctions.conditions import BUILTIN
+from sciqlop_conjunctions.builtin import BUILTIN
 from sciqlop_conjunctions.orbits import AU_KM, STEP, ThreeDViewOrbits
 
 from .test_api import Conditions

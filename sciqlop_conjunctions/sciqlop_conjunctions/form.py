@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDateTimeEdit, 
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
-from . import catalog
+from . import catalog, cme
 from .chooser import CatalogField
 from .conditions import RADIAL_ALIGNMENT
 from .model import Condition, ConditionUse, InvalidSearch, Limit, Search, from_epoch
@@ -33,6 +33,10 @@ _USUAL_PARTNERS = [body for body in SPEED_PRODUCTS if body not in _FAR]
 _LAST_WIND = {"Helios1": datetime(1981, 12, 31, tzinfo=timezone.utc),
               "ULYSSES": datetime(2009, 6, 30, tzinfo=timezone.utc)}
 """3DView gives their orbits for years after they stopped measuring."""
+_WITH_CMES = ["Parker Solar Probe", "Solar Orbiter", "BepiColombo", "WIND", "Stereo-A", "Stereo-B", "MESSENGER", "Venus", "Juno", "MAVEN",
+              "ULYSSES"]
+_TRAVEL = timedelta(days=30)  # the first CME of a partner may have passed the reference that long before
+_LAST_YEARS = timedelta(days=730)  # the orbits of a dozen spacecraft over decades take minutes
 _READ_FROM_TEXT = (int, float, str, date, datetime)
 
 
@@ -137,11 +141,16 @@ class _Field:
         kinds = get_args(info.annotation) if get_origin(info.annotation) in (Union, UnionType) else (info.annotation,)
         self._none_allowed = type(None) in kinds
         self._kinds = [k for k in kinds if k is not type(None)]
+        self._description = info.description or ""
+        self._special = info.json_schema_extra.get("widget") if isinstance(info.json_schema_extra, Mapping) else None
         self.widget, self._read, self.show = self._build()
         self.widget.setAccessibleName(self.title)
         self.widget.setToolTip(info.description or self.widget.toolTip())
 
     def _build(self) -> _Built:
+        if self._special == "catalogs":
+            lists = _Lists(self._description)
+            return lists, lambda: {self.name: lists.chosen()} if lists.chosen() else {}, lists.choose
         kind = self._kinds[0] if len(self._kinds) == 1 else None
         if kind is bool and not self._none_allowed:
             check = QCheckBox()
@@ -198,6 +207,44 @@ class _Field:
         return self._read()
 
 
+class _Lists(QWidget):
+    """The list of CMEs used for each spacecraft: the usual one, unless another is chosen."""
+
+    def __init__(self, hint: str):
+        super().__init__()
+        self._hint = hint
+        self._chosen: dict[str, str] = {}
+        self.fields: dict[str, CatalogField] = {}
+        self._rows = _form_layout()
+        self._rows.setContentsMargins(0, 0, 0, 0)
+        self.setLayout(self._rows)
+
+    def chosen(self) -> dict[str, str]:
+        self._chosen |= {body: field.path() for body, field in self.fields.items()}
+        return {body: path for body, path in self._chosen.items() if path and body in self.fields}
+
+    def choose(self, chosen: Mapping[str, str]) -> None:
+        self._chosen = dict(chosen)
+        for body, field in self.fields.items():
+            field.choose(self._chosen.get(body))
+
+    def set_spacecraft(self, bodies: list[str]) -> None:
+        if list(self.fields) == bodies:
+            return
+        self.chosen()
+        paths = catalog.paths()
+        while self._rows.rowCount():
+            self._rows.removeRow(0)
+        self.fields = {body: self._field(body, paths) for body in bodies}
+
+    def _field(self, body: str, paths: list[str]) -> CatalogField:
+        field = CatalogField(catalog.paths, title=f"CMEs seen by {body}", hint=self._hint,
+                             nothing="ICMECAT" if cme.default_list(body, paths) else "Choose a list")
+        field.choose(self._chosen.get(body))
+        self._rows.addRow(body, field)
+        return field
+
+
 def _with_unit(widget: QWidget, unit: str) -> QWidget:
     if not unit:
         return widget
@@ -238,13 +285,21 @@ class ConditionBox(QGroupBox):
         fields.addRow(f"{quantity} at least", _with_unit(self.minimum, unit))
         fields.addRow(f"{quantity} at most", _with_unit(self.maximum, unit))
         for field in self._fields.values():
-            fields.addRow(field.title, _with_unit(field.widget, field.unit))
+            if isinstance(field.widget, _Lists):  # as wide as the box, for the names to be read
+                fields.addRow(QLabel(field.title))
+                fields.addRow(field.widget)
+            else:
+                fields.addRow(field.title, _with_unit(field.widget, field.unit))
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addLayout(fields)
 
     def field(self, name: str) -> QWidget:
         return self._fields[name].widget
+
+    def set_spacecraft(self, bodies: list[str]) -> None:
+        for lists in self.findChildren(_Lists):
+            lists.set_spacecraft(bodies)
 
     def show(self, use: ConditionUse) -> None:
         if use.limit is not None:
@@ -394,6 +449,8 @@ class SearchForm(QWidget):
         self.partners.refused.connect(self.message)
         self.partners.changed.connect(lambda: self.message.emit(""))
         self.partners.changed.connect(self._show_match)
+        self.partners.changed.connect(self._tell_spacecraft)
+        self.reference.editTextChanged.connect(self._tell_spacecraft)
         self.match = _steady(QComboBox())
         self.match.addItem("with any of the partners", "any")
         self.match.addItem("with all the partners at once", "all")
@@ -522,13 +579,60 @@ class SearchForm(QWidget):
         box = ConditionBox(next(c for c in self._offered() if c.id == id))
         box.removed.connect(lambda: self._remove_condition(box))
         self.conditions.append(box)
+        self._tell_spacecraft()
         self._boxes.addWidget(box)
         return box
+
+    def spacecraft(self) -> list[str]:
+        """The reference, if it is known, then the partners."""
+        reference = _known_name(self.reference.currentText(), self._bodies)
+        return [*([reference] if reference else []), *(p for p in self.partners.names() if p != reference)]
+
+    def _tell_spacecraft(self, *_) -> None:
+        for box in self.conditions:
+            box.set_spacecraft(self.spacecraft())
 
     def _remove_condition(self, box: ConditionBox) -> None:
         self.conditions.remove(box)
         box.hide()
         box.deleteLater()
+
+    def same_cme_lists(self) -> tuple[str, list[str], dict[str, str]]:
+        """The reference, the partners to look at, all of them when none is chosen, and the lists chosen here."""
+        self.partners.take_typed()
+        reference = _known_name(self.reference.currentText(), self._bodies)
+        if reference is None:
+            raise InvalidSearch("Choose a reference spacecraft first.")
+        paths = catalog.paths()
+        listed = [b for b in _WITH_CMES if b in self._bodies and b != reference and cme.default_list(b, paths)]
+        box = next((b for b in self.conditions if b.condition.id == cme.SAME_CME.id), None)
+        return reference, self.partners.names() or listed, box.use().params.get("catalogs", {}) if box else {}
+
+    def show_same_cme(self, reference: str, covered: Coverage) -> None:
+        """Asks for the same CMEs, with the partners and the period that have lists. Raises InvalidSearch when there are none."""
+        if reference not in covered:
+            raise InvalidSearch(f"{reference}: {cme.NO_LIST}.")
+        partners = [b for b in covered if b != reference]
+        chosen = bool(self.partners.names())
+        if not partners:
+            raise InvalidSearch(f"No partner has a list of CMEs. For each of them, {cme.NO_LIST.split('. ', 1)[1]}.")
+        self._cover(covered[reference], [covered[p] for p in partners])
+        start, stop = _to_datetime(self.start), _to_datetime(self.stop)
+        for partner in (p for p in partners if not chosen and covered[p][0] - _TRAVEL < stop and covered[p][1] + _TRAVEL > start):
+            self.partners.add(partner)
+        if all(box.condition.id != cme.SAME_CME.id for box in self.conditions):
+            for box in list(self.conditions):
+                self._remove_condition(box)
+            self.add_condition(cme.SAME_CME.id)
+
+    def _cover(self, reference: tuple[datetime, datetime], partners: list[tuple[datetime, datetime]]) -> None:
+        """Keeps the period if the lists cover a part of it. If not, the last years they cover, in whole days."""
+        first = max(reference[0], min(p[0] for p in partners) - _TRAVEL).replace(hour=0, minute=0, second=0, microsecond=0)
+        last = min(reference[1], max(p[1] for p in partners) + _TRAVEL).replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        if last <= first:
+            raise InvalidSearch("The lists of CMEs of these spacecraft have no date in common.")
+        if _to_datetime(self.stop) <= first or _to_datetime(self.start) >= last:
+            self.set_period(max(first, last - _LAST_YEARS), last)
 
     def _require_choices(self) -> None:
         missing = [what for what, there in (("a reference spacecraft", self.reference.currentText().strip()),

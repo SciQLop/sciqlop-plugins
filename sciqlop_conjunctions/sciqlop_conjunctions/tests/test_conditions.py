@@ -3,7 +3,9 @@ import pytest
 
 from pydantic import ValidationError
 
-from sciqlop_conjunctions.conditions import (BUILTIN, DISTANCE, LATITUDE_DIFFERENCE, LONGITUDE_DIFFERENCE,
+from sciqlop_conjunctions.builtin import BUILTIN
+from sciqlop_conjunctions.cme import SAME_CME
+from sciqlop_conjunctions.conditions import (DISTANCE, LATITUDE_DIFFERENCE, LONGITUDE_DIFFERENCE,
                                              PARKER_CONNECTION, PARTNER_SUN_DISTANCE, RADIAL_ALIGNMENT,
                                              REFERENCE_SUN_DISTANCE, SAME_PLASMA, WindParams)
 from sciqlop_conjunctions.intervals import spans_within
@@ -13,6 +15,7 @@ from sciqlop_conjunctions.orbits import AU_KM, CircularOrbit
 DAY = 86400.0
 A, B = CircularOrbit(1.0, 0.0), CircularOrbit(0.5, 1.0)
 T = np.arange(0, 3 * 365 * DAY, 600.0)
+FROM_ORBITS = [c for c in BUILTIN if c is not SAME_CME]  # and nothing else
 
 
 def spans_of(condition, reference, partner):
@@ -56,7 +59,7 @@ def test_distance_is_in_au():
     np.testing.assert_allclose(e.value, 2, rtol=1e-9)
 
 
-@pytest.mark.parametrize("c", [c for c in BUILTIN if c is not REFERENCE_SUN_DISTANCE], ids=lambda c: c.short_name)
+@pytest.mark.parametrize("c", [c for c in FROM_ORBITS if c is not REFERENCE_SUN_DISTANCE], ids=lambda c: c.short_name)
 def test_missing_positions_give_nan(c):
     def nowhere(times, frame):
         return np.full((len(times), 3), np.nan)
@@ -64,7 +67,7 @@ def test_missing_positions_give_nan(c):
     assert np.isnan(c.evaluate(A, nowhere, T[:5], c.params()).value).all()
 
 
-@pytest.mark.parametrize("c", BUILTIN, ids=lambda c: c.short_name)
+@pytest.mark.parametrize("c", FROM_ORBITS, ids=lambda c: c.short_name)
 def test_conditions_ask_for_the_inertial_frame(c):
     seen = set()
 
@@ -79,7 +82,8 @@ def test_conditions_ask_for_the_inertial_frame(c):
 def test_builtin_ids_limits_and_units():
     assert [(c.id, c.default_limit.max, c.unit) for c in BUILTIN] == [
         ("sciqlop_conjunctions.radial_alignment", 10, "deg"), ("sciqlop_conjunctions.same_plasma", 5, "deg"),
-        ("sciqlop_conjunctions.parker_connection", 5, "deg"), ("sciqlop_conjunctions.distance", 0.1, "AU"),
+        ("sciqlop_conjunctions.parker_connection", 5, "deg"), ("sciqlop_conjunctions.same_cme", 35, "deg"),
+        ("sciqlop_conjunctions.distance", 0.1, "AU"),
         ("sciqlop_conjunctions.longitude_difference", 5.0, "deg"),
         ("sciqlop_conjunctions.latitude_difference", 5.0, "deg"),
         ("sciqlop_conjunctions.reference_sun_distance", 1.0, "AU"),

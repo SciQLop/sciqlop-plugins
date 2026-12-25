@@ -4,7 +4,7 @@
 def activate(ctx):
     from SciQLop.core.docks import Dock
     from .api import ConjunctionsApi
-    from .conditions import BUILTIN
+    from .builtin import BUILTIN
     from .model import Condition
     point = ctx.extension_point("sciqlop_conjunctions.conditions", Condition,
                                 doc="Conditions a conjunction search can use: a number against time, and a limit.")

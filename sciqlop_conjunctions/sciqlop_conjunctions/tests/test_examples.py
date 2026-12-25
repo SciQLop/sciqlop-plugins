@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from sciqlop_conjunctions.conditions import BUILTIN
+from sciqlop_conjunctions.builtin import BUILTIN
+from sciqlop_conjunctions.cme import SAME_CME
 from sciqlop_conjunctions.examples import examples
 
 NOW = datetime(2026, 12, 24, tzinfo=timezone.utc)
@@ -22,7 +23,7 @@ def test_an_example_about_the_future_starts_today():
 
 
 @pytest.mark.live
-@pytest.mark.parametrize("which", range(len(examples(NOW))))
+@pytest.mark.parametrize("which", [i for i, e in enumerate(examples(NOW)) if e.search.conditions[0].id != SAME_CME.id])  # needs CoCat
 def test_every_example_finds_something(which):
     from sciqlop_conjunctions.api import ConjunctionsApi
     from .test_api import Conditions

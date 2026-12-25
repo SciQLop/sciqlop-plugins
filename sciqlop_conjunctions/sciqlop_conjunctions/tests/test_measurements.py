@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from sciqlop_conjunctions import engine
-from sciqlop_conjunctions.conditions import BUILTIN
+from sciqlop_conjunctions.builtin import BUILTIN
 from sciqlop_conjunctions.measurements import fetch_field, fetch_speed, with_measured_wind
 from sciqlop_conjunctions.model import Search
 from sciqlop_conjunctions.orbits import AU_KM, CircularOrbit

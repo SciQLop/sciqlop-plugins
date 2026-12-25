@@ -4,7 +4,8 @@ import pytest
 from pydantic import ValidationError
 
 from sciqlop_conjunctions import engine
-from sciqlop_conjunctions.conditions import BUILTIN, WindParams
+from sciqlop_conjunctions.builtin import BUILTIN
+from sciqlop_conjunctions.conditions import WindParams
 from sciqlop_conjunctions.model import Limit, Search
 from sciqlop_conjunctions.orbits import CircularOrbit
 from sciqlop_conjunctions.presentation import (closest_approaches, columns, default_name, duration, explain, limit_text,

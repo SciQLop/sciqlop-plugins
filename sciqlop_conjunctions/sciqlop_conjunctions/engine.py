@@ -11,8 +11,8 @@ import numpy as np
 from pydantic import BaseModel, ValidationError
 
 from .intervals import Span, drop_short, intersect, merge, spans_within
-from .model import (Condition, ConditionUse, ConjunctionError, Curves, Evaluation, Event, InvalidSearch, Limit, OrbitError,
-                    OrbitLike, Search, SearchResult, from_epoch)
+from .model import (BodyError, Condition, ConditionUse, ConjunctionError, Curves, Evaluation, Event, InvalidSearch, Limit, Listed,
+                    OrbitLike, Search, SearchResult, from_epoch, seen_at)
 from .orbits import STEP
 
 Orbits = Callable[[str], OrbitLike]
@@ -40,6 +40,11 @@ class _Outcome:
     worst_margin: np.ndarray  # how far inside the limit the least favourable was, NaN if one is unknown
     variants: Sequence[BaseModel]
     too_coarse: bool = False
+    listed: Optional[tuple[Listed, ...]] = None
+    warnings: tuple[str, ...] = ()
+
+    def seen_at_partner(self, times: np.ndarray, when: list[float]) -> np.ndarray:
+        return _at(when, times, self.partner_times) if self.listed is None else seen_at(self.listed, np.array(when))
 
     def ranges(self) -> list[str]:
         """The parameters that change from one variant to another."""
@@ -48,9 +53,10 @@ class _Outcome:
 
 
 class _Recorded:
-    """An orbit that remembers when it was asked for a position it doesn't have."""
+    """An orbit that knows whose it is, and remembers when it was asked for a position it doesn't have."""
 
-    def __init__(self, orbit: OrbitLike):
+    def __init__(self, body: str, orbit: OrbitLike):
+        self.body = body
         self._orbit = orbit
         self.missing: list[Span] = []
 
@@ -152,7 +158,8 @@ def _one_number_per_time(given: Any, times: np.ndarray) -> np.ndarray:
 def _checked(evaluation: Evaluation, times: np.ndarray) -> Evaluation:
     partner_times = evaluation.partner_times
     return Evaluation(_one_number_per_time(evaluation.value, times),
-                      None if partner_times is None else _one_number_per_time(partner_times, times))
+                      None if partner_times is None else _one_number_per_time(partner_times, times),
+                      evaluation.listed, evaluation.warnings)
 
 
 def _variants_needed(limit: Limit, largest: Optional[float], largest_step: float, count: int) -> int:
@@ -170,7 +177,7 @@ def _try_all(check: _Check, variants: Sequence[BaseModel], evaluate: Callable[[B
     for index, params in enumerate(variants):
         given = evaluate(params)
         outcome = _Outcome(given.value, given.partner_times, np.full(len(given.value), index),
-                           check.limit.margin(given.value), variants)
+                           check.limit.margin(given.value), variants, listed=given.listed, warnings=given.warnings)
         if previous is not None:
             steps = np.abs(given.value - previous)
             largest_step = max(largest_step, float(np.max(steps, initial=0.0, where=np.isfinite(steps))))
@@ -206,13 +213,13 @@ def _evaluate_all(checks: list[_Check], reference: OrbitLike, partner: OrbitLike
 
 
 def _evaluate_partners(search: Search, checks: list[_Check], orbits: Mapping[str, OrbitLike], times: np.ndarray,
-                       all_needed: bool) -> tuple[dict[str, list[_Outcome]], list[OrbitError]]:
-    """The evaluations of each partner, and the errors of those without an orbit. Raises when too few are left."""
+                       all_needed: bool) -> tuple[dict[str, list[_Outcome]], list[BodyError]]:
+    """The evaluations of each partner, and the errors of those without an orbit or a list. Raises when too few are left."""
     evaluations, errors = {}, []
     for partner in search.partners:
         try:
             evaluations[partner] = _evaluate_all(checks, orbits[search.reference], orbits[partner], times)
-        except OrbitError as e:
+        except BodyError as e:
             if e.body != partner or all_needed:
                 raise
             errors.append(e)
@@ -221,8 +228,23 @@ def _evaluate_partners(search: Search, checks: list[_Check], orbits: Mapping[str
     return evaluations, errors
 
 
+def _whole_intervals(check: _Check, outcome: _Outcome, times: np.ndarray) -> list[Span]:
+    """The listed ones that are within the limit at some time, cut only by the period."""
+    def holds(span: Span) -> bool:
+        return bool(check.limit.margin(np.array([_closest(check, outcome, times, span)[0]]))[0] >= 0)
+    first, last = float(times[0]), float(times[-1])
+    spans = [Span(max(i.start, first), min(i.stop, last), i.start < first, i.stop > last) for i in outcome.listed]
+    return [s for s in spans if s.stop > s.start and np.isfinite(outcome.value).any() and holds(s)]
+
+
+def _holds(check: _Check, outcome: _Outcome, times: np.ndarray) -> list[Span]:
+    if outcome.listed is None:
+        return spans_within(times, check.limit.margin(outcome.value))
+    return _whole_intervals(check, outcome, times)
+
+
 def _matches(checks: list[_Check], evaluations: list[_Outcome], times: np.ndarray) -> list[Span]:
-    return reduce(intersect, (spans_within(times, c.limit.margin(e.value)) for c, e in zip(checks, evaluations)))
+    return reduce(intersect, (_holds(c, e, times) for c, e in zip(checks, evaluations)))
 
 
 def _iso(epoch: float) -> str:
@@ -239,8 +261,12 @@ def _at(when: list[float], times: np.ndarray, numbers: np.ndarray) -> np.ndarray
 
 
 def _closest(check: _Check, evaluation: _Outcome, times: np.ndarray, span: Span) -> tuple[float, float]:
-    """The most favourable value in the span and its time. The edges count too: a span can be shorter than a step."""
+    """The most favourable value in the span and its time. The edges count too: a span can be shorter than a step.
+    A listed interval counts as it starts: nothing is guessed from outside it, where the partner is seen at another time."""
     inside = (times >= span.start) & (times <= span.stop)
+    first = np.flatnonzero(inside & np.isfinite(evaluation.value))
+    if evaluation.listed is not None and len(first):
+        return float(evaluation.value[first[0]]), span.start
     when = np.concatenate((times[inside], [span.start, span.stop]))
     numbers = np.concatenate((evaluation.value[inside], _at([span.start, span.stop], times, evaluation.value)))
     best = check.limit.best(numbers)
@@ -260,6 +286,14 @@ def _range_attributes(check: _Check, outcome: _Outcome, times: np.ndarray, span:
         f"{check.key}_whole_range": bool((outcome.worst_margin[inside] >= 0).any())}
 
 
+def _listed_attributes(check: _Check, outcome: _Outcome, span: Span) -> dict[str, Any]:
+    """Of the listed interval that covers most of the event."""
+    if not outcome.listed:
+        return {}
+    most = max(outcome.listed, key=lambda i: min(i.stop, span.stop) - max(i.start, span.start))
+    return {f"{check.key}_{name}": value for name, value in most.attributes.items()}
+
+
 def _partner_attributes(checks: list[_Check], evaluations: list[_Outcome], times: np.ndarray, span: Span
                         ) -> dict[str, Any]:
     attributes: dict[str, Any] = {}
@@ -267,9 +301,9 @@ def _partner_attributes(checks: list[_Check], evaluations: list[_Outcome], times
     for check, evaluation in zip(checks, evaluations):
         value, when = _closest(check, evaluation, times, span)
         attributes |= {f"{check.key}_closest": value, f"{check.key}_closest_time": _iso(when)}
-        attributes |= _range_attributes(check, evaluation, times, span)
+        attributes |= _range_attributes(check, evaluation, times, span) | _listed_attributes(check, evaluation, span)
         if evaluation.partner_times is not None and np.isfinite(evaluation.partner_times).any():
-            start, stop = _at([span.start, span.stop], times, evaluation.partner_times)
+            start, stop = evaluation.seen_at_partner(times, [span.start, span.stop])
             prefix = f"{check.key}_" if several_delays else ""
             attributes |= {f"{prefix}partner_start": _iso(start), f"{prefix}partner_stop": _iso(stop)}
     return attributes
@@ -280,9 +314,9 @@ def _partner_at_best(checks: list[_Check], evaluations: Mapping[str, list[_Outco
     """When each partner sees what the reference sees at the best time, which is that of the first condition with the
     first partner. Like the interval at the partner, it is that of the first condition with a delay."""
     _, best = _closest(checks[0], next(iter(evaluations.values()))[0], times, span)
-    delayed = {partner: next((e.partner_times for e in its if e.partner_times is not None and np.isfinite(e.partner_times).any()), None)
+    delayed = {partner: next((e for e in its if e.partner_times is not None and np.isfinite(e.partner_times).any()), None)
                for partner, its in evaluations.items()}
-    return {partner: best if there is None else float(_at([best], times, there)[0]) for partner, there in delayed.items()}
+    return {partner: best if there is None else float(there.seen_at_partner(times, [best])[0]) for partner, there in delayed.items()}
 
 
 def _end_of_day(now: datetime) -> datetime:
@@ -304,7 +338,8 @@ def _event(search: Search, checks: list[_Check], evaluations: Mapping[str, list[
         "truncated": span.cut_start or span.cut_stop, "has_gap": _has_gap(evaluations, times, span),
         "predicted": _datetime(span.stop) > known_until}
     for check in checks:
-        attributes |= {f"{check.key}_{name}": value for name, value in check.params.model_dump(mode="json", exclude_none=True).items()}
+        attributes |= {f"{check.key}_{name}": value for name, value in check.params.model_dump(mode="json", exclude_none=True).items()
+                       if not isinstance(value, (dict, list))}
     for partner, its_evaluations in evaluations.items():
         prefix = partner_prefix(search, partner)
         found = _partner_attributes(checks, its_evaluations, times, span)
@@ -327,10 +362,11 @@ def _coarse_warnings(evaluations: Mapping[str, list[_Outcome]]) -> list[str]:
             for partner, its in evaluations.items() for o in its if o.too_coarse]
 
 
-def _warnings(errors: list[OrbitError], orbits: Mapping[str, _Recorded]) -> tuple[str, ...]:
+def _warnings(errors: list[BodyError], evaluations: Mapping[str, list[_Outcome]], orbits: Mapping[str, _Recorded]) -> tuple[str, ...]:
+    given = dict.fromkeys(w for its in evaluations.values() for e in its for w in e.warnings)
     missing = (f"{body}: no orbit from {_datetime(s.start):%Y-%m-%d} to {_datetime(s.stop):%Y-%m-%d}"
                for body, orbit in orbits.items() for s in _joined(orbit.missing))
-    return *map(str, errors), *missing
+    return *map(str, errors), *given, *missing
 
 
 def _joined(spans: list[Span]) -> list[Span]:
@@ -343,7 +379,7 @@ def _joined(spans: list[Span]) -> list[Span]:
 
 
 def _recorded(search: Search, orbits: Orbits) -> dict[str, _Recorded]:
-    return {body: _Recorded(orbits(body)) for body in (search.reference, *search.partners)}
+    return {body: _Recorded(body, orbits(body)) for body in (search.reference, *search.partners)}
 
 
 def find(search: Search, conditions: Mapping[str, Condition], orbits: Orbits,
@@ -356,7 +392,7 @@ def find(search: Search, conditions: Mapping[str, Condition], orbits: Orbits,
     known_until = _end_of_day(now or datetime.now(timezone.utc))
     events = [event for group in groups for event in _events(search, checks, group, times, known_until)]
     return SearchResult(search=search, events=tuple(sorted(events, key=lambda e: e.start)),
-                        warnings=(*_warnings(errors, recorded), *_coarse_warnings(evaluations)),
+                        warnings=(*_warnings(errors, evaluations, recorded), *_coarse_warnings(evaluations)),
                         failed=tuple(e.body for e in errors), curves=_curves(checks, evaluations, times))
 
 
@@ -372,4 +408,4 @@ def values(search: Search, conditions: Mapping[str, Condition], orbits: Orbits) 
     checks = _checks(search, conditions)
     recorded, times = _recorded(search, orbits), _times(search)
     evaluations, errors = _evaluate_partners(search, checks, recorded, times, all_needed=False)
-    return _curves(checks, evaluations, times), _warnings(errors, recorded)
+    return _curves(checks, evaluations, times), _warnings(errors, evaluations, recorded)

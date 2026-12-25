@@ -6,7 +6,8 @@ import pytest
 
 from sciqlop_conjunctions import api as api_module
 from sciqlop_conjunctions.api import ConjunctionsApi
-from sciqlop_conjunctions.conditions import BUILTIN, RADIAL_ALIGNMENT
+from sciqlop_conjunctions.builtin import BUILTIN
+from sciqlop_conjunctions.conditions import RADIAL_ALIGNMENT
 from sciqlop_conjunctions.model import Cancelled, Condition, ConditionUse, InvalidSearch, Limit
 from sciqlop_conjunctions.orbits import CHUNK, CircularOrbit, ThreeDViewOrbits
 

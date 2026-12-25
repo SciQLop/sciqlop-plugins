@@ -5,11 +5,11 @@ import dataclasses
 import logging
 from datetime import datetime
 from functools import partial
-from typing import TYPE_CHECKING, Callable, Mapping, Optional
+from typing import TYPE_CHECKING, Callable, Mapping, Optional, Sequence
 
 import numpy as np
 
-from . import catalog, engine, measurements
+from . import catalog, cme, engine, measurements
 from .footpoints import with_feet
 from .model import (Cancelled, Condition, ConditionUse, ConjunctionError, Evaluation, InvalidSearch, Limit, OrbitLike,
                     Search, SearchResult, from_epoch)
@@ -142,6 +142,11 @@ class ConjunctionsApi:
         return {body: tuple(from_epoch(t) for t in coverage)
                 for body, coverage in bodies_3dview().items()}
 
+    def cme_lists(self, bodies: Sequence[str], catalogs: Mapping[str, str] = {}) -> dict[str, tuple[datetime, datetime]]:
+        """When the list of CMEs of each spacecraft starts and stops, for those that have one. `catalogs` gives yours,
+        by spacecraft. Blocks while they load."""
+        return cme.covered(bodies, cme.SameCmeParams(catalogs=dict(catalogs)))
+
     def reload_bodies(self) -> None:
         """Asks 3DView again, when it was down as Speasy started. Blocks."""
         import speasy
@@ -175,7 +180,7 @@ class ConjunctionsApi:
         curves, warnings = engine.values(saved.search, self._by_id(), _cancellable(source, cancel))
         lost = {partner for event in saved.events for partner in event.partners} - set(curves)
         if lost or not curves:
-            raise ConjunctionError(f"cannot show {path!r} without its orbits: {'; '.join(warnings)}")
+            raise ConjunctionError(f"cannot show {path!r}: {'; '.join(warnings)}")
         return dataclasses.replace(saved, curves=curves, warnings=(*saved.warnings, *_logged(warnings, source)))
 
     def with_measured_wind(self, result: SearchResult, orbits: Optional[MockOrbits] = None,

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from sciqlop_conjunctions.conditions import BUILTIN
+from sciqlop_conjunctions.builtin import BUILTIN
 from sciqlop_conjunctions.engine import find, values
 from sciqlop_conjunctions.intervals import Span, intersect
 from sciqlop_conjunctions.model import (Condition, ConjunctionError, Evaluation, InvalidSearch, Limit, OrbitError,

@@ -12,7 +12,7 @@ import pytest
 
 import sciqlop_conjunctions
 from sciqlop_conjunctions.api import ConjunctionsApi
-from sciqlop_conjunctions.conditions import BUILTIN
+from sciqlop_conjunctions.builtin import BUILTIN
 from sciqlop_conjunctions.model import from_epoch
 from sciqlop_conjunctions.orbits import CircularOrbit
 

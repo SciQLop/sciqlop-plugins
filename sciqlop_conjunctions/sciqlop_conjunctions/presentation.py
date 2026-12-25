@@ -11,9 +11,10 @@ import numpy as np
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
+from .cme import BY_HAND
 from .engine import attribute_keys, partner_interval, partner_prefix
 from .footpoints import Foot
-from .model import Condition, Event, Limit, Search, SearchResult, from_epoch
+from .model import Condition, Event, Limit, Search, SearchResult, from_epoch, seen_as_cme
 from .places import Place, best_time
 
 Conditions = Mapping[str, Condition]
@@ -53,6 +54,11 @@ def _with_unit(title: str, unit: Optional[str]) -> str:
     return f"{title} ({unit})" if unit else title
 
 
+def _in_a_sentence(label: str) -> str:
+    """Without the capital of its first word, but with those of a name or an acronym."""
+    return label[:1].lower() + label[1:]
+
+
 def duration(seconds: float) -> str:
     for unit, size in (("d", 86400.0), ("h", 3600.0)):
         if seconds >= 2 * size:
@@ -87,7 +93,7 @@ def _catalog_name(search: Search) -> str:
 
 
 def default_name(search: Search, conditions: Conditions) -> str:
-    labels = ", ".join(conditions[use.id].label.lower() for use in search.conditions)
+    labels = ", ".join(_in_a_sentence(conditions[use.id].label) for use in search.conditions)
     return f"{search.reference} with {_partners_text(search)} - {labels}{_during_text(search)}".replace("/", "-")
 
 
@@ -119,6 +125,17 @@ def _lead(condition: Condition, shared: bool, text: str) -> str:
     return f"{condition.label}: {text}" if shared else text[0].upper() + text[1:]
 
 
+def _detail_columns(condition: Condition, key: str) -> list[Column]:
+    """What a condition says of its listed intervals, one value per partner."""
+    def column(title: str, attribute: str) -> Column:
+        def cell(search: Search, event: Event) -> Cell:
+            known = [event.attributes.get(f"{partner_prefix(search, p)}{key}_{attribute}") for p in event.partners]
+            texts = ["not known" if v is None else number(v) for v in known]
+            return Cell(" / ".join(texts), texts[0] if isinstance(known[0], str) else -1.0 if known[0] is None else known[0])
+        return Column(title, cell=cell)
+    return [column(title, attribute) for attribute, title in condition.details.items()]
+
+
 def _condition_columns(result: SearchResult, conditions: Conditions) -> list[Column]:
     used = [conditions[use.id] for use in result.search.conditions]
     keys = attribute_keys(result.search, conditions)
@@ -128,7 +145,9 @@ def _condition_columns(result: SearchResult, conditions: Conditions) -> list[Col
     for use, c in zip(result.search.conditions, used):
         extreme = "largest" if (use.limit or c.default_limit).max is None else "smallest"
         quantity = c.quantity.lower()
-        found += [Column(_with_unit(_lead(c, shared, f"{extreme} {quantity}"), c.unit), (f"{keys[c.id]}_closest",)),
+        shown = quantity if c.details else f"{extreme} {quantity}"  # a listed interval has that of its start
+        found += [Column(_with_unit(_lead(c, shared, shown), c.unit), (f"{keys[c.id]}_closest",)),
+                  *_detail_columns(c, keys[c.id]),
                   *_range_columns(c, keys[c.id], result.events, prefix),
                   *_confirmed_columns(_lead(c, shared, f"{quantity} with the measured wind"), c, keys[c.id], result.events)]
     return found
@@ -198,6 +217,7 @@ def _all_hold(end: str) -> Callable[[Event], bool]:
 
 
 _PICKS: list[tuple[str, Callable[[Event], bool]]] = [
+    ("Those linked by hand", lambda event: bool(_values(event, "_link")) and set(_values(event, "_link")) == {BY_HAND}),
     ("Those that hold with the measured wind", _all_hold("_measured_wind_agrees")),
     ("Those that hold for any speed of the range", _all_hold("_whole_range")),
     ("Those that are not cut", lambda event: not event.attributes["truncated"]),
@@ -215,7 +235,8 @@ def picks(events: tuple[Event, ...]) -> list[tuple[str, tuple[int, ...]]]:
 def about(event: Event) -> str:
     """When it holds best, then its notes."""
     best, notes = from_epoch(best_time(event)), "; ".join(_notes(event))
-    return f"Best match on {best:%Y-%m-%d} at {best:%H:%M} UTC." + (f" {notes[0].upper()}{notes[1:]}." if notes else "")
+    what = "The CME arrives" if seen_as_cme(event) and best == event.start else "Best match"
+    return f"{what} on {best:%Y-%m-%d} at {best:%H:%M} UTC." + (f" {notes[0].upper()}{notes[1:]}." if notes else "")
 
 
 def _separation(here: Place, there: Place) -> str:
@@ -302,7 +323,7 @@ def as_text(titles: list[str], cells: list[list[Cell]]) -> str:
 
 
 def search_text(search: Search, conditions: Conditions) -> str:
-    known = {use.id: conditions[use.id].label.lower() for use in search.conditions if use.id in conditions}
+    known = {use.id: _in_a_sentence(conditions[use.id].label) for use in search.conditions if use.id in conditions}
     labels = ", ".join(known.get(use.id, use.id) for use in search.conditions)
     return (f"{search.reference} with {_partners_text(search)}, {search.start:%Y-%m-%d} to {search.stop:%Y-%m-%d}: {labels}{_during_text(search)}")
 
@@ -325,6 +346,8 @@ def _closest_approach(search: Search, condition: Condition, limit: Limit, partne
                       times: np.ndarray, numbers: np.ndarray) -> str:
     margins = limit.margin(numbers)
     nearest = int(np.nanargmax(margins))
+    if margins[nearest] >= 0 and condition.otherwise:
+        return f"{partner}: the {condition.quantity.lower()} is within the limit at times, but {condition.otherwise}"
     if margins[nearest] >= 0:
         return f"{partner}: '{condition.label}' holds at times, {_why_none(search)}"
     day = np.datetime64(int(times[nearest]), "s").astype("datetime64[D]")

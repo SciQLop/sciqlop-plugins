@@ -1,6 +1,7 @@
 # Conjunctions plugin: what is left
 
-State on 2026-12-25: 0.1.2 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included).
+State on 2026-12-25: 0.1.2 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included). Not released yet: the same CME at
+several spacecraft (`cme.py`, design in `docs/superpowers/specs/2026-12-25-sciqlop-conjunctions-same-cme-design.md`).
 Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "Conjunctions" in the root `README.md`.
 
 ## Still to check
@@ -9,6 +10,7 @@ Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "C
       and 2026-12-25. These three could not run on the released code:
       `test_the_wind_at_parker_is_measured_during_a_published_encounter`, `test_every_product_exists`,
       `test_real_products_have_the_components_expected_and_no_fill_value`.
+- [ ] *Find the same CMEs* with the real public catalogs of CoCat, signed in: only tried with the same files read from HELIO4CAST.
 - [ ] Have one or two colleagues try it, before any new feature.
 
 ## Improvements, in this order
@@ -17,6 +19,9 @@ Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "C
       "closest: 5.4 deg, the limit is at most 5 deg".
 - [ ] **How sure a magnetic connection is**: a range for the foot of the field lines, from the uncertainty of the wind speed,
       instead of one longitude.
+
+- [ ] **Surer links between CMEs**: about half of those made by arrival time are coincidences. Comparing the magnetic field at both
+      spacecraft, or the launch time from DONKI or HIGeoCAT, could tell them apart.
 
 ## Elsewhere
 

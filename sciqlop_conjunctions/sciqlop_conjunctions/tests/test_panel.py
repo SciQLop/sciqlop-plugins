@@ -12,7 +12,8 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QFormLayout, QGroupBox, QLineEdit, QProxyStyle, QStyle
 
 from sciqlop_conjunctions.api import ConjunctionsApi
-from sciqlop_conjunctions.conditions import BUILTIN, RADIAL_ALIGNMENT
+from sciqlop_conjunctions.builtin import BUILTIN
+from sciqlop_conjunctions.conditions import RADIAL_ALIGNMENT
 from sciqlop_conjunctions.model import Condition, ConjunctionError, InvalidSearch, Limit
 from sciqlop_conjunctions.orbits import CircularOrbit
 

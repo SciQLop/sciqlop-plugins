@@ -47,7 +47,7 @@ Dependencies: `speasy`
 
 ### Conjunctions
 
-Finds when spacecraft are radially aligned, see the same plasma, are magnetically connected or are close to each
+Finds when spacecraft are radially aligned, see the same plasma or the same CME, are magnetically connected or are close to each
 other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 
 **Without code**: open *Conjunctions* from the toolbar or the View menu.
@@ -72,6 +72,19 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 5. Untick the events you do not want, name the catalog and save it. *Tick only* keeps those of one partner, or those that hold with
    the measured wind.
 
+**The same CME at several spacecraft**: choose a reference and press *Find the same CMEs*. It uses your partners and dates, or, without
+partners, all the spacecraft that have a list of CMEs. Each event is a CME of the reference, with its own times and those at the partner.
+The column *Same CME* says how the two are linked:
+
+- *by hand (LineupCAT)*: its authors linked them, for Parker Solar Probe, Solar Orbiter, BepiColombo, Stereo-A and Wind, 2020 to 2024;
+- *possible: arrival time fits*: the CME arrives when one of 300 to 1000 km/s would, give or take 12 h. **About half of these are
+  coincidences** (measured from 2020 to 2024, with spacecraft up to 35 degrees apart), so check them: *Plot the data* helps.
+  *Tick only*, *Those linked by hand* leaves them out.
+
+The lists are HELIO4CAST's ICMECAT, one per spacecraft, and LineupCAT. They are public catalogs of CoCat: sign in from the Catalogs pane.
+Their authors ask to be contacted before you publish results made with them. In the condition *Sees the same CME*, you can choose a
+catalog of yours for any spacecraft, change the speeds and the largest angle, or add other conditions.
+
 *Recent searches* brings a search back, also after a restart. *Open a catalog* brings back a catalog that was saved here, by you or
 by a colleague: its events as they are now, the search, the curves and the map.
 
@@ -85,6 +98,7 @@ search = c.Search(name="JUICE alignments", reference="JUICE",
                   conditions=[c.radial_alignment(max=5)])             # several conditions must all hold
 result = c.find(search)
 result.save()          # a catalog named after the search
+c.same_cme(max=35, catalogs={"JUICE": "Catalogs (cocat-rs)//My catalogues//CMEs at JUICE"})   # a condition, with a list of yours
 c.values(search)       # the angles against time, to see why an event was found
 c.bodies()             # what can be searched, and when
 c.load("Catalogs (cocat-rs)//JUICE alignments")   # a saved catalog, with its search and its curves
