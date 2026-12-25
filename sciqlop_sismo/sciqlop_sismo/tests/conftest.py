@@ -23,8 +23,21 @@ os.environ.setdefault(
 import pytest
 
 
+_exit_status = 0
+
+
+def pytest_sessionfinish(session, exitstatus):
+    global _exit_status
+    _exit_status = int(exitstatus)
+
+
 def _force_exit():
-    os._exit(0)
+    """SciQLopPlots segfaults at interpreter shutdown (upstream issue). os._exit skips that, and
+    pytest-xvfb's atexit with it, so stop Xvfb here and keep pytest's exit status."""
+    xvfb = sys.modules.get("pytest_xvfb")
+    if xvfb is not None:
+        xvfb.shutdown_xvfb()
+    os._exit(_exit_status)
 
 
 atexit.register(_force_exit)
