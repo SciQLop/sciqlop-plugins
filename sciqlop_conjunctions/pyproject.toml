@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sciqlop-conjunctions"
-version = "0.1.1"
+version = "0.1.2"
 description = "Find when spacecraft are aligned, see the same plasma or are magnetically connected, and save it as a catalog"
 requires-python = ">=3.10"
 dependencies = [

@@ -1,6 +1,6 @@
 # Conjunctions plugin: what is left
 
-State on 2026-12-25: 0.1.1 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included).
+State on 2026-12-25: 0.1.2 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included).
 Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "Conjunctions" in the root `README.md`.
 
 ## Still to check
