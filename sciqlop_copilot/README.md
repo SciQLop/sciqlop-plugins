@@ -24,7 +24,7 @@ time range, and plotting MAG/SWA products):
 - An active **GitHub Copilot** subscription (Individual or Business — the
   plugin reads the per-account API shard from the token response, so both
   work).
-- SciQLop ≥ 0.12.0.
+- SciQLop ≥ 0.13.0.
 
 ## Install
 
