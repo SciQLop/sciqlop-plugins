@@ -359,6 +359,25 @@ def test_stream_callback_drops_files_off_frequency_signature(
     assert out.values.shape[1] == 4  # only the matching-grid file survives
 
 
+def test_a_stream_whose_station_changed_its_frequencies_is_still_plotted(
+        monkeypatch, tmp_path, speasy_variable_factory):
+    """The remembered frequencies come from the files plotted before, maybe of another year."""
+    from sciqlop_radio import continuous as C
+    from sciqlop_radio.plot import frequency_signature
+    before = speasy_variable_factory("2011-06-07T00:00:00", 3, 4)
+    files = {"a": speasy_variable_factory("2024-01-01T00:00:00", 3, 5),
+             "b": speasy_variable_factory("2024-01-01T00:01:00", 3, 6),
+             "c": speasy_variable_factory("2024-01-01T00:02:00", 3, 5)}
+    monkeypatch.setattr(C, "_fido_search", lambda *a: [
+        {"Observatory": "BIR", "ID": "01", "url": f"http://a/{name}"} for name in files])
+    monkeypatch.setattr(C, "_fetch_paths", lambda rows, cache: [tmp_path / name for name in files])
+    src = _ecallisto_source(freq_signature=frequency_signature(before))
+
+    out = C._build_callback(src, tmp_path, lambda p: files[p.name])(0.0, 100.0)
+
+    assert out.values.shape == (6, 5)
+
+
 def test_stream_callback_has_no_file_cap(monkeypatch, tmp_path, speasy_variable_factory):
     from sciqlop_radio import continuous as C
     v = speasy_variable_factory("2024-01-01T00:00:00", 2, 3)
@@ -598,6 +617,7 @@ def test_restored_stream_callback_filters_by_the_saved_frequency_signature(
     from sciqlop_radio.plot import frequency_signature
 
     v_good = speasy_variable_factory("2024-01-01T00:00:00", 3, 4)
+    v_other = speasy_variable_factory("2024-01-01T00:01:00", 3, 5)
     sig = frequency_signature(v_good)
     identity = StreamIdentity(source_key="ecallisto", instrument="eCALLISTO",
                               path_name="e-CALLISTO", station="BIR", channel="59")
@@ -609,13 +629,14 @@ def test_restored_stream_callback_filters_by_the_saved_frequency_signature(
         captured_cb[path] = cb
         return object()
 
-    register_continuous_products(tmp_path, lambda p: v_good,
+    register_continuous_products(tmp_path, lambda p: v_good if p.name == "g" else v_other,
                                  vp_factory=_vp_factory, out_of_process=False)
 
     from sciqlop_radio import continuous as C
-    rows = [{"Observatory": "BIR", "ID": "59", "url": "http://a/g.fit.gz"}]
+    names = ["g", "x", "y"]  # the saved frequencies win over the most common ones
+    rows = [{"Observatory": "BIR", "ID": "59", "url": f"http://a/{name}"} for name in names]
     monkeypatch.setattr(C, "_fido_search", lambda *a: [dict(r) for r in rows])
-    monkeypatch.setattr(C, "_fetch_paths", lambda rws, cd: [tmp_path / "g.fit.gz"])
+    monkeypatch.setattr(C, "_fetch_paths", lambda rws, cd: [tmp_path / name for name in names])
 
     out = captured_cb["radio/e-CALLISTO/BIR/59"](0.0, 100.0)
     assert out is not None

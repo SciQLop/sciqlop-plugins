@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -386,6 +387,17 @@ def _all_failed(what: str, failures: list) -> str:
     return f"None of the {len(failures)} file(s) could be {what}; {name}: {error}"
 
 
+def _on_one_frequency_grid(variables: list, preferred: tuple) -> list:
+    """The variables that have the `preferred` frequencies, else the most common ones: a station
+    changes its frequencies over the years, and `preferred` comes from the files plotted before."""
+    signatures = [_frequency_signature_safe(v) for v in variables]
+    known = [s for s in signatures if s is not None]
+    if not known:
+        return []
+    kept = preferred if preferred in known else Counter(known).most_common(1)[0][0]
+    return [v for v, signature in zip(variables, signatures) if signature == kept]
+
+
 def _concat_spectrograms(variables: list):
     """Concatenate a list of 2-D SpeasyVariables along the time axis.
 
@@ -482,8 +494,7 @@ def _build_callback(
                 raise RuntimeError(_all_failed("read", unreadable))
 
             if source.freq_signature is not None:
-                variables = [v for v in variables
-                             if _frequency_signature_safe(v) == source.freq_signature]
+                variables = _on_one_frequency_grid(variables, source.freq_signature)
 
             out = _concat_spectrograms(variables)
             out = apply_background(out, mode=bg_mode, window_s=bg_window_s, q=bg_q)

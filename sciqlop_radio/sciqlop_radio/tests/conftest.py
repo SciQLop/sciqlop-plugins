@@ -136,6 +136,12 @@ def _isolate_sciqlop_config():
 
 
 @pytest.fixture(autouse=True)
+def _isolate_home(monkeypatch, tmp_path_factory):
+    """The downloads and the remembered streams are in ~/.cache/sciqlop_radio by default."""
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
+
+
+@pytest.fixture(autouse=True)
 def _isolate_speasy_cache():
     """Drop all Speasy cache entries before each test so the day-bucketed search
     cache (and parse cache) can't leak hits from one test into another."""
