@@ -176,7 +176,8 @@ class Condition:
     much from one to the next.
 
     ``with_wind(reference, partner, times, reference_speed, partner_speed)`` gives the number for the solar wind speeds
-    measured at each spacecraft, in km/s, for a condition that depends on the wind.
+    measured at each spacecraft, in km/s, for a condition that depends on the wind. It also gets the parameters if it has an
+    argument `params`.
 
     ``largest`` is the largest number possible, 180 for an angle. With only a lower limit, it tells how fine the variants
     must be.
@@ -192,7 +193,7 @@ class Condition:
     evaluate: Callable[[OrbitLike, OrbitLike, np.ndarray, BaseModel], Evaluation]
     params: type[BaseModel] = NoParams
     variants: Callable[[BaseModel, int], Sequence[BaseModel]] = lambda params, count: [params]
-    with_wind: Optional[Callable[[OrbitLike, OrbitLike, np.ndarray, float, float], np.ndarray]] = None
+    with_wind: Optional[Callable[..., np.ndarray]] = None
     largest: Optional[float] = None
     details: Mapping[str, str] = field(default_factory=dict)
     otherwise: str = ""
@@ -212,6 +213,10 @@ class Event:
 
 def seen_as_cme(event: Event) -> bool:
     return any(name.endswith("same_cme_link") for name in event.attributes)
+
+
+def seen_as_same_source(event: Event) -> bool:
+    return any(name.endswith("same_source_closest") for name in event.attributes)
 
 
 Curves = Mapping[str, Mapping[str, tuple[np.ndarray, np.ndarray]]]

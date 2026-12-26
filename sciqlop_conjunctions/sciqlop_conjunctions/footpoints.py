@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .model import Event, Search, SearchResult, seen_as_cme
+from .model import Event, Search, SearchResult, seen_as_cme, seen_as_same_source
 from .orbits import AU_KM
 from .places import MOST_WOUND, Place, earth, placed, wind
 
@@ -44,8 +44,8 @@ def foot(place: Place, speed: float) -> Foot:
 
 def _speeds(search: Search, event: Event, seen: list[Place]) -> dict[str, float]:
     """Of the wind the map is drawn with. But plasma that goes from the reference to a partner has the speed that takes it there.
-    A CME does not: it is not the wind these field lines are drawn in."""
-    here, *others = seen if not seen_as_cme(event) else seen[:1]
+    A CME does not: it is not the wind these field lines are drawn in. Nor do two winds from the same source: they are not the same plasma."""
+    here, *others = seen[:1] if seen_as_cme(event) or seen_as_same_source(event) else seen
     carried = {there.body: (there.distance - here.distance) * AU_KM / (there.when - here.when)
                for there in others if abs(there.when - here.when) > _SAME_TIME
                and (there.distance > here.distance) == (there.when > here.when)}

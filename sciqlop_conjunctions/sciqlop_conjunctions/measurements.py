@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from inspect import signature
 from typing import Any, Callable, Mapping, Optional
 
 import numpy as np
@@ -210,7 +211,8 @@ def _confirmed(search: Search, event: Event, conditions: Mapping[str, Condition]
             condition, limit = conditions[use.id], use.limit or conditions[use.id].default_limit
             if condition.with_wind is None:
                 continue
-            numbers = condition.with_wind(orbits(search.reference), orbits(partner), _event_times(event), *speeds)
+            wanted = {"params": condition.params.model_validate(use.params)} if "params" in signature(condition.with_wind).parameters else {}
+            numbers = condition.with_wind(orbits(search.reference), orbits(partner), _event_times(event), *speeds, **wanted)
             if np.isfinite(numbers).any():
                 best = numbers[limit.best(numbers)]
                 found |= {f"{prefix}{keys[use.id]}_with_measured_wind": float(best),

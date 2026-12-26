@@ -294,6 +294,15 @@ def _listed_attributes(check: _Check, outcome: _Outcome, span: Span) -> dict[str
     return {f"{check.key}_{name}": value for name, value in most.attributes.items()}
 
 
+def _partner_span(evaluation: _Outcome, times: np.ndarray, span: Span) -> tuple[float, float]:
+    """From when to when the partner sees the event. Not always in the order of the reference: it can pass over a source the other way."""
+    ends = evaluation.seen_at_partner(times, [span.start, span.stop])
+    if evaluation.listed is not None:
+        return float(ends[0]), float(ends[1])
+    inside = evaluation.partner_times[(times >= span.start) & (times <= span.stop)]
+    return float(np.nanmin([*ends, *inside])), float(np.nanmax([*ends, *inside]))
+
+
 def _partner_attributes(checks: list[_Check], evaluations: list[_Outcome], times: np.ndarray, span: Span
                         ) -> dict[str, Any]:
     attributes: dict[str, Any] = {}
@@ -303,7 +312,7 @@ def _partner_attributes(checks: list[_Check], evaluations: list[_Outcome], times
         attributes |= {f"{check.key}_closest": value, f"{check.key}_closest_time": _iso(when)}
         attributes |= _range_attributes(check, evaluation, times, span) | _listed_attributes(check, evaluation, span)
         if evaluation.partner_times is not None and np.isfinite(evaluation.partner_times).any():
-            start, stop = evaluation.seen_at_partner(times, [span.start, span.stop])
+            start, stop = _partner_span(evaluation, times, span)
             prefix = f"{check.key}_" if several_delays else ""
             attributes |= {f"{prefix}partner_start": _iso(start), f"{prefix}partner_stop": _iso(stop)}
     return attributes
