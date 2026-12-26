@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from importlib import import_module
 from pathlib import Path
 import logging
 import shutil
@@ -37,18 +38,19 @@ def rebuild_speasy_inventory():
 
 
 def republish_archive_tree():
-    # simplify: SciQLop <=0.13 copies Speasy's inventory into its product tree once, when
+    # simplify: SciQLop <=0.14 copies Speasy's inventory into its product tree once, when
     # speasy_provider loads, which is before this plugin adds its inventory. Rebuild the
-    # whole `archive` node by hand; drop this once SciQLop refreshes the tree itself.
+    # whole `archive` node by hand. SciQLop 0.15 follows Speasy's inventory by itself and has no
+    # `explore_nodes`: drop this once the plugin needs 0.15.
     import speasy as spz
     from SciQLopPlots import ProductsModel, ProductsModelNode
-    from SciQLop.plugins.speasy_provider.speasy_provider import explore_nodes, DATA_ARCHIVE_DESCRIPTIONS
-
-    if ProductsModel.node(["speasy"]) is None:
+    speasy_provider = import_module("SciQLop.plugins.speasy_provider.speasy_provider")
+    if not hasattr(speasy_provider, "explore_nodes") or ProductsModel.node(["speasy"]) is None:
         return
-    node = ProductsModelNode("archive", metadata={"description": DATA_ARCHIVE_DESCRIPTIONS["archive"]},
+    node = ProductsModelNode("archive",
+                             metadata={"description": speasy_provider.DATA_ARCHIVE_DESCRIPTIONS["archive"]},
                              icon="archive")
-    explore_nodes(spz.inventories.tree.archive, node, provider="Speasy")
+    speasy_provider.explore_nodes(spz.inventories.tree.archive, node, provider="Speasy")
     ProductsModel.instance().add_node(["speasy"], node)
 
 

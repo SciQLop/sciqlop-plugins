@@ -43,6 +43,19 @@ def test_archive_node_is_republished_after_inventory_update(monkeypatch, product
     assert products_model.explored[0][0] is archive_inventory
 
 
+def test_nothing_is_republished_when_sciqlop_follows_speasy_by_itself(monkeypatch, products_model, caplog):
+    """SciQLop 0.15 reads Speasy's inventory in place, and has no `explore_nodes` any more."""
+    updates = []
+    monkeypatch.setitem(sys.modules, "SciQLop.plugins.speasy_provider.speasy_provider", ModuleType("speasy_provider"))
+    monkeypatch.setitem(dataprovider.PROVIDERS, "archive",
+                        SimpleNamespace(update_inventory=lambda: updates.append(True)))
+
+    plugin.rebuild_speasy_inventory()
+
+    assert updates == [True] and products_model.added == []
+    assert "Failed to publish" not in caplog.text
+
+
 def test_disabled_archive_provider_is_reported(monkeypatch, products_model, caplog):
     monkeypatch.delitem(dataprovider.PROVIDERS, "archive", raising=False)
 
