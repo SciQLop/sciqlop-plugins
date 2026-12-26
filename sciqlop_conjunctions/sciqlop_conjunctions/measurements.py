@@ -138,8 +138,9 @@ def _stop_if(cancel: Cancel) -> None:
         raise Cancelled("the search was cancelled")
 
 
-def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed, cancel: Cancel
-              ) -> tuple[dict[str, Optional[Samples]], list[str]]:
+def _download(intervals: Mapping[str, list[Interval]], fetch: Callable[[str, float, float], Any], cancel: Cancel,
+              what: str = "solar wind speed") -> tuple[dict[str, Any], list[str]]:
+    """What `fetch` gives for each body over all its intervals, and what could not be had."""
     samples, warnings, problems = {}, [], {}
     for body, its in intervals.items():
         if body not in SPEED_PRODUCTS:
@@ -150,7 +151,7 @@ def _download(intervals: Mapping[str, list[Interval]], fetch: FetchSpeed, cancel
             samples[body] = fetch(body, min(a for a, _ in its) - _HOUR, max(b for _, b in its) + _HOUR)
         except Exception as e:
             problems.setdefault(why(e), []).append(body)
-    return samples, warnings + [f"Could not get the solar wind speed measured at {', '.join(bodies)}: {problem}"
+    return samples, warnings + [f"Could not get the {what} measured at {', '.join(bodies)}: {problem}"
                                 for problem, bodies in problems.items()]
 
 

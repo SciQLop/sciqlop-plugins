@@ -23,6 +23,7 @@ _OTHER_NAMES = {"earth": "wind", "vex": "venus", "venusexpress": "venus", "psp":
                 "sta": "stereoa", "stb": "stereob"}
 _SAME_CME = 12 * _HOUR  # two authors rarely see the same CME start at the same time, and two CMEs are rarely that close
 _QUIET = 60 * 86400.0  # s: so long without a CME can happen in a list that goes on
+_BEFORE, _AFTER = 24 * _HOUR, 15 * _HOUR  # the wind is disturbed there too
 _LONGEST_WAY = 40 * 86400.0  # s: more than a CME takes between two spacecraft
 _TOO_FAST = 3000.0  # km/s: seen almost at once by both, a CME is wide, it did not go from one to the other
 _SHORT_WAY = 0.05  # au: closer, the spacecraft say nothing of the speed
@@ -131,6 +132,25 @@ def covered(bodies: list[str], params: SameCmeParams) -> dict[str, tuple[datetim
             continue
         found[body] = from_epoch(cmes[0].start), from_epoch(max(c.stop for c in cmes))
     return found
+
+
+def usual_cmes(body: str) -> Optional[list[Cme]]:
+    """Those of the usual list of a spacecraft, for who can do without them."""
+    try:
+        return _list_of(body, SameCmeParams())[1]
+    except NoList:
+        return None
+    except Exception:
+        log.warning("could not read the list of the CMEs of %s", body, exc_info=True)
+        return None
+
+
+def in_a_cme(cmes: Optional[list[Cme]], times: np.ndarray) -> Optional[np.ndarray]:
+    """Whether each time is in a CME or close to one: from 24 hours before to 15 hours after, as in
+    https://doi.org/10.3847/1538-4357/ae80a4. None without a list that covers them."""
+    if cmes is None or times.min() < cmes[0].start - _QUIET or times.max() > max(c.stop for c in cmes) + _QUIET:
+        return None
+    return np.any([(times >= c.start - _BEFORE) & (times <= c.stop + _AFTER) for c in cmes], axis=0)
 
 
 def _lineups() -> dict[str, list[tuple[float, str]]]:

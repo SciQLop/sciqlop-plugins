@@ -1,7 +1,23 @@
-# Conjunction finder: wind from the same source on the Sun (proposal, not built)
+# Conjunction finder: wind from the same source on the Sun (built on 2026-12-26)
 
 Asked by Vincent Génot: can the plugin find the conjunctions of Parker and Solar Orbiter of Dakeyo et al. 2026
 (https://doi.org/10.3847/1538-4357/ae80a4, free at https://arxiv.org/abs/2605.01511), whose list is not published?
+
+## Decided with Vincent on 2026-12-26
+
+- Built: the condition (5 deg and 2 days by default, both adjustable) and the checks on the measured wind (polarity, mass flux,
+  acceleration, CMEs left out). A check gives a column, it never removes an event. No limit on the distance.
+- Set aside, not to spread too thin: the PFSS model (the Connect Tool of IRAP) and Tsyganenko 96 (the CST of 3DView).
+
+## Measured with what is built
+
+From 2020-09-20 to 2024-10-10, Parker below 0.25 au, 400 km/s: 16 events, 591 h, with the 14 dates of their Table 1.
+The checks were tried without the lists of CMEs. The two events they do not list have 0 of 20 h (2021-01-22) and 1 of 23 h (2021-04-28)
+alike. 13 of the 14 others have some hours alike, all but 2022-09-06 (0 of 18 h, they have 6 h). The hours still differ from theirs: 19 h
+for 0.5 h on 2021-08-11, 6 h for 68.5 h on 2023-06-21.
+
+Density at Parker: the hourly data agree with the plasma noise that the paper uses (median ratio 0.99). SPAN-i agrees below 0.15 au only
+(1.1 to 0.93, then 0.6), so it fills the gaps of the density up to there, and those of the speed up to 0.25 au.
 
 ## What the paper does
 
@@ -35,7 +51,7 @@ radii, at most 5 deg apart, departures at most 2 days apart. Compared with the 1
 - Four more dates of the table have no data below 0.25 au. The last one, 2021-04-29, is found here and not by them.
 - Their 548 slots cannot be checked one by one without the list. Asking the authors for it is the best next test.
 
-## Proposal
+## Proposal, as sent to Vincent
 
 1. **A condition "Wind from the same source"**, steps 1 and 2 without a field model. It fits the present conditions: for each time of the
    reference, the partner's time with the closest foot, among those whose wind left within 2 days. Parameters: the two speeds, the days.

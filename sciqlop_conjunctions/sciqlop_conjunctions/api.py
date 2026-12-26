@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Callable, Mapping, Optional, Sequence
 
 import numpy as np
 
-from . import catalog, cme, engine, measurements
+from . import catalog, cme, engine, measurements, wind_checks
 from .footpoints import with_feet
 from .model import (Cancelled, Condition, ConditionUse, ConjunctionError, Evaluation, InvalidSearch, Limit, OrbitLike,
                     Search, SearchResult, from_epoch)
@@ -187,11 +187,12 @@ class ConjunctionsApi:
                            cancel: Callable[[], bool] = lambda: False) -> SearchResult:
         """The same events, with the median solar wind speed really measured at each spacecraft, which fraction of
         the event was measured, and whether the conditions still hold with these speeds. Hourly data from CDAWeb,
-        or SPAN-i at Parker Solar Probe when there is none.
+        or SPAN-i at Parker Solar Probe when there is none. For winds from the same source, also how many hours they look alike.
         Blocks, like find."""
         source = _mock_source(orbits) if orbits is not None else ThreeDViewOrbits()
-        measured = measurements.with_measured_wind(result, conditions=self._by_id(),
-                                                   orbits=_cancellable(source, cancel), cancel=cancel)
+        known, orbit = self._by_id(), _cancellable(source, cancel)
+        measured = measurements.with_measured_wind(result, conditions=known, orbits=orbit, cancel=cancel)
+        measured = wind_checks.with_checks(measured, known, orbit, cancel=cancel)
         for warning in measured.warnings[len(result.warnings):]:
             log.warning(warning)
         return with_feet(measured)

@@ -16,6 +16,7 @@ from .engine import attribute_keys, partner_interval, partner_prefix
 from .footpoints import Foot
 from .model import Condition, Event, Limit, Search, SearchResult, from_epoch, seen_as_cme
 from .places import Place, best_time
+from .same_source import SAME_SOURCE
 
 Conditions = Mapping[str, Condition]
 
@@ -181,6 +182,20 @@ def _measured_columns(result: SearchResult) -> list[Column]:
                    cell=lambda search, e: _measured_cell(e, ["reference", *(f"{partner_prefix(search, p)}partner" for p in e.partners)]))]
 
 
+def _alike_columns(result: SearchResult, conditions: Conditions) -> list[Column]:
+    name = f"{attribute_keys(result.search, conditions).get(SAME_SOURCE.id)}_hours_passed"
+    if not any(attribute.endswith(name) for event in result.events for attribute in event.attributes):
+        return []
+
+    def cell(search: Search, event: Event) -> Cell:
+        starts = [partner_prefix(search, p) + name for p in event.partners]
+        hours = [(event.attributes.get(start, 0), event.attributes.get(start.replace("_passed", "_failed"), 0)) for start in starts]
+        return Cell(" / ".join(f"{passed} of {passed + failed} h" if passed + failed else "not known" for passed, failed in hours),
+                    hours[0][0] if sum(hours[0]) else -1)
+    return [Column("Winds alike", cell=cell, explained="Hours when the measured polarity, mass flux and acceleration fit a common source, "
+                                                       "of the hours when enough was measured")]
+
+
 def _distance_columns(result: SearchResult) -> list[Column]:
     def distances(search: Search, event: Event) -> list[float]:
         starts = ["reference", *(f"{partner_prefix(search, p)}partner" for p in event.partners)]
@@ -195,7 +210,8 @@ def _distance_columns(result: SearchResult) -> list[Column]:
 
 def columns(result: SearchResult, conditions: Conditions) -> list[Column]:
     return [Column("Start (UTC)"), Column("Stop (UTC)"), Column("Duration"), Column("Partner"),
-            *_distance_columns(result), *_condition_columns(result, conditions), *_measured_columns(result), Column("Notes")]
+            *_distance_columns(result), *_condition_columns(result, conditions), *_measured_columns(result),
+            *_alike_columns(result, conditions), Column("Notes")]
 
 
 def _value_cell(search: Search, event: Event, attributes: tuple[str, ...]) -> Cell:
@@ -221,9 +237,21 @@ def _all_hold(end: str) -> Callable[[Event], bool]:
     return lambda event: bool(_values(event, end)) and all(_values(event, end))
 
 
+def _likeness(event: Event) -> str:
+    """How two winds from the same source compare where they were measured."""
+    if not _values(event, "_hours_passed") or not sum(_values(event, "_hours_passed") + _values(event, "_hours_failed")):
+        return ""
+    said = [("same polarity {} of the time", "_same_polarity_fraction", lambda v: f"{v:.0%}"),
+            ("mass flux ratio {}", "_mass_flux_ratio", number), ("speed gain of {} km/s for ten times the distance", "_speed_gain_km_s", number),
+            ("{} of the time in a CME", "_cme_fraction", lambda v: f"{v:.0%}")]
+    known = [text.format(" and ".join(map(shown, _values(event, end)))) for text, end, shown in said if _values(event, end)]
+    return f" Measured winds: {', '.join([*known, *([] if _values(event, '_cme_fraction') else ['CMEs not checked'])])}."
+
+
 _PICKS: list[tuple[str, Callable[[Event], bool]]] = [
     ("Those linked by hand", lambda event: bool(_values(event, "_link")) and set(_values(event, "_link")) == {BY_HAND}),
     ("Those that hold with the measured wind", _all_hold("_measured_wind_agrees")),
+    ("Those with winds alike at times", lambda event: any(_values(event, "_hours_passed"))),
     ("Those that hold for any speed of the range", _all_hold("_whole_range")),
     ("Those that are not cut", lambda event: not event.attributes["truncated"]),
     ("Those that are not a prediction", lambda event: not event.attributes["predicted"])]
@@ -241,7 +269,7 @@ def about(event: Event) -> str:
     """When it holds best, then its notes."""
     best, notes = from_epoch(best_time(event)), "; ".join(_notes(event))
     what = "The CME arrives" if seen_as_cme(event) and best == event.start else "Best match"
-    return f"{what} on {best:%Y-%m-%d} at {best:%H:%M} UTC." + (f" {notes[0].upper()}{notes[1:]}." if notes else "")
+    return f"{what} on {best:%Y-%m-%d} at {best:%H:%M} UTC." + (f" {notes[0].upper()}{notes[1:]}." if notes else "") + _likeness(event)
 
 
 def _separation(here: Place, there: Place) -> str:

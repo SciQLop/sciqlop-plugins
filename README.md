@@ -47,8 +47,8 @@ Dependencies: `speasy`
 
 ### Conjunctions
 
-Finds when spacecraft are radially aligned, see the same plasma or the same CME, are magnetically connected or are close to each
-other, and saves the intervals as a catalog. Needs SciQLop 0.15.
+Finds when spacecraft are radially aligned, see the same plasma, wind from the same source or the same CME, are magnetically
+connected or are close to each other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 
 **Without code**: open *Conjunctions* from the toolbar or the View menu.
 
@@ -89,6 +89,14 @@ Their authors ask to be contacted before you publish results made with them.
 CME. If it mixes spacecraft, each event must name its own in an attribute `spacecraft`, and only those of the reference are used. A link
 of LineupCAT goes to the CME of your list that starts the closest to it, at most 12 h away. In the condition *Sees the same CME*, you can
 also choose a catalog for each partner, change the speeds and the largest angle, or add other conditions.
+
+**Wind from the same source**: this condition finds when two spacecraft see winds that left the same place on the Sun, at most 2 days apart,
+as [Dakeyo et al. (2026)](https://doi.org/10.3847/1538-4357/ae80a4) did for Parker and Solar Orbiter. It is not the same plasma. It only uses
+the orbits and a constant wind speed, without a model of the corona. It finds the 14 dates they list below 0.25 au, but **not the same hours**.
+With the measured wind, the column *Winds alike* counts the hours when the two winds have the same polarity, a mass flux within a factor 2 and
+a plausible acceleration. No event is removed: *Tick*, *Those with winds alike at times* leaves out those with none. The acceleration is not tested when one is less
+than twice as far from the Sun as the other. Hours close to a CME do not count as alike if the lists of HELIO4CAST are there, otherwise the text says
+*CMEs not checked*.
 
 *Recent searches* brings a search back, also after a restart. *Open a catalog* brings back a catalog that was saved here, by you or
 by a colleague: its events as they are now, the search, the curves and the map.
@@ -142,7 +150,7 @@ Limits to know:
   Parker Solar Probe often has no hourly speed near perihelion: its SPAN-i instrument is used for these events, and the table says so.
 - The foot of a field line assumes that the wind kept the same speed since the Sun, so expect an error of about 10 degrees. The
   speed is the measured one if you asked for it, or else the one of the search, or 400 km/s. For the same plasma, it is the speed
-  that goes from one spacecraft to the other. Catalogs have it all: `reference_footpoint_carrington_longitude_deg` and so on.
+  that goes from one spacecraft to the other. For winds from the same source, it is always the one of the search. Catalogs have it all: `reference_footpoint_carrington_longitude_deg` and so on.
 
 Dependencies: `speasy`
 

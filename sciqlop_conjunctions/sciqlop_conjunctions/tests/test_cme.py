@@ -362,3 +362,21 @@ def test_a_reference_list_of_instants_is_refused(c):
     shocks = save("In memory//shocks", (100, 100), (200, 200))
     with pytest.raises(ConjunctionError, match="start and the stop"):
         find(c, conditions=[c.same_cme(catalogs={"Solar Orbiter": shocks})])
+
+
+def test_the_times_in_a_cme_are_known_from_the_usual_lists(c):
+    from sciqlop_conjunctions.cme import in_a_cme, usual_cmes
+    save("Solar Orbiter", (100, 117), (400, 420))
+    hours = np.array([at(h).timestamp() for h in (70, 77, 110, 131, 133, 300)])
+    assert in_a_cme(usual_cmes("Solar Orbiter"), hours).tolist() == [False, True, True, True, False, False]
+    assert usual_cmes("JUICE") is None and in_a_cme(None, hours) is None
+    assert in_a_cme(usual_cmes("Solar Orbiter"), np.array([at(5000).timestamp()])) is None  # after the end of the list
+
+
+def test_lists_that_cannot_be_read_are_only_missing(monkeypatch):
+    from sciqlop_conjunctions import catalog
+
+    def broken():
+        raise RuntimeError("must run on the main thread")
+    monkeypatch.setattr(catalog, "paths", broken)
+    assert cme.usual_cmes("Solar Orbiter") is None

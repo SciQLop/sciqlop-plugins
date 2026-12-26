@@ -2,6 +2,7 @@
 
 State on 2026-12-26: 0.1.2 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included). Not released yet: the same CME at
 several spacecraft (`cme.py`, design in `docs/superpowers/specs/2026-12-25-sciqlop-conjunctions-same-cme-design.md`), a lighter panel, and
+wind from the same source on the Sun (`same_source.py`, and `wind_checks.py` for the measured wind), and
 a fix: a spacecraft whose orbit is missing for a part of the period (Europa Clipper after 2030) was left out of the whole search.
 Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "Conjunctions" in the root `README.md`.
 
@@ -23,9 +24,15 @@ Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "C
 
 - [ ] **Surer links between CMEs**: about half of those made by arrival time are coincidences. Comparing the magnetic field at both
       spacecraft, or the launch time from DONKI or HIGeoCAT, could tell them apart.
-- [ ] **Wind from the same source on the Sun**, asked by Vincent (Dakeyo et al. 2026): proposal and first measurements in
-      `docs/superpowers/specs/2026-12-25-sciqlop-conjunctions-same-source-design.md`. Ask the authors for their list.
-- [ ] **Magnetic connections in the magnetosphere** (Tsyganenko 96), asked by Vincent: same document, last part.
+- [ ] **Wind from the same source**: ask the authors of Dakeyo et al. 2026 for their 548 slots, to compare them one by one. Results so
+      far in `docs/superpowers/specs/2026-12-25-sciqlop-conjunctions-same-source-design.md`.
+- [ ] **SPAN-i when a few hours only are measured**: the speed of an event comes from the hourly data as soon as one hour is known
+      (1 % of 2021-08-10 to 15), SPAN-i is only used when there is none. The hours of *Winds alike* do use both.
+
+## Set aside on 2026-12-26, with Vincent, not to spread too thin
+
+- A model of the corona (PFSS): https://connect-tool.irap.omp.eu/ does it.
+- Magnetic connections in the magnetosphere (Tsyganenko 96): the CST of 3DView does it.
 
 ## Elsewhere
 

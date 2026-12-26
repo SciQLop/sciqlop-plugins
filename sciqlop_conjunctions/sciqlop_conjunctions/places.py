@@ -11,7 +11,7 @@ import numpy as np
 from .conditions import FRAME, SOLAR_ROTATION
 from .engine import Orbits, partner_prefix
 from .measurements import measured_speeds
-from .model import Event, OrbitError, Search, SearchResult
+from .model import Event, OrbitError, Search, SearchResult, seen_as_same_source
 from .orbits import AU_KM
 
 _DAY = 86400.0
@@ -125,10 +125,11 @@ def _searched_wind(event: Event) -> tuple[float, str]:
 
 
 def wind(search: Search, event: Event) -> Wind:
-    """At each spacecraft: measured there or at the other one, as for the angles of the table, or else what was searched."""
+    """At each spacecraft: measured there or at the other one, as for the angles of the table, or else what was searched.
+    Always what was searched for winds from the same source: it says when each spacecraft was looked at."""
     speed, source = _searched_wind(event)
     speeds = dict.fromkeys((*event.partners, search.reference), speed)
-    for partner in event.partners:
+    for partner in () if seen_as_same_source(event) else event.partners:
         measured = measured_speeds(event.attributes, partner_prefix(search, partner))
         if measured:
             speeds |= {search.reference: measured[0], partner: measured[1]}

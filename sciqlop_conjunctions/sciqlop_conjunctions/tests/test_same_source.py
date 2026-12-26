@@ -1,5 +1,6 @@
 """Wind that left the same place on the Sun, seen by two spacecraft: https://doi.org/10.3847/1538-4357/ae80a4"""
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -104,3 +105,11 @@ def test_a_range_of_speeds_keeps_the_days():
 
 def test_it_is_offered_with_the_limits_agreed_with_astronomers():
     assert SAME_SOURCE in BUILTIN and SAME_SOURCE.default_limit == Limit(max=5) and SourceParams().days == 2
+
+
+def test_the_feet_stay_together_once_the_wind_is_measured(result):
+    """The partner was looked at when the wind searched left the same place: the measured one left from elsewhere."""
+    measured = {"reference_measured_wind_speed": 290.0, "partner_measured_wind_speed": 278.0}
+    event = replace(result.events[0], attributes=result.events[0].attributes | measured)
+    here, there = feet(result.search, event).values()
+    assert abs((here.longitude - there.longitude + 180) % 360 - 180) < 5.1 and here.speed == 400
