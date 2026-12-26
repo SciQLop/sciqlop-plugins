@@ -11,11 +11,11 @@ def _day_fits(day_offset_seconds=0.0):
         time=np.array([1736300000.0, 1736300060.0]) + day_offset_seconds,
         n_tot=np.array([45.0, 46.0]),
         T_c=np.array([280.0, 281.0]),
-        T_eff=np.array([300.0, 301.0]),
+        T_hot=np.array([300.0, 301.0]),
         model=np.array(["max_kap", "max_kap"]),
         chi2=np.array([0.001, 0.002]),
         candidates=[[], []],
-        errors={"n_tot": np.array([0.1, 0.1]), "T_c": np.array([0.2, np.inf]), "T_eff": np.array([0.3, 0.3])},
+        errors={"n_tot": np.array([0.1, 0.1]), "T_c": np.array([0.2, np.inf]), "T_hot": np.array([0.3, 0.3])},
     )
 
 
@@ -24,11 +24,11 @@ def _day_fits_three_points():
         time=np.array([1736300000.0, 1736300060.0, 1736300120.0]),
         n_tot=np.array([45.0, 46.0, 47.0]),
         T_c=np.array([280.0, 281.0, 282.0]),
-        T_eff=np.array([300.0, 301.0, 302.0]),
+        T_hot=np.array([300.0, 301.0, 302.0]),
         model=np.array(["max_kap", "max_kap", "max_kap"]),
         chi2=np.array([0.001, 0.002, 0.003]),
         candidates=[[], [], []],
-        errors={name: np.full(3, 0.1) for name in ("n_tot", "T_c", "T_eff")},
+        errors={name: np.full(3, 0.1) for name in ("n_tot", "T_c", "T_hot")},
     )
 
 
@@ -42,7 +42,7 @@ def test_register_moments_vps_creates_every_moment_with_and_without_errors():
     by_path = {call.kwargs["path"]: call.kwargs for call in mock_create.call_args_list}
     assert "msa/moments_fit/h_plus/density" in by_path
     assert "msa/moments_fit/alphas/T_c" in by_path
-    assert "msa/moments_fit/heavies/T_eff" in by_path
+    assert "msa/moments_fit/heavies/T_hot" in by_path
     assert "msa/moments_fit/total/density" in by_path
 
     def shown(path):
@@ -51,11 +51,11 @@ def test_register_moments_vps_creates_every_moment_with_and_without_errors():
 
     assert shown("msa/moments_fit/h_plus/density") == "H⁺ density"
     assert shown("msa/moments_fit/alphas/T_c") == "He²⁺ core temperature"
-    assert shown("msa/moments_fit/heavies/T_eff") == "Heavies effective temperature (approx.)"
+    assert shown("msa/moments_fit/heavies/T_hot") == "Heavies hot temperature (approx.)"
     assert shown("msa/moments_fit/total/density") == "All ions density (approx.)"
 
 
-def test_core_and_effective_temperature_have_their_own_axis_title():
+def test_core_and_hot_temperature_have_their_own_axis_title():
     from sciqlop_msa.moments_vp import FIELDS
 
     assert len({(axis_label, unit) for _, unit, axis_label, _ in FIELDS.values()}) == len(FIELDS)
@@ -130,12 +130,12 @@ def test_callback_fits_with_the_noise_floor_picked_in_its_knob():
     from sciqlop_msa import moments_vp
 
     callback = moments_vp._make_callback("h_plus", "density")
-    assert inspect.signature(callback, eval_str=True).parameters["floor"].default == "legacy"
+    assert inspect.signature(callback, eval_str=True).parameters["floor"].default == "30"
 
     with patch("sciqlop_msa.moments_vp.fit_day", return_value=_day_fits()) as fit_day:
-        callback(1736300000.0, 1736300060.0, floor="2")
+        callback(1736300000.0, 1736300060.0, floor="background")
 
-    assert fit_day.call_args.args[3] == "2"
+    assert fit_day.call_args.args[3] == "background"
 
 
 def test_a_moment_with_its_errors_is_the_value_then_its_bounds():

@@ -22,16 +22,24 @@ def test_a_species_shows_its_flux_above_its_moments():
 
     assert flux.color_range and flux.curves[0].path.endswith("diff_dir_en_flux_alphas")
     assert [c.path for c in density.curves] == ["msa/moments_fit/alphas/density"]
-    assert [c.label for c in temperatures.curves] == ["Core", "Effective"]
+    assert [c.label for c in temperatures.curves] == ["Core", "Hot"]
 
 
 def test_comparing_models_draws_every_model_in_each_moment_plot():
     flux, *moments = quicklooks.model_rows("h_plus")
 
     assert flux.color_range and len(moments) == 3
-    for row in moments:
+    for row in moments[:2]:
         assert [c.label for c in row.curves] == list(MODEL_CHOICES)
         assert [c.inputs["model"] for c in row.curves] == list(MODEL_CHOICES.values())
+
+
+def test_a_model_without_a_hot_population_is_not_in_the_hot_plot_and_the_others_keep_their_colour():
+    _, density, _, hot = quicklooks.model_rows("h_plus")
+    colors = {c.label: c.color for c in density.curves}
+
+    assert [c.inputs["model"] for c in hot.curves] == ["auto", "max_kap", "2max", "2max_kap"]
+    assert all(c.color == colors[c.label] for c in hot.curves) and len(set(colors.values())) == len(colors)
 
 
 def test_every_species_has_its_moments_and_its_comparison():
@@ -216,8 +224,10 @@ def test_a_model_has_the_same_colour_in_every_plot(plot_api):
     panel = quicklooks.create_quicklook("Compare fit models: H⁺")
     _receive(panel)
 
-    density, *temperatures = ([g.color for g in plot.graphs] for plot in panel.plots[1:])
-    assert len(set(density)) == len(MODEL_CHOICES) and temperatures == [density, density]
+    density, core, hot = ([g.color for g in plot.graphs] for plot in panel.plots[1:])
+    auto, _, _, *two_populations_or_more = density
+    assert len(set(density)) == len(MODEL_CHOICES) and core == density
+    assert hot == [auto, *two_populations_or_more]
 
 
 def test_a_style_changed_by_the_user_is_kept(plot_api, monkeypatch):

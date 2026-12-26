@@ -9,12 +9,14 @@ day-bucketed search cache).
 """
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from threading import Lock
 
 import numpy as np
 
+from .ion_fit import background_candidates
 from .moments_errors import MOMENTS, moment_errors
-from .moments_fit import (SPECIES_MASS_TABLE, accepted_fit, chi2_limit, fit_candidates,
-                          flux_to_phase_space_density, kinetic_energy_eV, noise_floor, poisson_sigma,
+from .moments_fit import (BACKGROUND, DEFAULT_FLOOR, SPECIES_MASS_TABLE, accepted_fit, chi2_limit, current_floor,
+                          fit_candidates, floor_flux, flux_to_phase_space_density, kinetic_energy_eV,
                           usable_points)
 from .moments_source import fetch_day
 
@@ -32,14 +34,14 @@ class DayFits:
     time: np.ndarray
     n_tot: np.ndarray
     T_c: np.ndarray
-    T_eff: np.ndarray
+    T_hot: np.ndarray
     model: np.ndarray
     chi2: np.ndarray
     candidates: list
     errors: dict
 
 
-def _fit_day_uncached(species: str, day: date, model: str = "auto", floor: str = "legacy") -> "DayFits | None":
+def _fit_day_uncached(species: str, day: date, model: str = "auto", floor: str = DEFAULT_FLOOR) -> "DayFits | None":
     spectra = fetch_day(species, day)
     if spectra is None:
         return None
@@ -48,7 +50,7 @@ def _fit_day_uncached(species: str, day: date, model: str = "auto", floor: str =
     n = len(spectra.time)
     n_tot = np.full(n, np.nan)
     T_c = np.full(n, np.nan)
-    T_eff = np.full(n, np.nan)
+    T_hot = np.full(n, np.nan)
     chosen_model = np.full(n, "", dtype="<U16")
     chi2 = np.full(n, np.nan)
     errors = {name: np.full(n, np.nan) for name in MOMENTS}
@@ -60,36 +62,40 @@ def _fit_day_uncached(species: str, day: date, model: str = "auto", floor: str =
             continue
         n_tot[i] = result.n_tot
         T_c[i] = result.T_c
-        T_eff[i] = result.T_eff
+        T_hot[i] = result.T_hot
         chosen_model[i] = result.model
         chi2[i] = result.chi2
         for name in MOMENTS:
             errors[name][i] = result.errors[name]
 
-    return DayFits(time=spectra.time, n_tot=n_tot, T_c=T_c, T_eff=T_eff, model=chosen_model, chi2=chi2,
+    return DayFits(time=spectra.time, n_tot=n_tot, T_c=T_c, T_hot=T_hot, model=chosen_model, chi2=chi2,
                    candidates=candidates, errors=errors)
 
 
 def record_candidates(energy: np.ndarray, flux_row: np.ndarray, A: float, q: int, model: str = "auto",
-                      floor: str = "legacy") -> list:
+                      floor: str = DEFAULT_FLOOR) -> list:
+    kinetic = kinetic_energy_eV(energy, q)
+    if floor == BACKGROUND:
+        return background_candidates(kinetic, flux_row, A, model)
     f_obs = flux_to_phase_space_density(energy, flux_row, A, q)
-    floor_flux, weighted = noise_floor(floor)
-    mask = usable_points(flux_row, f_obs, floor_flux)
+    mask = usable_points(flux_row, f_obs, floor_flux(floor))
     if mask.sum() < MIN_POINTS_TO_FIT:
         return []
-    sigma = poisson_sigma(flux_row) if weighted else None
-    kinetic = kinetic_energy_eV(energy, q)
-    return [replace(fit, errors=moment_errors(fit, kinetic[mask], f_obs[mask], flux_row[mask], A, weighted))
-            for fit in fit_candidates(kinetic, f_obs, mask, A, model, sigma)]
+    return [replace(fit, errors=moment_errors(fit, kinetic[mask], f_obs[mask], flux_row[mask], A))
+            for fit in fit_candidates(kinetic, f_obs, mask, A, model)]
 
 
 _cached_fit_day = None
+# The plots of a panel ask for the same day at the same time: the first one fits it, the others find it in
+# the cache. simplify: other days wait too, Python would not fit two at a time anyway.
+_one_fit_at_a_time = Lock()
 # Bump when DayFits changes shape: cached entries live 30 days and an old pickle
 # would come back without the new fields.
 # 3: alphas are fitted on kinetic energy (q*E), version 2 entries hold T/q, n/q^1.5.
 # 4: records are in time order with their exact time; no fit with as many parameters as points.
 # 5: errors of the moments.
-_FIT_CACHE_VERSION = 5
+# 6: core and hot temperatures, errors from the number of ions, floor of 30 counts, fitted background.
+_FIT_CACHE_VERSION = 6
 
 
 def _make_cached_fit_day():
@@ -102,8 +108,9 @@ def _make_cached_fit_day():
     return _cached
 
 
-def fit_day(species: str, day: date, model: str = "auto", floor: str = "legacy") -> "DayFits | None":
+def fit_day(species: str, day: date, model: str = "auto", floor: str = DEFAULT_FLOOR) -> "DayFits | None":
     global _cached_fit_day
-    if _cached_fit_day is None:
-        _cached_fit_day = _make_cached_fit_day()
-    return _cached_fit_day(species, day, model, floor, _FIT_CACHE_VERSION)
+    with _one_fit_at_a_time:
+        if _cached_fit_day is None:
+            _cached_fit_day = _make_cached_fit_day()
+        return _cached_fit_day(species, day, model, current_floor(floor), _FIT_CACHE_VERSION)

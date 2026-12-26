@@ -18,16 +18,18 @@ from scipy.special import gamma
 
 ELEMENTARY_CHARGE = 1.602176634e-19  # C
 ATOMIC_MASS_UNIT = 1.66053906660e-27  # kg
-NOISE_FLUX_THRESHOLD = 1e5  # cm^-2 s^-1 sr^-1 eV^-1
-# simplify: one count is worth ~1e3 of differential energy flux on every energy step
-# (median of L2pre flux / L1 corrected counts, H+ and alphas, 2024-09-04 and 2025-01-08,
-# 5-95% spread 9e2-1.2e3). Counts are derived from the flux with this constant; reading
-# the L1 counts themselves would be exact. The onboard square-root compression only leaves
-# 13 n^2 counts (13, 52, 117, 208...), so the weakest flux that exists is about 1.4e4.
-FLUX_PER_COUNT = 1.0e3
+# simplify: one ion is worth the same differential energy flux on every energy step, 1.36e4 (1.36e4 to
+# 1.49e4 over energies, H+ and alphas, three flybys). Reading the L1 counts instead would be exact.
+# MSA sends n, the square root of its number of ions rounded to an integer, and the ground software makes
+# 13 n^2 "counts" of it: 13 counts are 1 or 2 ions, 52 are 3 to 6. Seen in the data: over a steady signal
+# the share of energy steps with n = 0, 1, 2, 3 is the one of random ions, within 1 % on 2024-09-04.
+FLUX_PER_ION = 1.36e4
 # Real spectra fit to reduced chi2 ~ 0.002-0.09; pure-noise "fits" land at ~3.7-4.4.
 # Reject anything above this ceiling as an unconverged/noise fit rather than a real one.
 CHI2_MAX = 1.0
+# The same tolerance with a fitted background, whose misfit counts in units of ion_fit.MODEL_PRECISION:
+# points missed by a factor e on average.
+CHI2_MAX_BACKGROUND = 16.0
 
 # simplify: heavies/total mix species of different mass; there is no single correct
 # (A, q) for the m^2/(2(qE)^2) flux-to-phase-space-density conversion. Density values
@@ -47,11 +49,12 @@ SPECIES_LABELS = {"h_plus": "H⁺", "alphas": "He²⁺", "heavies": "Heavies", "
 class FitResult:
     n_tot: float
     T_c: float
-    T_eff: float
+    T_hot: float  # NaN with a single population
     model: str
     chi2: float
     params: dict
     errors: dict = field(default_factory=dict)  # see moments_errors
+    above_background: bool = True  # see ion_fit
 
     @property
     def parameter_count(self) -> int:
@@ -95,14 +98,8 @@ def kappa_distribution(E_eV: np.ndarray, n_cc: float, T_eV: float, kappa: float,
     return norm * (1.0 + v2 / (kappa * theta2)) ** -(kappa + 1)
 
 
-def _take(sigma, subset):
-    return None if sigma is None else sigma[subset]
-
-
-def _reduced_chi2(f_obs: np.ndarray, f_model: np.ndarray, n_params: int, sigma=None) -> float:
+def _reduced_chi2(f_obs: np.ndarray, f_model: np.ndarray, n_params: int) -> float:
     residual = _log_safe(f_obs) - _log_safe(np.maximum(f_model, 1e-300))
-    if sigma is not None:
-        residual = residual / sigma
     return float(np.sum(residual ** 2) / max(len(f_obs) - n_params, 1))
 
 
@@ -135,39 +132,35 @@ def _init_kappa_slope(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
     return float(np.clip(-slope - 1.0, 1.6, 10.0))
 
 
-def _single_population_fit(model: str, log_model, p0: list, bounds: tuple, params, Eg, fg, sg,
+def _single_population_fit(log_model, p0: list, bounds: tuple, params, Eg, fg,
                            f_model) -> "FitResult | None":
     try:
-        popt, _ = curve_fit(log_model, Eg, np.log(fg), p0=p0, bounds=bounds, sigma=sg, maxfev=10000)
+        popt, _ = curve_fit(log_model, Eg, np.log(fg), p0=p0, bounds=bounds, maxfev=10000)
     except (RuntimeError, ValueError):
         return None
     p = params(popt)
     if p is None:
         return None
-    return FitResult(n_tot=p["nc"], T_c=p["Tc"], T_eff=p["Tc"], model=model,
-                     chi2=_reduced_chi2(fg, f_model(Eg, p), len(p0), sg), params=p)
+    return fit_result(p, _reduced_chi2(fg, f_model(Eg, p), len(p0)))
 
 
-def fit_max(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray, A: float, sigma=None) -> "FitResult | None":
+def fit_max(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray, A: float) -> "FitResult | None":
     """Fit a single Maxwellian over every usable point."""
     Eg, fg = energy[mask], f_obs[mask]
-    sg = _take(sigma, mask)
     if len(Eg) < 3:
         return None
     n0, T0 = _init_maxwell_slope(energy, f_obs, mask, 0.0, np.inf, A)
     return _single_population_fit(
-        "max",
         lambda E, log_n, log_T: _log_safe(maxwellian(E, 10 ** log_n, 10 ** log_T, A)),
         [np.log10(n0), np.log10(min(T0, 3e4))], ([-3, 0], [4, 4.5]),
         lambda popt: dict(model="max", nc=10 ** popt[0], Tc=10 ** popt[1]),
-        Eg, fg, sg, lambda E, p: maxwellian(E, p["nc"], p["Tc"], A))
+        Eg, fg, lambda E, p: maxwellian(E, p["nc"], p["Tc"], A))
 
 
-def fit_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray, A: float, sigma=None) -> "FitResult | None":
+def fit_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray, A: float) -> "FitResult | None":
     """Fit a single kappa distribution over every usable point; a kappa railed at its
     upper bound is a Maxwellian, and is rejected like in the multi-population fits."""
     Eg, fg = energy[mask], f_obs[mask]
-    sg = _take(sigma, mask)
     if len(Eg) < 4:
         return None
     n0, T0 = _init_maxwell_slope(energy, f_obs, mask, 0.0, np.inf, A)
@@ -179,17 +172,15 @@ def fit_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray, A: float, s
         return dict(model="kap", nc=10 ** popt[0], Tc=10 ** popt[1], kappa=popt[2])
 
     return _single_population_fit(
-        "kap",
         lambda E, log_n, log_T, kappa: _log_safe(kappa_distribution(E, 10 ** log_n, 10 ** log_T, kappa, A)),
         [np.log10(n0), np.log10(min(T0, 3e4)), kap0], ([-3, 0, 1.55], [4, 4.5, 12]),
-        params, Eg, fg, sg, lambda E, p: kappa_distribution(E, p["nc"], p["Tc"], p["kappa"], A))
+        params, Eg, fg, lambda E, p: kappa_distribution(E, p["nc"], p["Tc"], p["kappa"], A))
 
 
 def fit_max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
-                A: float, sigma=None) -> "FitResult | None":
+                A: float) -> "FitResult | None":
     """Fit a Maxwellian core + Kappa suprathermal halo."""
     Eg, fg = energy[mask], f_obs[mask]
-    sg = _take(sigma, mask)
     nc0, Tc0 = _init_maxwell_slope(energy, f_obs, mask, 20, 700, A)
     kap0 = _init_kappa_slope(energy, f_obs, mask, 800, 30000)
     nh0, Th0 = 0.15 * nc0, 10 * Tc0
@@ -200,7 +191,7 @@ def fit_max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
     try:
         pm, _ = curve_fit(
             lambda E, log_n, log_T: _log_safe(maxwellian(E, 10 ** log_n, 10 ** log_T, A)),
-            Eg[mc], np.log(fg[mc]), sigma=_take(sg, mc),
+            Eg[mc], np.log(fg[mc]),
             p0=[np.log10(nc0), np.log10(Tc0)],
             bounds=([-3, 0], [4, 3]),
             maxfev=10000,
@@ -215,7 +206,7 @@ def fit_max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
         try:
             pk, _ = curve_fit(
                 lambda E, log_n, log_T, kappa: _log_safe(kappa_distribution(E, 10 ** log_n, 10 ** log_T, kappa, A)),
-                Eg[mk], np.log(residual[mk]), sigma=_take(sg, mk),
+                Eg[mk], np.log(residual[mk]),
                 p0=[np.log10(max(nh0, 0.001)), np.log10(max(Th0, 30)), kap0],
                 bounds=([-3, 1.5, 1.55], [4, 4.5, 12]),
                 maxfev=10000,
@@ -234,7 +225,7 @@ def fit_max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
 
     try:
         popt, _ = curve_fit(
-            joint_model, Eg, np.log(fg), sigma=sg,
+            joint_model, Eg, np.log(fg),
             p0=[np.log10(nc_seed), np.log10(Tc_seed), np.log10(nh_seed), np.log10(Th_seed), kap_seed],
             bounds=([-3, 0, -3, 1.5, 1.55], [4, 3, 4, 4.5, 12]),
             maxfev=40000,
@@ -248,21 +239,13 @@ def fit_max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
 
     f_model = maxwellian(Eg, nc_f, Tc_f, A) + kappa_distribution(Eg, nh_f, Th_f, kap_f, A)
     params = dict(model="max_kap", nc=nc_f, Tc=Tc_f, nh=nh_f, Th=Th_f, kappa=kap_f)
-    return FitResult(
-        n_tot=nc_f + nh_f,
-        T_c=Tc_f,
-        T_eff=effective_temperature(params),
-        model="max_kap",
-        chi2=_reduced_chi2(fg, f_model, 5, sg),
-        params=params,
-    )
+    return fit_result(params, _reduced_chi2(fg, f_model, 5))
 
 
 def fit_2max(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
-            A: float, sigma=None) -> "FitResult | None":
+            A: float) -> "FitResult | None":
     """Fit two independent Maxwellians (cold core + warm secondary population)."""
     Eg, fg = energy[mask], f_obs[mask]
-    sg = _take(sigma, mask)
     nc0, Tc0 = _init_maxwell_slope(energy, f_obs, mask, 10, 400, A)
     nh0, Th0 = _init_maxwell_slope(energy, f_obs, mask, 300, 8000, A)
 
@@ -272,7 +255,7 @@ def fit_2max(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
     try:
         pm, _ = curve_fit(
             lambda E, log_n, log_T: _log_safe(maxwellian(E, 10 ** log_n, 10 ** log_T, A)),
-            Eg[mc], np.log(fg[mc]), sigma=_take(sg, mc),
+            Eg[mc], np.log(fg[mc]),
             p0=[np.log10(nc0), np.log10(Tc0)],
             bounds=([-3, 0], [4, 3.5]),
             maxfev=10000,
@@ -288,7 +271,7 @@ def fit_2max(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
     try:
         ph, _ = curve_fit(
             lambda E, log_n, log_T: _log_safe(maxwellian(E, 10 ** log_n, 10 ** log_T, A)),
-            Eg[mh], np.log(residual[mh]), sigma=_take(sg, mh),
+            Eg[mh], np.log(residual[mh]),
             p0=[np.log10(max(nh0, 0.001)), np.log10(max(Th0, 30))],
             bounds=([-3, 1.5], [4, 4.5]),
             maxfev=10000,
@@ -305,7 +288,7 @@ def fit_2max(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
 
     try:
         popt, _ = curve_fit(
-            joint_model, Eg, np.log(fg), sigma=sg,
+            joint_model, Eg, np.log(fg),
             p0=[np.log10(nc_seed), np.log10(Tc_seed), np.log10(nh_seed), np.log10(Th_seed)],
             bounds=([-3, 0, -3, 1.5], [4, 3.5, 4, 4.5]),
             maxfev=40000,
@@ -319,21 +302,13 @@ def fit_2max(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
 
     f_model = maxwellian(Eg, nc_f, Tc_f, A) + maxwellian(Eg, nh_f, Th_f, A)
     params = dict(model="2max", nc=nc_f, Tc=Tc_f, nh=nh_f, Th=Th_f)
-    return FitResult(
-        n_tot=nc_f + nh_f,
-        T_c=Tc_f,
-        T_eff=effective_temperature(params),
-        model="2max",
-        chi2=_reduced_chi2(fg, f_model, 4, sg),
-        params=params,
-    )
+    return fit_result(params, _reduced_chi2(fg, f_model, 4))
 
 
 def fit_2max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
-                 A: float, sigma=None) -> "FitResult | None":
+                 A: float) -> "FitResult | None":
     """Fit cold core + warm secondary Maxwellian + Kappa suprathermal halo."""
     Eg, fg = energy[mask], f_obs[mask]
-    sg = _take(sigma, mask)
     nc0, Tc0 = _init_maxwell_slope(energy, f_obs, mask, 10, 200, A)
     nw0, Tw0 = _init_maxwell_slope(energy, f_obs, mask, 200, 1500, A)
     kap0 = _init_kappa_slope(energy, f_obs, mask, 1500, 30000)
@@ -344,7 +319,7 @@ def fit_2max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
     try:
         pm, _ = curve_fit(
             lambda E, log_n, log_T: _log_safe(maxwellian(E, 10 ** log_n, 10 ** log_T, A)),
-            Eg[mc], np.log(fg[mc]), sigma=_take(sg, mc),
+            Eg[mc], np.log(fg[mc]),
             p0=[np.log10(nc0), np.log10(Tc0)],
             bounds=([-3, 0.5], [4, 2.5]),
             maxfev=10000,
@@ -360,7 +335,7 @@ def fit_2max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
     try:
         pw, _ = curve_fit(
             lambda E, log_n, log_T: _log_safe(maxwellian(E, 10 ** log_n, 10 ** log_T, A)),
-            Eg[mw], np.log(residual1[mw]), sigma=_take(sg, mw),
+            Eg[mw], np.log(residual1[mw]),
             p0=[np.log10(max(nw0, 0.001)), np.log10(max(Tw0, 30))],
             bounds=([-3, 2], [4, 3.5]),
             maxfev=10000,
@@ -375,7 +350,7 @@ def fit_2max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
         try:
             pk, _ = curve_fit(
                 lambda E, log_n, log_T, kappa: _log_safe(kappa_distribution(E, 10 ** log_n, 10 ** log_T, kappa, A)),
-                Eg[mk], np.log(residual2[mk]), sigma=_take(sg, mk),
+                Eg[mk], np.log(residual2[mk]),
                 p0=[np.log10(0.1), np.log10(5000), kap0],
                 bounds=([-4, 3, 1.55], [3, 4.5, 12]),
                 maxfev=10000,
@@ -395,7 +370,7 @@ def fit_2max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
 
     try:
         popt, _ = curve_fit(
-            joint_model, Eg, np.log(fg), sigma=sg,
+            joint_model, Eg, np.log(fg),
             p0=[
                 np.log10(nc_seed), np.log10(Tc_seed),
                 np.log10(nw_seed), np.log10(Tw_seed),
@@ -420,60 +395,43 @@ def fit_2max_kap(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
         + kappa_distribution(Eg, nh_f, Th_f, kap_f, A)
     )
     params = dict(model="2max_kap", nc=nc_f, Tc=Tc_f, nw=nw_f, Tw=Tw_f, nh=nh_f, Th=Th_f, kappa=kap_f)
-    return FitResult(
-        n_tot=nc_f + nw_f + nh_f,
-        T_c=Tc_f,
-        T_eff=effective_temperature(params),
-        model="2max_kap",
-        chi2=_reduced_chi2(fg, f_model, 7, sg),
-        params=params,
-    )
+    return fit_result(params, _reduced_chi2(fg, f_model, 7))
 
 
-def usable_points(flux: np.ndarray, f_obs: np.ndarray, floor_flux: float = NOISE_FLUX_THRESHOLD) -> np.ndarray:
-    """Points a fit may use: above the noise floor, finite and positive."""
-    return (flux >= floor_flux) & np.isfinite(f_obs) & (f_obs > 0)
-
-
-def poisson_sigma(flux: np.ndarray) -> np.ndarray:
-    """Uncertainty of ln f: the relative error 1/sqrt(counts) of the counts behind the flux."""
-    with np.errstate(divide="ignore", invalid="ignore"):  # zero-count points are masked out anyway
-        return 1.0 / np.sqrt(flux / FLUX_PER_COUNT)
-
-
-# label -> key; "legacy" is the original fixed flux floor with an unweighted fit, a number
-# is a floor in counts with a Poisson-weighted fit. Panels saved before 0.8 may hold 2, 5 or
-# 10, which all keep every detected point, like 1.
+DEFAULT_FLOOR = "30"
+BACKGROUND = "background"
 FLOOR_CHOICES = {
-    "10⁵ flux, unweighted (original)": "legacy",
-    "Every detected point, weighted": "1",
+    "30 counts or more": DEFAULT_FLOOR,
+    "117 counts or more (original)": "legacy",
+    "None, a background is fitted": BACKGROUND,
 }
+_FLOOR_FLUX = {DEFAULT_FLOOR: 3e4, "legacy": 1e5, BACKGROUND: 0.0}  # cm^-2 s^-1 sr^-1 eV^-1
+_EVERY_POINT_BEFORE_0_9 = ("1", "2", "5", "10")
 
 
-# Real records (2024-09-04, 2025-01-08, floor 2 counts) fit at a median weighted chi2 of
-# 12-22 (90th percentile 21-230); fits to random counts with no plasma shape land at 97 and
-# above (1st percentile), median 178.
-CHI2_MAX_WEIGHTED = 50.0
+def current_floor(key: str) -> str:
+    """Panels saved by an older version may ask for one of its floors, which all kept every point."""
+    return BACKGROUND if key in _EVERY_POINT_BEFORE_0_9 else key
 
 
-def chi2_limit(floor_key: str) -> float:
-    """The weighted chi2 is in units of the Poisson errors (~1 for a good fit), on another
-    scale than the original unweighted log-space chi2."""
-    return CHI2_MAX if floor_key == "legacy" else CHI2_MAX_WEIGHTED
+def floor_flux(key: str) -> float:
+    return _FLOOR_FLUX[key]
 
 
-def noise_floor(key: str) -> tuple:
-    """(flux threshold, whether the fit is Poisson-weighted) for a FLOOR_CHOICES key."""
-    if key == "legacy":
-        return NOISE_FLUX_THRESHOLD, False
-    return int(key) * FLUX_PER_COUNT, True
+def chi2_limit(key: str) -> float:
+    return CHI2_MAX_BACKGROUND if key == BACKGROUND else CHI2_MAX
+
+
+def usable_points(flux: np.ndarray, f_obs: np.ndarray, floor: float = _FLOOR_FLUX[DEFAULT_FLOOR]) -> np.ndarray:
+    """Points a fit may use: above the noise floor, finite and positive."""
+    return (flux >= floor) & np.isfinite(f_obs) & (f_obs > 0)
 
 
 FIT_MODELS = {"max": fit_max, "kap": fit_kap, "max_kap": fit_max_kap, "2max": fit_2max,
               "2max_kap": fit_2max_kap}
-# "auto" picks among the multi-population models only, as it always has; a single
-# population is fitted only when asked for.
-AUTO_MODELS = ("max_kap", "2max", "2max_kap")
+# A core and a hotter population. A third one was the best in 84 of 551 fits of three flybys, and
+# leaving it out loses 6 of them.
+AUTO_MODELS = ("max_kap", "2max")
 MODEL_CHOICES = {
     "Auto (best χ²)": "auto",
     "Maxwellian": "max",
@@ -484,61 +442,71 @@ MODEL_CHOICES = {
 }
 
 
+_DENSITY_STUCK = 9.9e3  # the fits are bounded to 1e4 cm^-3
+
+
 def fit_candidates(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
-                   A: float, model: str = "auto", sigma=None) -> list:
+                   A: float, model: str = "auto") -> list:
     """Every candidate model that converged, best (lowest reduced chi-squared) first."""
     names = AUTO_MODELS if model == "auto" else (model,)
-    results = (FIT_MODELS[name](energy, f_obs, mask, A, sigma) for name in names)
+    results = (FIT_MODELS[name](energy, f_obs, mask, A) for name in names)
     points = int(mask.sum())
-    return sorted((r for r in results if r is not None and points > r.parameter_count), key=lambda r: r.chi2)
+    return sorted((r for r in results if r is not None and points > r.parameter_count
+                   and r.n_tot < _DENSITY_STUCK), key=lambda r: r.chi2)
 
 
 def best_fit(energy: np.ndarray, f_obs: np.ndarray, mask: np.ndarray,
-            A: float, sigma=None) -> "FitResult | None":
-    candidates = fit_candidates(energy, f_obs, mask, A, sigma=sigma)
+            A: float) -> "FitResult | None":
+    candidates = fit_candidates(energy, f_obs, mask, A)
     return candidates[0] if candidates else None
 
 
 def accepted_fit(candidates: list, chi2_max: float = CHI2_MAX) -> "FitResult | None":
-    if candidates and candidates[0].chi2 <= chi2_max:
-        return candidates[0]
-    return None
+    best = candidates[0] if candidates else None
+    return best if best and best.above_background and best.chi2 <= chi2_max else None
 
 
 POPULATIONS_OF = {
-    "max": {"core": ("maxwellian", "nc", "Tc")},
-    "kap": {"core": ("kappa", "nc", "Tc")},
-    "max_kap": {"core": ("maxwellian", "nc", "Tc"), "halo": ("kappa", "nh", "Th")},
-    "2max": {"core": ("maxwellian", "nc", "Tc"), "hot": ("maxwellian", "nh", "Th")},
-    "2max_kap": {"core": ("maxwellian", "nc", "Tc"), "warm": ("maxwellian", "nw", "Tw"),
-                 "halo": ("kappa", "nh", "Th")},
+    "max": (("maxwellian", "nc", "Tc"),),
+    "kap": (("kappa", "nc", "Tc"),),
+    "max_kap": (("maxwellian", "nc", "Tc"), ("kappa", "nh", "Th")),
+    "2max": (("maxwellian", "nc", "Tc"), ("maxwellian", "nh", "Th")),
+    "2max_kap": (("maxwellian", "nc", "Tc"), ("maxwellian", "nw", "Tw"), ("kappa", "nh", "Th")),
 }
+_NAMES = {1: ("core",), 2: ("core", "hot"), 3: ("core", "warm", "hot")}
+
+
+def populations(params: dict) -> list:
+    """(name, shape, density, temperature) of each population of a fit, the coldest first."""
+    found = sorted(((shape, params[n], params[T]) for shape, n, T in POPULATIONS_OF[params["model"]]),
+                   key=lambda population: population[2])
+    return [(name, *population) for name, population in zip(_NAMES[len(found)], found)]
+
+
+def temperatures(params: dict) -> tuple:
+    """Of the core, and of everything hotter (weighted by density), NaN with a single population."""
+    (_, _, _, core), *others = populations(params)
+    hot = sum(n * T for _, _, n, T in others) / sum(n for _, _, n, _ in others) if others else np.nan
+    return core, hot
+
+
+def density(params: dict) -> float:
+    return sum(n for _, _, n, _ in populations(params))
+
+
+def fit_result(params: dict, chi2: float) -> FitResult:
+    return FitResult(density(params), *temperatures(params), params["model"], chi2, params)
 
 
 def model_components(params: dict, E_eV: np.ndarray, A: float) -> dict:
-    """Phase-space density of each population of a fit, by population name."""
+    """Phase-space density of each population of a fit, and of its background if it has one, by name."""
 
-    def evaluate(shape, n_key, T_key):
+    def evaluate(shape, n, T):
         if shape == "kappa":
-            return kappa_distribution(E_eV, params[n_key], params[T_key], params["kappa"], A)
-        return maxwellian(E_eV, params[n_key], params[T_key], A)
+            return kappa_distribution(E_eV, n, T, params["kappa"], A)
+        return maxwellian(E_eV, n, T, A)
 
-    return {name: evaluate(*spec) for name, spec in POPULATIONS_OF[params["model"]].items()}
-
-
-def effective_temperature(params: dict) -> float:
-    """Density-weighted effective temperature across all populations in a fit."""
-    model = params["model"]
-    if model in ("max", "kap"):
-        return params["Tc"]
-    if model in ("max_kap", "2max"):
-        return (params["nc"] * params["Tc"] + params["nh"] * params["Th"]) / (
-            params["nc"] + params["nh"]
-        )
-    if model == "2max_kap":
-        return (
-            params["nc"] * params["Tc"]
-            + params["nw"] * params["Tw"]
-            + params["nh"] * params["Th"]
-        ) / (params["nc"] + params["nw"] + params["nh"])
-    raise ValueError(f"Unknown model {model!r}")
+    components = {name: evaluate(*population) for name, *population in populations(params)}
+    if "background" in params:
+        components["background"] = flux_to_phase_space_density(E_eV, params["background"] * FLUX_PER_ION, A, 1)
+    return components

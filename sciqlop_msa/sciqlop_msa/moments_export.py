@@ -5,12 +5,12 @@ from datetime import date
 import numpy as np
 
 from .moments_compute import DayFits
-from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS
+from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, populations
 
 _MOMENTS = {"n_tot": ("density_cm-3", "density_min", "density_max"),
             "T_c": ("T_core_eV", "T_core_min", "T_core_max"),
-            "T_eff": ("T_effective_eV", "T_effective_min", "T_effective_max")}
-_PARAMETERS = ("nc", "Tc", "nw", "Tw", "nh", "Th", "kappa")
+            "T_hot": ("T_hot_eV", "T_hot_min", "T_hot_max")}
+_PARAMETERS = ("core_n", "core_T", "warm_n", "warm_T", "hot_n", "hot_T", "kappa", "background")
 _COLUMNS = ("time_utc", *(name for names in _MOMENTS.values() for name in names), "model", "chi2", *_PARAMETERS)
 
 
@@ -22,7 +22,7 @@ def _comments(species: str, day: date, model: str, floor: str) -> list:
     return [f"MSA fitted moments: {SPECIES_LABELS[species]}, {day}",
             f"Model: {_label_of(MODEL_CHOICES, model)}. Noise floor: {_label_of(FLOOR_CHOICES, floor)}",
             "min and max are one standard error away. 0 and inf: the data does not fix the value",
-            "nc Tc: core, nw Tw: warm, nh Th: hot or halo. Densities in cm-3, temperatures in eV"]
+            "n: density of each population in cm-3, T: its temperature in eV. background: ions per energy step"]
 
 
 def _with_bounds(value: float, error: float) -> tuple:
@@ -31,13 +31,23 @@ def _with_bounds(value: float, error: float) -> tuple:
     return value, value / factor, value * factor
 
 
+def _parameters(fit) -> dict:
+    found = {f"{name}_{what}": value for name, _, n, T in populations(fit.params) for what, value in (("n", n), ("T", T))}
+    return {**found, **{name: fit.params[name] for name in ("kappa", "background") if name in fit.params}}
+
+
+def _number(value: float) -> str:
+    return "" if np.isnan(value) else f"{value:.6g}"
+
+
 def _row(fits: DayFits, record: int) -> list:
     best = fits.candidates[record][0]
-    moments = [f"{number:.6g}" for name in _MOMENTS
+    moments = [_number(number) for name in _MOMENTS
                for number in _with_bounds(getattr(fits, name)[record], fits.errors[name][record])]
     time = np.datetime64(round(fits.time[record] * 1e3), "ms")
-    parameters = [f"{best.params[name]:.6g}" if name in best.params else "" for name in _PARAMETERS]
-    return [f"{time}Z", *moments, best.model, f"{best.chi2:.4g}", *parameters]
+    parameters = _parameters(best)
+    return [f"{time}Z", *moments, best.model, f"{best.chi2:.4g}",
+            *(_number(parameters.get(name, np.nan)) for name in _PARAMETERS)]
 
 
 def write_moments(path, fits: DayFits, species: str, day: date, model: str, floor: str) -> int:

@@ -16,7 +16,7 @@ from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, SPECIES_M
 from .moments_inspect import MODEL_LABELS, RecordView, day_ranges, inspectable_records, load_day, moment_text, \
     nearest_record, populations_text, record_view
 
-_TABLE_COLUMNS = ("Model", "χ²", "n (cm⁻³)", "T core (eV)", "T effective (eV)", "Populations", "Verdict")
+_TABLE_COLUMNS = ("Model", "χ²", "n (cm⁻³)", "T core (eV)", "T hot (eV)", "Populations", "Verdict")
 
 
 def _method_doc() -> QTextBrowser:
@@ -60,7 +60,11 @@ def _step_button(arrow, tip: str) -> QToolButton:
 def _verdict(view: RecordView, index: int) -> str:
     if index > 0:
         return ""
-    return "Accepted" if view.accepted else f"Rejected, χ² is above {view.chi2_max:g}"
+    if view.accepted:
+        return "Accepted"
+    if not view.candidates[0].above_background:
+        return "Rejected, a background alone does as well"
+    return f"Rejected, χ² is above {view.chi2_max:g}"
 
 
 def _table_rows(view: RecordView) -> list:
@@ -201,7 +205,7 @@ class FitInspector(QWidget):
     def _load(self, *_) -> None:
         self._enable_steps(False)
         self.status.setText(f"Fitting {self.species.currentText()} on {self.day.currentData()}… "
-                            "The first time takes up to half a minute.")
+                            "The first time can take a minute.")
         if not self.loading:  # else the end of the running load asks for the last choice
             self.loading = True
             self._loader.load(self._request())

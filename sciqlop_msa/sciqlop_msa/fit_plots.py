@@ -10,7 +10,7 @@ from .moments_inspect import BEST_CURVE_LABELS, CANDIDATE_MODELS, MODEL_LABELS, 
 # Mid tones, readable on a light and on a dark background.
 _DROPPED, _FLOOR, _OTHER = QColor("#9ca3af"), QColor("#dc2626"), QColor("#9ca3af")
 _BEST_COLORS = {"core": QColor("#3b82f6"), "warm": QColor("#16a34a"), "hot": QColor("#f97316"),
-                "halo": QColor("#a855f7"), "total": QColor("#ef4444")}
+                "background": QColor("#a855f7"), "total": QColor("#ef4444")}
 # Below this height the legends would cover the points.
 _HEIGHT_WITH_LEGENDS = 450
 
@@ -77,7 +77,7 @@ class FitPlots(QWidget):
             others[:, CANDIDATE_MODELS.index(view.candidates[0].model)] = np.nan
         self._set("flux_used", view.energy, _where(view.used, view.flux))
         self._set("flux_dropped", view.energy, _where(~view.used, view.flux))
-        self._set("floor", view.energy, np.full(len(view.energy), view.floor_flux))
+        self._set("floor", view.energy, np.full(len(view.energy), view.level_flux))
         self._set("f_used", view.energy, _where(view.used, view.f_obs))
         self._set("f_dropped", view.energy, _where(~view.used, view.f_obs))
         self._set("others", view.energy, others)
@@ -103,7 +103,7 @@ class FitPlots(QWidget):
                                                           GraphMarkerShape.FilledCircle)
             self._graphs[f"{prefix}_dropped"] = plot.scatter(energy, nan, ["Below the noise floor"], [_DROPPED],
                                                              GraphMarkerShape.Circle)
-        self._graphs["floor"] = self.flux_plot.line(energy, nan, ["Noise floor"], [_FLOOR])
+        self._graphs["floor"] = self.flux_plot.line(energy, nan, ["Noise floor, or fitted background"], [_FLOOR])
         self._create_model_graphs(energy, nan)
         for curve in self.curves:
             _set_if_possible(curve, "set_gap_threshold", 0)

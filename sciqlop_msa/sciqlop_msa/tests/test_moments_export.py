@@ -25,8 +25,8 @@ def test_each_accepted_fit_is_a_row_with_its_bounds_and_populations(tmp_path):
     first = rows[0]
     assert float(first["density_cm-3"]) == pytest.approx(fits.n_tot[0], rel=1e-5)
     assert float(first["density_max"]) == pytest.approx(fits.n_tot[0] * np.exp(fits.errors["n_tot"][0]), rel=1e-5)
-    assert first["model"] == fits.model[0] and float(first["Tc"]) == pytest.approx(fits.T_c[0], rel=1e-5)
-    assert any("H⁺" in line for line in comments) and any("10⁵ flux" in line for line in comments)
+    assert first["model"] == fits.model[0] and float(first["core_T"]) == pytest.approx(fits.T_c[0], rel=1e-5)
+    assert any("H⁺" in line for line in comments) and any("117 counts" in line for line in comments)
 
 
 def test_a_value_nothing_fixes_has_open_bounds(tmp_path):

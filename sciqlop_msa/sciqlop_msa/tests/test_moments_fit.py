@@ -65,29 +65,28 @@ def test_reduced_chi2_is_positive_for_imperfect_fit():
     assert chi2 > 0.0
 
 
-def test_effective_temperature_max_kap_and_2max_share_formula():
-    params = dict(model="max_kap", nc=10.0, Tc=100.0, nh=1.0, Th=1000.0)
-    expected = (10.0 * 100.0 + 1.0 * 1000.0) / (10.0 + 1.0)
-    assert moments_fit.effective_temperature(params) == pytest.approx(expected)
+def test_the_core_is_the_coldest_population_and_the_other_one_is_hot():
+    cold_halo = dict(model="max_kap", nc=10.0, Tc=800.0, nh=1.0, Th=100.0, kappa=3.0)
 
-    params2 = dict(model="2max", nc=10.0, Tc=100.0, nh=1.0, Th=1000.0)
-    assert moments_fit.effective_temperature(params2) == pytest.approx(expected)
-
-
-def test_effective_temperature_2max_kap_weights_three_populations():
-    params = dict(
-        model="2max_kap",
-        nc=10.0, Tc=100.0,
-        nw=2.0, Tw=500.0,
-        nh=0.5, Th=5000.0,
-    )
-    expected = (10.0 * 100.0 + 2.0 * 500.0 + 0.5 * 5000.0) / (10.0 + 2.0 + 0.5)
-    assert moments_fit.effective_temperature(params) == pytest.approx(expected)
+    assert moments_fit.temperatures(dict(model="2max", nc=10.0, Tc=100.0, nh=1.0, Th=1000.0)) == (100.0, 1000.0)
+    assert moments_fit.temperatures(cold_halo) == (100.0, 800.0)
+    assert [name for name, *_ in moments_fit.populations(cold_halo)] == ["core", "hot"]
 
 
-def test_effective_temperature_rejects_unknown_model():
-    with pytest.raises(ValueError):
-        moments_fit.effective_temperature({"model": "not_a_model"})
+def test_with_three_populations_hot_is_everything_but_the_core():
+    params = dict(model="2max_kap", nc=10.0, Tc=100.0, nw=2.0, Tw=500.0, nh=0.5, Th=5000.0, kappa=3.0)
+
+    core, hot = moments_fit.temperatures(params)
+
+    assert core == 100.0
+    assert hot == pytest.approx((2.0 * 500.0 + 0.5 * 5000.0) / 2.5)
+    assert [name for name, *_ in moments_fit.populations(params)] == ["core", "warm", "hot"]
+
+
+def test_a_single_population_has_no_hot_temperature():
+    core, hot = moments_fit.temperatures(dict(model="kap", nc=3.0, Tc=800.0, kappa=4.0))
+
+    assert core == 800.0 and np.isnan(hot)
 
 
 def test_fit_max_kap_recovers_injected_maxwell_plus_kappa_parameters():
@@ -218,10 +217,10 @@ def test_model_components_add_up_to_the_fitted_model():
 
     components = moments_fit.model_components(p, energy, A)
 
-    assert set(components) == {"core", "halo"}
+    assert set(components) == {"core", "hot"}
     expected = (moments_fit.maxwellian(energy, p["nc"], p["Tc"], A)
                 + moments_fit.kappa_distribution(energy, p["nh"], p["Th"], p["kappa"], A))
-    np.testing.assert_allclose(components["core"] + components["halo"], expected)
+    np.testing.assert_allclose(components["core"] + components["hot"], expected)
 
 
 def test_fit_candidates_are_sorted_by_chi2_and_best_fit_is_the_first():
@@ -236,7 +235,7 @@ def test_fit_candidates_are_sorted_by_chi2_and_best_fit_is_the_first():
 
 def test_accepted_fit_rejects_a_best_candidate_above_chi2_max():
     def fit(chi2):
-        return moments_fit.FitResult(n_tot=1.0, T_c=1.0, T_eff=1.0, model="2max", chi2=chi2, params={})
+        return moments_fit.FitResult(n_tot=1.0, T_c=1.0, T_hot=1.0, model="2max", chi2=chi2, params={})
 
     assert moments_fit.accepted_fit([fit(0.01), fit(0.5)]).chi2 == 0.01
     assert moments_fit.accepted_fit([fit(moments_fit.CHI2_MAX * 2)]) is None
@@ -244,7 +243,7 @@ def test_accepted_fit_rejects_a_best_candidate_above_chi2_max():
 
 
 def test_usable_points_drop_noise_floor_non_finite_and_non_positive_points():
-    floor = moments_fit.NOISE_FLUX_THRESHOLD
+    floor = moments_fit.floor_flux(moments_fit.DEFAULT_FLOOR)
     flux = np.array([floor * 10, floor, floor / 10, np.nan, floor * 10])
     f_obs = np.array([1.0, 1.0, 1.0, np.nan, 0.0])
 
@@ -264,7 +263,8 @@ def test_fit_max_recovers_a_single_maxwellian():
 
     assert result.model == "max"
     assert result.n_tot == pytest.approx(12.0, rel=0.05)
-    assert result.T_c == result.T_eff == pytest.approx(450.0, rel=0.05)
+    assert result.T_c == pytest.approx(450.0, rel=0.05)
+    assert np.isnan(result.T_hot)
 
 
 def test_fit_kap_recovers_a_single_kappa():
@@ -289,52 +289,20 @@ def test_single_population_components_are_one_core():
     assert set(kap) == set(mx) == {"core"}
 
 
-def test_a_chosen_model_is_the_only_candidate_and_auto_is_unchanged():
+def test_a_chosen_model_is_the_only_candidate_and_auto_has_two_populations():
     energy, f_obs, mask, A = _max_kap_spectrum()
 
     assert [c.model for c in moments_fit.fit_candidates(energy, f_obs, mask, A, model="kap")] == ["kap"]
-    assert {c.model for c in moments_fit.fit_candidates(energy, f_obs, mask, A)} <= {"max_kap", "2max", "2max_kap"}
+    assert {c.model for c in moments_fit.fit_candidates(energy, f_obs, mask, A)} <= {"max_kap", "2max"}
     assert set(moments_fit.MODEL_CHOICES.values()) == {"auto"} | set(moments_fit.FIT_MODELS)
-
-
-def test_noise_floor_choices_map_to_a_flux_threshold_and_a_weighting():
-    assert moments_fit.noise_floor("legacy") == (1e5, False)
-    assert moments_fit.noise_floor("2") == (2 * moments_fit.FLUX_PER_COUNT, True)
-    assert "legacy" in moments_fit.FLOOR_CHOICES.values()
-
-
-def test_poisson_sigma_is_the_relative_error_of_the_counts():
-    counts = np.array([1.0, 4.0, 100.0])
-
-    sigma = moments_fit.poisson_sigma(counts * moments_fit.FLUX_PER_COUNT)
-
-    np.testing.assert_allclose(sigma, [1.0, 0.5, 0.1])
 
 
 def test_usable_points_follow_the_chosen_floor():
     flux = np.array([3e3, 5e4, 2e5])
     f_obs = np.ones(3)
 
-    assert moments_fit.usable_points(flux, f_obs).tolist() == [False, False, True]
-    assert moments_fit.usable_points(flux, f_obs, floor_flux=2e3).tolist() == [True, True, True]
-
-
-def test_weighted_fit_of_poisson_counts_recovers_the_plasma_with_chi2_near_one():
-    energy, A = np.logspace(0, np.log10(39200), 64), 1.00728
-    f_true = (moments_fit.maxwellian(energy, 45.0, 280.0, A)
-              + moments_fit.kappa_distribution(energy, 0.08, 5000.0, 3.5, A))
-    m, e_J = moments_fit.ion_mass_kg(A), energy * moments_fit.ELEMENTARY_CHARGE
-    expected_counts = f_true * 2 * e_J ** 2 / (m ** 2 * 1e4) / moments_fit.FLUX_PER_COUNT
-    counts = np.random.default_rng(3).poisson(expected_counts).astype(float)
-    flux = counts * moments_fit.FLUX_PER_COUNT
-    f_obs = moments_fit.flux_to_phase_space_density(energy, flux, A, 1)
-    mask = moments_fit.usable_points(flux, f_obs, floor_flux=2 * moments_fit.FLUX_PER_COUNT)
-
-    result = moments_fit.fit_max_kap(energy, f_obs, mask, A, sigma=moments_fit.poisson_sigma(flux))
-
-    assert result.params["nc"] == pytest.approx(45.0, rel=0.05)
-    assert result.params["Tc"] == pytest.approx(280.0, rel=0.05)
-    assert 0.3 < result.chi2 < 3.0
+    assert moments_fit.usable_points(flux, f_obs).tolist() == [False, True, True]
+    assert moments_fit.usable_points(flux, f_obs, moments_fit.floor_flux("legacy")).tolist() == [False, False, True]
 
 
 def test_a_model_with_as_many_parameters_as_points_is_not_a_fit():
@@ -350,17 +318,26 @@ def test_a_model_with_as_many_parameters_as_points_is_not_a_fit():
             assert used > len(candidate.params) - 1, candidate.model
 
 
-@pytest.mark.parametrize("species", ["h_plus", "alphas"])
-def test_every_noise_floor_choice_keeps_different_points(species):
-    """Onboard compression only leaves 13 n² counts: a floor below 13 counts drops nothing."""
-    counts = 13.0 * np.arange(1, 40) ** 2
-    flux = counts * moments_fit.FLUX_PER_COUNT
-    kept = [tuple(moments_fit.usable_points(flux, flux, moments_fit.noise_floor(key)[0]))
-            for key in moments_fit.FLOOR_CHOICES.values()]
+def test_thirty_counts_keep_three_ions_or_more():
+    """Counts are 13 n², n the rounded square root of the number of ions: 13 is 1 or 2 ions, 52 is 3 to 6."""
+    flux = np.array([1.0, 4.0, 9.0]) * moments_fit.FLUX_PER_ION
+    floor = moments_fit.floor_flux(moments_fit.DEFAULT_FLOOR)
 
-    assert len(set(kept)) == len(kept)
+    assert moments_fit.usable_points(flux, flux, floor).tolist() == [False, True, True]
+    assert moments_fit.usable_points(flux, flux, moments_fit.floor_flux("legacy")).tolist() == [False, False, True]
 
 
-def test_floors_saved_by_older_versions_still_work():
+def test_choices_saved_by_older_versions_still_work():
+    """They all meant every detected point."""
     for key in ("1", "2", "5", "10"):
-        assert moments_fit.noise_floor(key)[1]
+        assert moments_fit.current_floor(key) == moments_fit.BACKGROUND
+    for key in moments_fit.FLOOR_CHOICES.values():
+        assert moments_fit.current_floor(key) == key
+
+
+def test_a_density_stuck_at_its_limit_is_not_a_fit(monkeypatch):
+    stuck = moments_fit.fit_result(dict(model="2max", nc=1e4, Tc=2.0, nh=1.0, Th=500.0), 0.01)
+    monkeypatch.setitem(moments_fit.FIT_MODELS, "2max", lambda *_: stuck)
+    energy, f_obs, mask, A = _max_kap_spectrum()
+
+    assert moments_fit.fit_candidates(energy, f_obs, mask, A, model="2max") == []

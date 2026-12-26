@@ -61,7 +61,7 @@ def test_fit_day_uncached_returns_none_when_fetch_returns_none():
 
 def _noise_day_spectra():
     """Pure log-uniform random raw flux in [1e5, 1e8] cm^-2 s^-1 sr^-1 eV^-1 —
-    realistic instrument-flux magnitude that survives NOISE_FLUX_THRESHOLD, but
+    realistic instrument-flux magnitude that survives any noise floor, but
     NOT built from maxwellian/kappa_distribution, so it carries no real physical
     population. Without a chi2 ceiling, best_fit still "succeeds" on this (reduced
     chi2 ~ 3.5-5.6, verified against real archive spectra which fit at ~0.002-0.09)
@@ -120,7 +120,7 @@ def test_each_model_has_its_own_cached_day(monkeypatch):
     from sciqlop_msa import moments_compute
     calls = []
     monkeypatch.setattr(moments_compute, "_fit_day_uncached",
-                        lambda species, day, model="auto", floor="legacy": calls.append(model) or model)
+                        lambda species, day, model="auto", floor="30": calls.append(model) or model)
 
     assert moments_compute.fit_day("h_plus", date(2025, 1, 8), "kap") == "kap"
     assert moments_compute.fit_day("h_plus", date(2025, 1, 8), "2max") == "2max"
@@ -139,7 +139,7 @@ def test_alpha_moments_are_recovered_from_their_kinetic_energy():
     f_true = moments_fit.maxwellian(kinetic, 2.0, 400.0, A)
     m, e_kin_J = moments_fit.ion_mass_kg(A), kinetic * moments_fit.ELEMENTARY_CHARGE
     flux = f_true * 2.0 * e_kin_J ** 2 / (m ** 2 * 1e4)
-    flux = np.where(flux >= moments_fit.NOISE_FLUX_THRESHOLD, flux, np.nan)
+    flux = np.where(flux >= moments_fit.floor_flux("legacy"), flux, np.nan)
     spectra = DaySpectra(time=np.array([1736300000.0]), energy=energy, flux=flux[np.newaxis, :])
 
     with patch("sciqlop_msa.moments_compute.fetch_day", return_value=spectra):
@@ -149,37 +149,48 @@ def test_alpha_moments_are_recovered_from_their_kinetic_energy():
     assert result.n_tot[0] == pytest.approx(2.0, rel=0.05)
 
 
-def _low_flux_day_spectra():
-    """A real-looking plasma whose flux stays under the original 10^5 floor (under 117 counts)."""
-    A, q = moments_fit.SPECIES_MASS_TABLE["h_plus"]
-    energy = np.logspace(0, np.log10(39200), 64)
-    f_true = moments_fit.maxwellian(energy, 0.05, 300.0, A)
-    m, e_J = moments_fit.ion_mass_kg(A), energy * moments_fit.ELEMENTARY_CHARGE
-    counts = np.random.default_rng(5).poisson(f_true * 2 * e_J ** 2 / (m ** 2 * 1e4) / moments_fit.FLUX_PER_COUNT)
-    flux = counts.astype(float) * moments_fit.FLUX_PER_COUNT
-    assert np.nanmax(flux) < moments_fit.NOISE_FLUX_THRESHOLD
-    return DaySpectra(time=np.array([1736300000.0]), energy=energy, flux=flux[np.newaxis, :])
-
-
-def test_a_counts_floor_fits_records_the_original_floor_drops():
+def test_the_background_fit_gives_the_moments_of_a_plasma_too_faint_for_any_floor():
     from sciqlop_msa import moments_compute
+    from sciqlop_msa.tests.test_ion_fit import day_of, maxwellian_ions
 
-    with patch("sciqlop_msa.moments_compute.fetch_day", return_value=_low_flux_day_spectra()):
-        legacy = moments_compute._fit_day_uncached("h_plus", date(2025, 1, 8), model="max", floor="legacy")
-        counts = moments_compute._fit_day_uncached("h_plus", date(2025, 1, 8), model="max", floor="2")
+    ions = np.random.default_rng(5).poisson(maxwellian_ions(0.06, 800.0) + 0.1)
+    with patch("sciqlop_msa.moments_compute.fetch_day", return_value=day_of(ions)):
+        floor = moments_compute._fit_day_uncached("h_plus", date(2025, 1, 8), floor="legacy")
+        background = moments_compute._fit_day_uncached("h_plus", date(2025, 1, 8), floor="background")
 
-    assert legacy.candidates[0] == [] and np.isnan(legacy.n_tot[0])
-    assert counts.n_tot[0] == pytest.approx(0.05, rel=0.15)
-    assert counts.T_c[0] == pytest.approx(300.0, rel=0.15)
+    assert np.isnan(floor.n_tot[0])
+    assert background.n_tot[0] == pytest.approx(0.06, rel=0.25)
+    assert background.T_c[0] == pytest.approx(800.0, rel=0.25)
+    assert background.errors["n_tot"][0] < 0.5
 
 
 def test_each_floor_has_its_own_cached_day(monkeypatch):
     from sciqlop_msa import moments_compute
     calls = []
     monkeypatch.setattr(moments_compute, "_fit_day_uncached",
-                        lambda species, day, model="auto", floor="legacy": calls.append(floor) or floor)
+                        lambda species, day, model="auto", floor="30": calls.append(floor) or floor)
 
     assert moments_compute.fit_day("h_plus", date(2025, 1, 8), "auto", "legacy") == "legacy"
-    assert moments_compute.fit_day("h_plus", date(2025, 1, 8), "auto", "2") == "2"
+    assert moments_compute.fit_day("h_plus", date(2025, 1, 8), "auto", "30") == "30"
     assert moments_compute.fit_day("h_plus", date(2025, 1, 8), "auto", "legacy") == "legacy"
-    assert calls == ["legacy", "2"]
+    assert calls == ["legacy", "30"]
+
+
+def test_the_moments_of_a_panel_fit_their_day_only_once(monkeypatch):
+    """Density and temperatures are asked at the same time, each from its own thread."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from sciqlop_msa import moments_compute
+    calls = []
+
+    def slow_fit(species, day, model, floor):
+        calls.append(species)
+        time.sleep(0.2)
+        return species
+
+    monkeypatch.setattr(moments_compute, "_fit_day_uncached", slow_fit)
+    with ThreadPoolExecutor(3) as threads:
+        days = list(threads.map(lambda _: moments_compute.fit_day("h_plus", date(2025, 1, 8)), range(3)))
+
+    assert days == ["h_plus"] * 3 and calls == ["h_plus"]

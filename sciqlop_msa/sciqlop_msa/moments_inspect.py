@@ -12,15 +12,14 @@ import numpy as np
 from .credentials import login_problem
 from .moments_compute import MIN_POINTS_TO_FIT, DayFits, fit_day
 from .moments_errors import NOT_FIXED
-from .moments_fit import (FIT_MODELS, MODEL_CHOICES, POPULATIONS_OF, SPECIES_LABELS, SPECIES_MASS_TABLE, FitResult,
-                          accepted_fit, chi2_limit, flux_to_phase_space_density, kinetic_energy_eV, model_components,
-                          noise_floor, usable_points)
+from .moments_fit import (BACKGROUND, DEFAULT_FLOOR, FIT_MODELS, FLUX_PER_ION, MODEL_CHOICES, SPECIES_LABELS,
+                          SPECIES_MASS_TABLE, FitResult, accepted_fit, chi2_limit, floor_flux,
+                          flux_to_phase_space_density, kinetic_energy_eV, model_components, populations, usable_points)
 from .moments_source import DaySpectra, fetch_day
 
 log = logging.getLogger(__name__)
 
-POPULATIONS = ("core", "warm", "hot", "halo")
-BEST_CURVE_LABELS = POPULATIONS + ("total",)
+BEST_CURVE_LABELS = ("core", "warm", "hot", "background", "total")
 CANDIDATE_MODELS = tuple(FIT_MODELS)
 MODEL_LABELS = {model: label for label, model in MODEL_CHOICES.items()}
 
@@ -32,7 +31,7 @@ class LoadedDay:
     error: "str | None"
 
 
-def load_day(species: str, day: date, model: str = "auto", floor: str = "legacy") -> LoadedDay:
+def load_day(species: str, day: date, model: str = "auto", floor: str = DEFAULT_FLOOR) -> LoadedDay:
     try:
         spectra = fetch_day(species, day)
         fits = fit_day(species, day, model, floor) if spectra is not None else None
@@ -69,10 +68,15 @@ def _positive_range(values: np.ndarray) -> tuple:
     return (float(seen.min()) / 2, float(seen.max()) * 2) if len(seen) else (0.1, 10.0)
 
 
+# A tenth of an ion on each energy step.
+_FAINTEST_BACKGROUND_SHOWN = 0.1 * FLUX_PER_ION
+
+
 def day_ranges(spectra: DaySpectra, species: str, floor: str) -> DayRanges:
     A, q = SPECIES_MASS_TABLE[species]
     energy = kinetic_energy_eV(spectra.energy, q)
-    flux = np.append(spectra.flux.ravel(), noise_floor(floor)[0])
+    lowest_level = _FAINTEST_BACKGROUND_SHOWN if floor == BACKGROUND else floor_flux(floor)
+    flux = np.append(spectra.flux.ravel(), lowest_level)
     return DayRanges(energy=(float(energy.min()), float(energy.max())), flux=_positive_range(flux),
                      f=_positive_range(flux_to_phase_space_density(spectra.energy, spectra.flux, A, q)))
 
@@ -82,6 +86,8 @@ def _two_digits(number: float) -> str:
 
 
 def moment_text(value: float, error: float) -> str:
+    if np.isnan(value):
+        return "–"
     if error > NOT_FIXED:
         return f"{value:.3g}, not fixed by the data"
     if error > 0.5:
@@ -90,9 +96,10 @@ def moment_text(value: float, error: float) -> str:
 
 
 def populations_text(fit: FitResult) -> str:
-    parts = [f"{name} n {fit.params[n]:.3g}, T {fit.params[T]:.3g}"
-             for name, (_, n, T) in POPULATIONS_OF[fit.model].items()]
-    return " · ".join(parts + ([f"κ {fit.params['kappa']:.3g}"] if "kappa" in fit.params else []))
+    parts = [f"{name} n {n:.3g}, T {T:.3g}" + (f", κ {fit.params['kappa']:.3g}" if shape == "kappa" else "")
+             for name, shape, n, T in populations(fit.params)]
+    background = fit.params.get("background")
+    return " · ".join(parts + ([f"background {background:.2g} ions per energy step"] if background else []))
 
 
 def inspectable_records(fits: DayFits, fitted_only: bool) -> list:
@@ -107,7 +114,7 @@ class RecordView:
     f_obs: np.ndarray
     used: np.ndarray
     candidates: list
-    floor_flux: float
+    level_flux: float  # the noise floor, or the background when it is fitted
     chi2_max: float
 
     @property
@@ -122,19 +129,26 @@ class RecordView:
             return f"no fit, it needs {MIN_POINTS_TO_FIT} points above the noise floor"
         if not self.candidates:
             return "no fit, no model converged"
+        if not self.candidates[0].above_background:
+            return "nothing above the background"
         return f"fit rejected, χ² {self.candidates[0].chi2:.3g} is above {self.chi2_max:g}"
 
 
 def record_view(spectra: DaySpectra, fits: DayFits, index: int, species: str,
-                floor: str = "legacy") -> RecordView:
+                floor: str = DEFAULT_FLOOR) -> RecordView:
     A, q = SPECIES_MASS_TABLE[species]
-    floor_flux, _ = noise_floor(floor)
-    flux = spectra.flux[index]
+    flux, candidates = spectra.flux[index], list(fits.candidates[index])
     f_obs = flux_to_phase_space_density(spectra.energy, flux, A, q)
     return RecordView(time=float(spectra.time[index]), energy=kinetic_energy_eV(spectra.energy, q),
-                      flux=flux, f_obs=f_obs, used=usable_points(flux, f_obs, floor_flux),
-                      candidates=list(fits.candidates[index]), floor_flux=floor_flux,
-                      chi2_max=chi2_limit(floor))
+                      flux=flux, f_obs=f_obs, candidates=candidates, chi2_max=chi2_limit(floor),
+                      **_points_and_level(flux, f_obs, candidates, floor))
+
+
+def _points_and_level(flux: np.ndarray, f_obs: np.ndarray, candidates: list, floor: str) -> dict:
+    if floor != BACKGROUND:
+        return dict(used=usable_points(flux, f_obs, floor_flux(floor)), level_flux=floor_flux(floor))
+    level = candidates[0].params["background"] * FLUX_PER_ION if candidates else np.nan
+    return dict(used=np.isfinite(flux), level_flux=level)
 
 
 def _nan_columns(view: RecordView, count: int) -> np.ndarray:
@@ -142,13 +156,13 @@ def _nan_columns(view: RecordView, count: int) -> np.ndarray:
 
 
 def best_curves(view: RecordView, A: float) -> np.ndarray:
-    """Columns follow BEST_CURVE_LABELS; populations the best model lacks stay NaN."""
+    """Columns follow BEST_CURVE_LABELS; those the best model lacks stay NaN."""
     curves = _nan_columns(view, len(BEST_CURVE_LABELS))
     if not view.candidates:
         return curves
     components = model_components(view.candidates[0].params, view.energy, A)
     for name, values in components.items():
-        curves[:, POPULATIONS.index(name)] = values
+        curves[:, BEST_CURVE_LABELS.index(name)] = values
     curves[:, -1] = sum(components.values())
     return curves
 

@@ -5,7 +5,7 @@ from functools import partial
 from PySide6.QtCore import QTimer
 
 from .flybys import Flyby, flybys, jump
-from .moments_fit import MODEL_CHOICES, SPECIES_LABELS
+from .moments_fit import MODEL_CHOICES, POPULATIONS_OF, SPECIES_LABELS
 
 _L1 = "speasy/archive/BepiColombo/MSA/L1_Low_ECounts_Moments_TOF/bc_mmo_mppe_msa_l1_l_ecounts_moments_tof"
 _L2 = "speasy/archive/BepiColombo/MSA/L2pre_Low_EFlux_Moments_TOF/bc_mmo_mppe_msa_l2pre_l_eflux_moments_tof"
@@ -24,6 +24,7 @@ class Curve:
     path: str
     label: str = ""  # empty: the product's own name
     inputs: dict = field(default_factory=dict)
+    color: str = ""  # empty: by its position in the plot
     has_errors: bool = False  # path + "_errors" is the same product with its error bars
 
 
@@ -42,8 +43,8 @@ def _flux_row(species: str) -> Row:
     return Row((Curve(f"{_L2}/diff_dir_en_flux_{species}", f"{SPECIES_LABELS[species]} energy flux"),), _FLUX_RANGE)
 
 
-def _moment(species: str, moment: str, label: str = "", **inputs) -> Curve:
-    return Curve(f"msa/moments_fit/{species}/{moment}", label, inputs)
+def _moment(species: str, moment: str, label: str = "", color: str = "", **inputs) -> Curve:
+    return Curve(f"msa/moments_fit/{species}/{moment}", label, inputs, color)
 
 
 def _moment_with_errors(species: str, moment: str, label: str) -> Curve:
@@ -53,18 +54,21 @@ def _moment_with_errors(species: str, moment: str, label: str) -> Curve:
 def moment_rows(species: str) -> tuple:
     return (_flux_row(species),
             Row((_moment_with_errors(species, "density", f"{SPECIES_LABELS[species]} density"),)),
-            Row((_moment_with_errors(species, "T_c", "Core"), _moment_with_errors(species, "T_eff", "Effective"))))
+            Row((_moment_with_errors(species, "T_c", "Core"), _moment_with_errors(species, "T_hot", "Hot"))))
 
 
 def model_rows(species: str) -> tuple:
-    return (_flux_row(species),
-            *(Row(tuple(_moment(species, moment, label, model=model) for label, model in MODEL_CHOICES.items()))
-              for moment in ("density", "T_c", "T_eff")))
+    def row(moment: str, models: list) -> Row:
+        return Row(tuple(_moment(species, moment, label, color, model=model) for label, model, color in models))
+
+    models = [(label, model, color) for (label, model), color in zip(MODEL_CHOICES.items(), _CURVE_COLORS)]
+    with_a_hot_population = [m for m in models if m[1] == "auto" or len(POPULATIONS_OF[m[1]]) > 1]
+    return _flux_row(species), row("density", models), row("T_c", models), row("T_hot", with_a_hot_population)
 
 
 def _all_species_rows() -> tuple:
     return (_flux_row("total"),
-            *(Row(tuple(_moment(species, moment) for species in SPECIES_LABELS)) for moment in ("density", "T_eff")))
+            *(Row(tuple(_moment(species, moment) for species in SPECIES_LABELS)) for moment in ("density", "T_c")))
 
 
 _SPECTRA = {
@@ -93,6 +97,7 @@ def create_quicklook(name: str, flyby: "Flyby | None" = None):
 def _draw_row(panel, row: Row) -> None:
     plot = None
     for curve, color in zip(row.curves, _CURVE_COLORS):
+        color = curve.color or color
         inputs = {"product_inputs": curve.inputs} if curve.inputs else {}
         with_errors = curve.has_errors and _can_draw_error_bars()
         path = f"{curve.path}_errors" if with_errors else curve.path

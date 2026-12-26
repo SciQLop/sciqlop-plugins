@@ -2,6 +2,7 @@ from datetime import date
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 
 from sciqlop_msa import moments_fit, moments_inspect
 from sciqlop_msa.tests.test_moments_compute import _synthetic_day_spectra
@@ -22,7 +23,7 @@ def test_record_view_shows_the_phase_space_density_and_points_the_fit_used():
     view = _view()
 
     np.testing.assert_allclose(view.f_obs, moments_fit.flux_to_phase_space_density(view.energy, view.flux, A, 1))
-    np.testing.assert_array_equal(view.used, view.flux >= moments_fit.NOISE_FLUX_THRESHOLD)
+    np.testing.assert_array_equal(view.used, view.flux >= moments_fit.floor_flux(moments_fit.DEFAULT_FLOOR))
     assert view.used.sum() >= 6
     assert view.accepted is view.candidates[0]
 
@@ -44,14 +45,13 @@ def test_best_curves_put_each_population_in_its_column_and_absent_ones_as_nan():
     assert curves.shape == (len(view.energy), len(columns))
     assert view.candidates[0].model == "max_kap"
     assert np.isnan(curves[:, columns.index("warm")]).all()
-    assert np.isnan(curves[:, columns.index("hot")]).all()
+    assert np.isnan(curves[:, columns.index("background")]).all()
     np.testing.assert_allclose(curves[:, columns.index("total")],
-                               curves[:, columns.index("core")] + curves[:, columns.index("halo")])
+                               curves[:, columns.index("core")] + curves[:, columns.index("hot")])
 
 
 def test_candidate_totals_has_one_column_per_model_and_nan_for_a_failed_one():
     view = _view()
-    view.candidates = [c for c in view.candidates if c.model != "2max_kap"]
 
     totals = moments_inspect.candidate_totals(view, A)
 
@@ -114,7 +114,7 @@ def test_load_day_fits_with_the_chosen_model():
             patch("sciqlop_msa.moments_inspect.fit_day", return_value="fits") as fit_day:
         moments_inspect.load_day("h_plus", date(2025, 1, 8), "kap")
 
-    assert fit_day.call_args.args == ("h_plus", date(2025, 1, 8), "kap", "legacy")
+    assert fit_day.call_args.args == ("h_plus", date(2025, 1, 8), "kap", "30")
 
 
 def test_record_view_plots_alphas_on_their_kinetic_energy():
@@ -129,19 +129,49 @@ def test_record_view_plots_alphas_on_their_kinetic_energy():
 def test_load_day_fits_with_the_chosen_floor():
     with patch("sciqlop_msa.moments_inspect.fetch_day", return_value=_synthetic_day_spectra()), \
             patch("sciqlop_msa.moments_inspect.fit_day", return_value="fits") as fit_day:
-        moments_inspect.load_day("h_plus", date(2025, 1, 8), "auto", "2")
+        moments_inspect.load_day("h_plus", date(2025, 1, 8), "auto", "legacy")
 
-    assert fit_day.call_args.args == ("h_plus", date(2025, 1, 8), "auto", "2")
+    assert fit_day.call_args.args == ("h_plus", date(2025, 1, 8), "auto", "legacy")
 
 
 def test_record_view_marks_points_used_under_the_chosen_floor():
     spectra = _synthetic_day_spectra()
     fits = type("Fits", (), {"candidates": [[], []]})()
 
-    legacy = moments_inspect.record_view(spectra, fits, 0, "h_plus")
-    counts = moments_inspect.record_view(spectra, fits, 0, "h_plus", floor="2")
+    original = moments_inspect.record_view(spectra, fits, 0, "h_plus", floor="legacy")
+    default = moments_inspect.record_view(spectra, fits, 0, "h_plus")
 
-    np.testing.assert_array_equal(counts.used, (spectra.flux[0] >= 2 * moments_fit.FLUX_PER_COUNT)
-                                  & np.isfinite(counts.f_obs) & (counts.f_obs > 0))
-    assert counts.used.sum() > legacy.used.sum()
-    assert counts.floor_flux == 2 * moments_fit.FLUX_PER_COUNT
+    np.testing.assert_array_equal(default.used, spectra.flux[0] >= 3e4)
+    assert default.used.sum() > original.used.sum()
+    assert (default.level_flux, original.level_flux) == (3e4, 1e5)
+
+
+def _background_view(ions_of_plasma):
+    from sciqlop_msa import moments_compute
+    from sciqlop_msa.tests.test_ion_fit import day_of
+
+    spectra = day_of(np.random.default_rng(3).poisson(ions_of_plasma + 0.5))
+    with patch("sciqlop_msa.moments_compute.fetch_day", return_value=spectra):
+        fits = moments_compute._fit_day_uncached("h_plus", date(2025, 1, 8), floor="background")
+    return moments_inspect.record_view(spectra, fits, 0, "h_plus", "background")
+
+
+def test_a_fitted_background_is_shown_with_the_populations():
+    from sciqlop_msa.tests.test_ion_fit import maxwellian_ions
+
+    view = _background_view(maxwellian_ions(1.0, 800.0))
+    curves = moments_inspect.best_curves(view, A)
+
+    assert view.used.all() and view.accepted
+    assert view.level_flux == pytest.approx(0.5 * moments_fit.FLUX_PER_ION, rel=0.5)
+    flux_of_background = curves[:, moments_inspect.BEST_CURVE_LABELS.index("background")] / \
+        moments_fit.flux_to_phase_space_density(view.energy, 1.0, A, 1)
+    np.testing.assert_allclose(flux_of_background, view.level_flux)
+    assert "background" in moments_inspect.populations_text(view.accepted)
+
+
+def test_a_record_with_only_background_says_so():
+    view = _background_view(np.zeros(64))
+
+    assert view.accepted is None
+    assert view.verdict == "nothing above the background"

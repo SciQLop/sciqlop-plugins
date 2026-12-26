@@ -6,7 +6,7 @@ import numpy as np
 
 from .moments_compute import fit_day
 from .moments_errors import bounds
-from .moments_fit import FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, SPECIES_MASS_TABLE
+from .moments_fit import DEFAULT_FLOOR, FLOOR_CHOICES, MODEL_CHOICES, SPECIES_LABELS, SPECIES_MASS_TABLE
 
 # Module level: SciQLop evaluates the callback's Annotated[...] knob annotation
 # against this module's globals, a lazy import would be invisible to it.
@@ -23,7 +23,7 @@ _FLOOR_KNOB = Knob(choices=tuple(FLOOR_CHOICES.items()), label="Noise floor")
 FIELDS = {
     "density": ("n_tot", "cm^-3", "Density", "density"),
     "T_c": ("T_c", "eV", "T core", "core temperature"),
-    "T_eff": ("T_eff", "eV", "T effective", "effective temperature"),
+    "T_hot": ("T_hot", "eV", "T hot", "hot temperature"),
 }
 
 _APPROXIMATE_SPECIES = {
@@ -62,7 +62,7 @@ def _make_callback(species: str, field: str, with_errors: bool = False):
     attr, unit, axis_label, _ = FIELDS[field]
 
     def callback(start: float, stop: float, model: Annotated[str, _MODEL_KNOB] = "auto",
-                 floor: Annotated[str, _FLOOR_KNOB] = "legacy"):
+                 floor: Annotated[str, _FLOOR_KNOB] = DEFAULT_FLOOR):
         from speasy.products import SpeasyVariable, VariableTimeAxis, DataContainer
 
         start_dt = datetime.fromtimestamp(float(start), tz=timezone.utc)

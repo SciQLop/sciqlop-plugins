@@ -121,7 +121,7 @@ def _plot_of(*paths):
 
 @pytest.mark.parametrize("paths, species", [
     (["speasy//archive//BepiColombo//MSA//tof//diff_dir_en_flux_alphas"], "alphas"),
-    (["msa//moments_fit//heavies//T_c_errors", "msa//moments_fit//heavies//T_eff_errors"], "heavies"),
+    (["msa//moments_fit//heavies//T_c_errors", "msa//moments_fit//heavies//T_hot_errors"], "heavies"),
     (["msa//moments_fit//h_plus//density", "msa//moments_fit//alphas//density"], None),
     (["speasy//amda//total_field"], None),
     ([None], None),

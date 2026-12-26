@@ -28,8 +28,8 @@ Everything starts from the *MSA* menu, in the toolbar or in the Tools menu.
 
 1. Choose a flyby at the top of the menu. The last one is chosen at first.
 2. *Spectra* opens the energy flux or the counts of the four species (H⁺, He²⁺, heavies, all ions), with the same colours.
-3. *Fitted moments* opens the flux of a species above its density and its core and effective temperatures.
-   A dot is a record with an accepted fit. Most records have too little signal for one.
+3. *Fitted moments* opens the flux of a species above its density and the temperatures of its core and of its hotter ions.
+   A dot is a record with an accepted fit.
 4. *Compare fit models* draws the six models over each other, to see where the choice of a model matters.
 5. *Fit inspector* shows one spectrum at a time, with the points the fit used, every model tried and why it was kept or rejected.
    From a panel, right-click on a curve then *MSA → Inspect the fit at …* opens the spectrum of that time next to it.
@@ -39,6 +39,10 @@ Everything starts from the *MSA* menu, in the toolbar or in the Tools menu.
 
 The moments come with error bars, drawn by SciQLop 0.15. The Inspector says when the data does not fix a value;
 *MSA → How the moments are computed* tells what the bars include.
+
+The *Noise floor* of the products and of the Inspector says which points are trusted: 30 counts and more by default, which is
+3 ions and more. In a faint plasma, choose *None, a background is fitted*: it uses every energy step, tells a background from cold
+ions, and does not invent a cold core as a floor does.
 
 The products are also in the product tree, under `speasy/archive/BepiColombo/MSA` and `msa/moments_fit`, and the flybys
 are in the catalogs. Heavies are treated as O⁺ and all ions as protons, so their moments are approximate.
