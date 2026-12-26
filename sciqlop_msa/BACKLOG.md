@@ -1,9 +1,7 @@
 # MSA plugin: what is left
 
-State on 2026-12-27: 0.8.0 released and in the app store. Not released yet: the answers of the instrument team (core and hot temperatures
-instead of an effective one, floor of 30 counts), the fitted background (`ion_fit.py`), error bars from the number of ions, and no
-error at each start of SciQLop 0.15. The archive has the six flybys, unchanged since April 2026, and nothing since the arrival at
-Mercury.
+State on 2026-12-27: 0.9.0 released and in the app store. The archive has the six flybys, unchanged since April 2026, and nothing
+since the arrival at Mercury.
 
 ## Needs a scientist
 
@@ -30,7 +28,7 @@ Mercury.
 ## Can be done now
 
 - [ ] In SciQLop 0.13 and 0.14 the dots and the error bars are missing, there is no line to drag, and the legends of the Fit Inspector
-      cover some points on the right. The right-click menu goes to the middle of the panel in 0.14, and does not exist in 0.13.
+      cover some points on the right. In 0.13 the points used by the fit are drawn hollow, like the others. The right-click menu goes to the middle of the panel in 0.14, and does not exist in 0.13.
 
 ## To fix elsewhere
 
