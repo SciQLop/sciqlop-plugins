@@ -165,9 +165,9 @@ The plugin fits whole UTC days. The result of each species, day, model and noise
 
 - **Getting there:** the MSA menu, or a right-click on a panel, then *MSA → Inspect the fit at the middle of the panel*.
 - **The line of text** under the slider gives the time of the record, the model kept, or why there is none.
-- **Top plot:** the energy flux. Filled points were used, hollow points are below the noise floor. The red line is the noise floor, or the background when it is fitted.
-- **Bottom plot:** the phase-space density with the same points. The thick red line is the best model, and the thin coloured lines are its populations and its background. The grey lines are the other models that converged.
-- **Table:** every model that converged for this record, best first, with its χ², moments and populations.
+- **Main plot:** the flux, or the phase-space density with the **Plot** choice. Filled points were used, hollow points are below the noise floor. The thick red line is the model, and the other coloured lines are its populations and its background. The grey line is the noise floor.
+- **Lower plot:** the measured points divided by the model. A good fit leaves them scattered around 1, within their error bars. Points that stay on one side over many energies mean that the plasma does not have the shape of the model.
+- **Table:** every model that converged for this record, best first, with its χ², moments and populations. Select a row to draw that model.
 - **Only records with a fit:** the slider skips the records where no model converged.
 
 The scales are the same for the whole day, so records can be compared.

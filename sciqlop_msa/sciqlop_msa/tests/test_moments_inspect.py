@@ -36,35 +36,44 @@ def test_record_without_usable_points_has_no_candidates_and_no_accepted_fit():
     assert view.accepted is None
 
 
-def test_best_curves_put_each_population_in_its_column_and_absent_ones_as_nan():
+def test_the_curves_of_a_model_are_its_populations_and_their_sum():
     view = _view()
-    columns = moments_inspect.BEST_CURVE_LABELS
 
-    curves = moments_inspect.best_curves(view, A)
+    energy, curves = moments_inspect.model_curves(view, A)
 
-    assert curves.shape == (len(view.energy), len(columns))
     assert view.candidates[0].model == "max_kap"
-    assert np.isnan(curves[:, columns.index("warm")]).all()
-    assert np.isnan(curves[:, columns.index("background")]).all()
-    np.testing.assert_allclose(curves[:, columns.index("total")],
-                               curves[:, columns.index("core")] + curves[:, columns.index("hot")])
+    assert set(curves) == {"core", "hot", "total"}
+    np.testing.assert_allclose(curves["total"], curves["core"] + curves["hot"])
+    assert (energy[0], energy[-1]) == pytest.approx((view.energy.min(), view.energy.max()))
 
 
-def test_candidate_totals_has_one_column_per_model_and_nan_for_a_failed_one():
+def test_a_lone_population_is_not_drawn_twice():
+    view = _view()
+    view.candidates = [moments_fit.fit_max(view.energy, view.f_obs, view.used, A)]
+
+    assert set(moments_inspect.model_curves(view, A)[1]) == {"total"}
+
+
+def test_every_model_of_the_table_has_its_curves():
+    view = _view()
+    second = moments_inspect.model_curves(view, A, 1)[1]["total"]
+
+    assert not np.allclose(second, moments_inspect.model_curves(view, A, 0)[1]["total"], rtol=1e-3, atol=0)
+
+
+def test_measured_over_model_is_one_where_the_model_is_right():
     view = _view()
 
-    totals = moments_inspect.candidate_totals(view, A)
+    ratio = moments_inspect.measured_over_model(view, A)
 
-    assert totals.shape == (len(view.energy), len(moments_inspect.CANDIDATE_MODELS))
-    assert np.isnan(totals[:, moments_inspect.CANDIDATE_MODELS.index("2max_kap")]).all()
-    assert np.isfinite(totals[:, moments_inspect.CANDIDATE_MODELS.index("max_kap")]).all()
+    np.testing.assert_allclose(ratio[view.used], 1, rtol=0.2)
 
 
-def test_curves_of_a_record_without_candidates_are_all_nan():
+def test_a_record_without_candidates_has_no_curve():
     view = _view(index=1)
 
-    assert np.isnan(moments_inspect.best_curves(view, A)).all()
-    assert np.isnan(moments_inspect.candidate_totals(view, A)).all()
+    assert moments_inspect.model_curves(view, A)[1] == {}
+    assert np.isnan(moments_inspect.measured_over_model(view, A)).all()
 
 
 def test_load_day_reports_a_failed_fetch_instead_of_raising():
@@ -103,10 +112,6 @@ def test_inspectable_records_skip_records_without_candidates_on_request():
 
     assert moments_inspect.inspectable_records(fits, fitted_only=True) == [0]
     assert moments_inspect.inspectable_records(fits, fitted_only=False) == [0, 1]
-
-
-def test_candidate_totals_has_a_column_for_every_model():
-    assert moments_inspect.CANDIDATE_MODELS == tuple(moments_fit.FIT_MODELS)
 
 
 def test_load_day_fits_with_the_chosen_model():
@@ -160,12 +165,11 @@ def test_a_fitted_background_is_shown_with_the_populations():
     from sciqlop_msa.tests.test_ion_fit import maxwellian_ions
 
     view = _background_view(maxwellian_ions(1.0, 800.0))
-    curves = moments_inspect.best_curves(view, A)
+    energy, curves = moments_inspect.model_curves(view, A)
 
     assert view.used.all() and view.accepted
     assert view.level_flux == pytest.approx(0.5 * moments_fit.FLUX_PER_ION, rel=0.5)
-    flux_of_background = curves[:, moments_inspect.BEST_CURVE_LABELS.index("background")] / \
-        moments_fit.flux_to_phase_space_density(view.energy, 1.0, A, 1)
+    flux_of_background = curves["background"] / moments_fit.flux_to_phase_space_density(energy, 1.0, A, 1)
     np.testing.assert_allclose(flux_of_background, view.level_flux)
     assert "background" in moments_inspect.populations_text(view.accepted)
 

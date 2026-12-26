@@ -12,15 +12,13 @@ import numpy as np
 from .credentials import login_problem
 from .moments_compute import MIN_POINTS_TO_FIT, DayFits, fit_day
 from .moments_errors import NOT_FIXED
-from .moments_fit import (BACKGROUND, DEFAULT_FLOOR, FIT_MODELS, FLUX_PER_ION, MODEL_CHOICES, SPECIES_LABELS,
+from .moments_fit import (BACKGROUND, DEFAULT_FLOOR, FLUX_PER_ION, MODEL_CHOICES, SPECIES_LABELS,
                           SPECIES_MASS_TABLE, FitResult, accepted_fit, chi2_limit, floor_flux,
                           flux_to_phase_space_density, kinetic_energy_eV, model_components, populations, usable_points)
 from .moments_source import DaySpectra, fetch_day
 
 log = logging.getLogger(__name__)
 
-BEST_CURVE_LABELS = ("core", "warm", "hot", "background", "total")
-CANDIDATE_MODELS = tuple(FIT_MODELS)
 MODEL_LABELS = {model: label for label, model in MODEL_CHOICES.items()}
 
 
@@ -154,26 +152,19 @@ def _points_and_level(flux: np.ndarray, f_obs: np.ndarray, candidates: list, flo
     return dict(used=np.isfinite(flux), level_flux=level)
 
 
-def _nan_columns(view: RecordView, count: int) -> np.ndarray:
-    return np.full((len(view.energy), count), np.nan)
+def _components_and_total(candidate: FitResult, energy: np.ndarray, A: float) -> dict:
+    components = model_components(candidate.params, energy, A)
+    total = sum(components.values())
+    return {**(components if len(components) > 1 else {}), "total": total}
 
 
-def best_curves(view: RecordView, A: float) -> np.ndarray:
-    """Columns follow BEST_CURVE_LABELS; those the best model lacks stay NaN."""
-    curves = _nan_columns(view, len(BEST_CURVE_LABELS))
+def model_curves(view: RecordView, A: float, candidate: int = 0) -> tuple:
+    """Energies close enough for smooth curves, and the phase-space density there of a model and its populations."""
+    energy = np.geomspace(view.energy.min(), view.energy.max(), 300)
+    return energy, _components_and_total(view.candidates[candidate], energy, A) if view.candidates else {}
+
+
+def measured_over_model(view: RecordView, A: float, candidate: int = 0) -> np.ndarray:
     if not view.candidates:
-        return curves
-    components = model_components(view.candidates[0].params, view.energy, A)
-    for name, values in components.items():
-        curves[:, BEST_CURVE_LABELS.index(name)] = values
-    curves[:, -1] = sum(components.values())
-    return curves
-
-
-def candidate_totals(view: RecordView, A: float) -> np.ndarray:
-    """Columns follow CANDIDATE_MODELS; a model that did not converge stays NaN."""
-    totals = _nan_columns(view, len(CANDIDATE_MODELS))
-    for candidate in view.candidates:
-        totals[:, CANDIDATE_MODELS.index(candidate.model)] = sum(
-            model_components(candidate.params, view.energy, A).values())
-    return totals
+        return np.full(len(view.energy), np.nan)
+    return view.f_obs / _components_and_total(view.candidates[candidate], view.energy, A)["total"]

@@ -4,20 +4,20 @@ from PySide6.QtWidgets import QApplication
 from sciqlop_msa.fit_plots import FitPlots
 
 
-def _legends_shown(widget, height):
+def _legend_shown(widget, height):
     widget.resize(500, height)
     QApplication.processEvents()
-    return {plot.legend().is_visible() for plot in (widget.flux_plot, widget.psd_plot)}
+    return widget.spectrum_plot.legend().is_visible()
 
 
-def test_legends_leave_when_they_would_cover_the_points():
+def test_the_legend_leaves_when_it_would_cover_the_points():
     QApplication.instance() or QApplication([])
     widget = FitPlots()
     widget.show()
 
-    assert _legends_shown(widget, 600) == {True}
-    assert _legends_shown(widget, 350) == {False}
-    assert _legends_shown(widget, 600) == {True}
+    assert _legend_shown(widget, 600)
+    assert not _legend_shown(widget, 300)
+    assert _legend_shown(widget, 600)
 
 
 class _OldGraph:
@@ -36,10 +36,10 @@ def test_a_spectrum_is_drawn_by_an_older_sciqlop(monkeypatch):
     QApplication.instance() or QApplication([])
     monkeypatch.delattr("SciQLopPlots.SciQLopPlot.error_bars", raising=False)
     widget, day = FitPlots(), _day()
-    for plot in (widget.flux_plot, widget.psd_plot):
+    for plot in (widget.spectrum_plot, widget.ratio_plot):
         for name in ("line", "scatter"):
             monkeypatch.setattr(plot, name, lambda *_: _OldGraph())
 
     widget.show_record(record_view(day.spectra, day.fits, 0, "h_plus", "legacy"), 1.0)
 
-    assert len(widget.used_points) == 2
+    assert len(widget.used_points) == 2 and len(widget.points) == 4

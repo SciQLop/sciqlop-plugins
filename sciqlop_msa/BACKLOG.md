@@ -3,6 +3,8 @@
 State on 2026-12-27: 0.9.1 released and in the app store. The archive has the six flybys, unchanged since April 2026, and nothing
 since the arrival at Mercury.
 
+Not released yet: the Fit Inspector shows the points and the model in one plot, and their ratio below.
+
 ## Needs a scientist
 
 - [ ] **Which noise floor by default?** 30 counts today, as the instrument team asked before knowing this: a floor invents a cold core in a faint
@@ -32,6 +34,8 @@ since the arrival at Mercury.
 
 ## To fix elsewhere
 
+- [ ] SciQLopPlots: `VPlotsAlign` measures the tick labels 16 ms after a scale changes, sometimes before they are drawn, and leaves the
+      plots of a panel misaligned. The Fit Inspector asks for a second alignment.
 - [ ] SciQLop: `user_api` has no error bars. `quicklooks.py` goes through `graph._impl`.
 - [ ] SciQLop: a colour map starts in log scale, so `graph.z_log_scale = True` changes nothing and is not seen as the user's choice.
       The `SCALETYP` of the file then makes it linear when the data arrives (`core/plot_hints.py`, `_set_unless_user_changed`).

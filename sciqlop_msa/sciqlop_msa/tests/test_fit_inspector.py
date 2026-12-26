@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 from sciqlop_msa import fit_inspector, moments_compute, moments_inspect
 from sciqlop_msa.flybys import flybys
-from sciqlop_msa.moments_fit import FLUX_PER_ION
+from sciqlop_msa.moments_fit import FLUX_PER_ION, SPECIES_MASS_TABLE
 from sciqlop_msa.moments_errors import bounds, measurement_sigma
 from sciqlop_msa.moments_inspect import LoadedDay
 from sciqlop_msa.moments_source import DaySpectra
@@ -79,22 +79,88 @@ def test_nothing_is_loaded_until_the_inspector_is_shown(inspector, requests):
     assert len(requests) == 1
 
 
-def test_both_plots_show_every_point_of_the_day(shown):
-    f_low, f_high = _range(shown.plots.psd_plot.y_axis())
-    flux_low, flux_high = _range(shown.plots.flux_plot.y_axis())
+def _show_as(shown, quantity):
+    shown.quantity.setCurrentIndex(shown.quantity.findData(quantity))
+
+
+_QUANTITIES = pytest.mark.parametrize("quantity, measured", [("flux", "flux"), ("f", "f_obs")])
+
+
+@_QUANTITIES
+def test_the_spectrum_shows_every_point_of_the_day(shown, quantity, measured):
+    _show_as(shown, quantity)
+    low, high = _range(shown.plots.spectrum_plot.y_axis())
 
     for record in (0, 2):
-        view = shown.view_of(record)
-        assert f_low <= view.f_obs[view.f_obs > 0].min() and view.f_obs.max() <= f_high
-        assert flux_low <= view.flux[view.flux > 0].min() and view.flux.max() <= flux_high
+        values = getattr(shown.view_of(record), measured)
+        assert low <= values[values > 0].min() and values.max() <= high
 
 
 def test_the_scale_stays_still_from_one_record_to_the_next(shown):
-    before = _range(shown.plots.psd_plot.y_axis())
+    before = _range(shown.plots.spectrum_plot.y_axis())
 
     shown.next_button.click()
 
-    assert shown.record == 2 and _range(shown.plots.psd_plot.y_axis()) == before
+    assert shown.record == 2 and _range(shown.plots.spectrum_plot.y_axis()) == before
+
+
+def test_both_plots_have_the_same_energies(shown):
+    shown.plots.spectrum_plot.x_axis().set_range(20.0, 300.0)
+    QApplication.processEvents()
+
+    assert _range(shown.plots.ratio_plot.x_axis()) == pytest.approx((20.0, 300.0))
+
+
+@_QUANTITIES
+def test_the_plots_are_aligned(shown, quantity, measured):
+    if not hasattr(shown.plots.ratio_plot, "key_at_pixel"):
+        pytest.skip("no way to ask before SciQLop 0.15")
+    _show_as(shown, quantity)
+
+    _spin_until(lambda: shown.plots.spectrum_plot.key_at_pixel(400) ==
+                pytest.approx(shown.plots.ratio_plot.key_at_pixel(400), rel=1e-6))
+
+
+@_QUANTITIES
+def test_the_models_are_drawn_over_the_points(shown, quantity, measured):
+    _show_as(shown, quantity)
+    view = shown.view_of(shown.record)
+    energy, total = (np.asarray(a).ravel() for a in shown.plots.graphs["total"].data()[:2])
+
+    at_the_points = np.exp(np.interp(np.log(view.energy[view.used]), np.log(energy), np.log(total)))
+    np.testing.assert_allclose(at_the_points, getattr(view, measured)[view.used], rtol=0.3)
+
+
+def _model_drawn(shown):
+    name = shown.plots.graphs["total"].name
+    return name() if callable(name) else name  # a property before SciQLop 0.15
+
+
+def test_choosing_a_row_of_the_table_draws_its_model(shown):
+    assert shown.table.rowCount() == 2 and shown.table.currentRow() == 0
+    best = np.array(shown.plots.graphs["total"].data()[1])
+
+    shown.table.selectRow(1)
+
+    assert _model_drawn(shown) == shown.table.item(1, 0).text()
+    assert not np.allclose(shown.plots.graphs["total"].data()[1], best, rtol=1e-3, atol=0)
+    shown.next_button.click()
+    assert shown.table.currentRow() == 0 and _model_drawn(shown) == shown.table.item(0, 0).text()
+
+
+def test_the_legend_names_only_what_is_drawn(shown):
+    legend = shown.plots.spectrum_plot.legend()
+    if not hasattr(legend, "row_labels"):
+        pytest.skip("a curve leaves the legend from SciQLop 0.15")
+
+    assert list(legend.row_labels()) == ["Used by the fit", "Below the noise floor", "Maxwellian + kappa", "Core",
+                                         "Hot", "Noise floor"]
+
+
+def test_the_model_is_drawn_over_its_populations(shown):
+    drawn = list(shown.plots.graphs)
+
+    assert all(drawn.index(name) < drawn.index("total") for name in ("core", "warm", "hot", "background", "floor"))
 
 
 def test_curves_are_never_cut_between_two_energies(shown):
@@ -242,18 +308,13 @@ def test_the_plots_follow_a_dark_window(shown):
     shown.setPalette(dark)
     QApplication.processEvents()
 
-    assert shown.plots.psd_plot.theme().background().name() == "#101020"
+    assert shown.plots.ratio_plot.theme().background().name() == "#101020"
     assert {color.name() for graph in shown.plots.used_points for color in graph.colors()} == {"#f0f0f0"}
 
 
 def _needs_error_bars(shown):
-    if not hasattr(shown.plots.flux_plot, "error_bars"):
+    if not hasattr(shown.plots.spectrum_plot, "error_bars"):
         pytest.skip("error bars need SciQLop 0.15")
-
-
-def test_the_error_bars_add_nothing_to_the_legends(shown):
-    _needs_error_bars(shown)
-    assert [g.name() for g in shown.plots.points.values()] == ["Used by the fit", "Below the noise floor"] * 2
 
 
 def test_the_bar_of_a_single_ion_fits_in_the_plots(shown):
@@ -265,18 +326,23 @@ def test_the_bar_of_a_single_ion_fits_in_the_plots(shown):
     assert ranges.flux[0] < low.min() and high.max() < ranges.flux[1]
 
 
-@pytest.mark.parametrize("prefix, measured", [("flux", "flux"), ("f", "f_obs")])
-def test_every_point_has_its_error_bar(shown, prefix, measured):
-    _needs_error_bars(shown)
-    view = shown.view_of(shown.record)
-    drawn = {points: np.asarray(shown.plots.points[f"{prefix}_{points}"].data()[1]) for points in ("used", "dropped")}
+def _check_bars(graph, mask, expected, flux):
+    value, low, high = np.asarray(graph.data()[1]).T
+    assert (np.isfinite(value) == mask).all()
+    np.testing.assert_allclose(value[mask], expected[mask])
+    np.testing.assert_allclose((low[mask], high[mask]), bounds(expected[mask], measurement_sigma(flux[mask])))
 
-    for points, mask in (("used", view.used), ("dropped", ~view.used & (view.flux > 0))):
-        value, low, high = drawn[points].T
-        expected = getattr(view, measured)[mask]
-        assert (np.isfinite(value) == mask).all()
-        np.testing.assert_allclose(value[mask], expected)
-        np.testing.assert_allclose((low[mask], high[mask]), bounds(expected, measurement_sigma(view.flux[mask])))
+
+@_QUANTITIES
+def test_every_point_has_its_error_bar(shown, quantity, measured):
+    _needs_error_bars(shown)
+    _show_as(shown, quantity)
+    view, points = shown.view_of(shown.record), shown.plots.points
+    ratio = moments_inspect.measured_over_model(view, SPECIES_MASS_TABLE["h_plus"][0])
+
+    for name, mask in (("used", view.used), ("dropped", ~view.used & (view.flux > 0))):
+        _check_bars(points[name], mask, getattr(view, measured), view.flux)
+        _check_bars(points[f"ratio_{name}"], mask, ratio, view.flux)
 
 
 def test_a_moment_reads_with_its_error():

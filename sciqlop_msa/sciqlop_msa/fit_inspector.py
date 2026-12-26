@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFileDia
                                QLabel, QPushButton, QSlider, QTableWidget, QTableWidgetItem, QTabWidget,
                                QTextBrowser, QToolButton, QVBoxLayout, QWidget)
 
-from .fit_plots import FitPlots
+from .fit_plots import QUANTITIES, FitPlots
 from .flybys import flybys
 from .moments_errors import MOMENTS
 from .moments_export import write_moments
@@ -17,6 +17,9 @@ from .moments_inspect import MODEL_LABELS, RecordView, day_ranges, inspectable_r
     nearest_record, populations_text, record_view
 
 _TABLE_COLUMNS = ("Model", "χ²", "n (cm⁻³)", "T core (eV)", "T hot (eV)", "Populations", "Verdict")
+
+
+_ROWS_SHOWN = 2  # what the automatic choice tries
 
 
 def _method_doc() -> QTextBrowser:
@@ -110,6 +113,7 @@ class FitInspector(QWidget):
         self.day.setCurrentIndex(self._index_of_day(flybys()[-1].closest_approach))
         self.model = _combo(MODEL_CHOICES, "Which models to try. The Method tab describes them")
         self.floor = _combo(FLOOR_CHOICES, "Which points a fit may use. The Method tab says what it changes")
+        self.quantity = _combo(QUANTITIES, "What the main plot shows. The fit is the same")
         self.previous_button = _step_button(Qt.LeftArrow, "Previous record")
         self.next_button = _step_button(Qt.RightArrow, "Next record")
         self.slider = QSlider(Qt.Horizontal)
@@ -127,16 +131,19 @@ class FitInspector(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().hide()
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setToolTip("Select a model to draw it")
         self._enable_steps(False)
 
     def _lay_out(self) -> None:
         choices, steps = QGridLayout(), QHBoxLayout()
-        for i, (label, widget) in enumerate((("Ions", self.species), ("Day", self.day), ("Model", self.model),
-                                             ("Noise floor", self.floor))):
-            choices.addWidget(QLabel(label), i // 2, 2 * (i % 2))
-            choices.addWidget(widget, i // 2, 2 * (i % 2) + 1)
-        choices.addWidget(self.export_button, 1, 5)
-        choices.setColumnStretch(4, 1)
+        for i, (label, widget) in enumerate((("Ions", self.species), ("Day", self.day), ("Plot", self.quantity),
+                                             ("Model", self.model), ("Noise floor", self.floor))):
+            choices.addWidget(QLabel(label), i // 3, 2 * (i % 3))
+            choices.addWidget(widget, i // 3, 2 * (i % 3) + 1)
+        choices.addWidget(self.export_button, 1, 7)
+        choices.setColumnStretch(6, 1)
         for widget in (self.previous_button, self.slider, self.next_button, self.fitted_only):
             steps.addWidget(widget)
         inspector = QWidget()
@@ -144,8 +151,10 @@ class FitInspector(QWidget):
         layout.addLayout(choices)
         layout.addLayout(steps)
         layout.addWidget(self.status)
-        layout.addWidget(self.plots, stretch=5)
-        layout.addWidget(self.table, stretch=1)
+        layout.addWidget(self.plots, stretch=1)
+        self.table.setFixedHeight(self.table.horizontalHeader().sizeHint().height()
+                                  + int((_ROWS_SHOWN + 0.6) * self.table.verticalHeader().defaultSectionSize()))
+        layout.addWidget(self.table)
         self.tabs = QTabWidget()
         self.tabs.addTab(inspector, "Inspector")
         self.tabs.addTab(_method_doc(), "Method")
@@ -154,6 +163,8 @@ class FitInspector(QWidget):
     def _connect(self) -> None:
         for combo in (self.species, self.day, self.model, self.floor):
             combo.currentIndexChanged.connect(self._load)
+        self.quantity.currentIndexChanged.connect(lambda: self.plots.set_quantity(self.quantity.currentData()))
+        self.table.itemSelectionChanged.connect(self._draw_selected_model)
         self.slider.valueChanged.connect(self._show_record)
         self.previous_button.clicked.connect(lambda: self.slider.setValue(self.slider.value() - 1))
         self.next_button.clicked.connect(lambda: self.slider.setValue(self.slider.value() + 1))
@@ -255,11 +266,18 @@ class FitInspector(QWidget):
             return
         view = self.view_of(self.record)
         self._goal_time = view.time
-        self.plots.show_record(view, SPECIES_MASS_TABLE[self._day_data[0]][0])
         self._fill_table(view)
+        self._draw(view, 0)
         self._enable_steps(True)
         self.status.setText(self._describe(view))
         self.record_shown.emit(view.time)
+
+    def _draw(self, view: RecordView, candidate: int) -> None:
+        self.plots.show_record(view, SPECIES_MASS_TABLE[self._day_data[0]][0], candidate)
+
+    def _draw_selected_model(self) -> None:
+        if self.record is not None and self.table.selectedItems():
+            self._draw(self.view_of(self.record), self.table.currentRow())
 
     def _describe(self, view: RecordView) -> str:
         return (f"{SPECIES_LABELS[self._day_data[0]]}, {_utc(view.time):%Y-%m-%d %H:%M:%S} UTC "
@@ -287,10 +305,12 @@ class FitInspector(QWidget):
 
     def _fill_table(self, view: RecordView) -> None:
         rows = _table_rows(view)
-        self.table.setRowCount(len(rows))
-        for r, row in enumerate(rows):
-            for c, text in enumerate(row):
-                item = QTableWidgetItem(text)
-                item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
-                self.table.setItem(r, c, item)
+        with QSignalBlocker(self.table):
+            self.table.setRowCount(len(rows))
+            for r, row in enumerate(rows):
+                for c, text in enumerate(row):
+                    item = QTableWidgetItem(text)
+                    item.setFlags(Qt.ItemIsSelectable | Qt.ItemIsEnabled)
+                    self.table.setItem(r, c, item)
+            self.table.selectRow(0)
         self.table.resizeColumnsToContents()

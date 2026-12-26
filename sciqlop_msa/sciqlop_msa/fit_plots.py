@@ -1,42 +1,45 @@
-"""The two plots of the Fit Inspector: what MSA measured, and how the models follow it."""
+"""The two plots of the Fit Inspector: what MSA measured with a model over it, and how far apart they are."""
 import numpy as np
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer
+from PySide6.QtGui import QColor, QPalette, QResizeEvent
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from .moments_errors import bounds, measurement_sigma
-from .moments_inspect import BEST_CURVE_LABELS, CANDIDATE_MODELS, MODEL_LABELS, DayRanges, RecordView, best_curves, \
-    candidate_totals
+from .moments_fit import flux_to_phase_space_density
+from .moments_inspect import MODEL_LABELS, DayRanges, RecordView, measured_over_model, model_curves
+
+QUANTITIES = {"Flux": "flux", "Phase-space density": "f"}
+_Y_LABELS = {"flux": "Flux (cm⁻² s⁻¹ sr⁻¹)", "f": "f (s³ m⁻⁶)"}
+# Where a spectrum leaves room: at low energy it has little flux, and a flat top in phase-space density.
+_LEGEND_CORNERS = {"flux": Qt.AlignLeft | Qt.AlignTop, "f": Qt.AlignLeft | Qt.AlignBottom}
 
 # Mid tones, readable on a light and on a dark background.
-_DROPPED, _FLOOR, _OTHER = QColor("#9ca3af"), QColor("#dc2626"), QColor("#9ca3af")
-_BEST_COLORS = {"core": QColor("#3b82f6"), "warm": QColor("#16a34a"), "hot": QColor("#f97316"),
-                "background": QColor("#a855f7"), "total": QColor("#ef4444")}
-# Below this height the legends would cover the points.
-_HEIGHT_WITH_LEGENDS = 450
+_GREY = QColor("#8b93a1")
+_CURVES = {"total": ("Model", QColor("#e11d48")), "core": ("Core", QColor("#3b82f6")),
+           "warm": ("Warm", QColor("#16a34a")), "hot": ("Hot", QColor("#d97706")),
+           "background": ("Background", QColor("#a855f7")), "floor": ("Noise floor", _GREY)}
+# A single ion over the faintest background, with its error bar.
+_RATIOS_SHOWN = (1 / 30, 30.0)
+_LABELS_DRAWN_AFTER = 150  # ms
+# Below this height the legend would cover the points.
+_HEIGHT_WITH_LEGEND = 380
 
 
-def _log_plot(y_label: str, legend_corner, legend_columns: int):
+def _log_plot(y_label: str):
     from SciQLopPlots import SciQLopPlot
 
     plot = SciQLopPlot()
     for axis, label in ((plot.x_axis(), "Kinetic energy (eV)"), (plot.y_axis(), y_label)):
         axis.set_log(True)
         axis.set_label(label)
-    _place_legend(plot.legend(), legend_corner, legend_columns)
+        _set_if_possible(axis, "set_number_format", "e", 0)
     return plot
 
 
-def _place_legend(legend, corner, columns: int) -> None:
-    if hasattr(legend, "set_columns"):  # SciQLop 0.15
-        legend.set_alignment(corner)
-        legend.set_columns(columns)
-
-
-def _set_if_possible(graph, setter: str, value) -> None:
-    """SciQLop 0.13 and 0.14 have neither the width of a line nor, for 0.13, its gaps."""
-    if hasattr(graph, setter):
-        getattr(graph, setter)(value)
+def _set_if_possible(thing, setter: str, *values) -> None:
+    """SciQLop 0.13 and 0.14 lack most of what sets the look of a curve and of an axis."""
+    if hasattr(thing, setter):
+        getattr(thing, setter)(*values)
 
 
 def _where(mask: np.ndarray, values: np.ndarray) -> np.ndarray:
@@ -57,95 +60,151 @@ def _points(plot, energy: np.ndarray, label: str, color: QColor, marker):
     return graph
 
 
+def _has_values(graph) -> bool:
+    return bool(np.isfinite(np.asarray(graph.data()[1])).any())
+
+
 class FitPlots(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        # The legends sit where a spectrum leaves room: it has little flux, and a flat top, at low energy.
-        self.flux_plot = _log_plot("Flux (cm⁻² s⁻¹ sr⁻¹)", Qt.AlignLeft | Qt.AlignTop, 1)
-        self.psd_plot = _log_plot("f (s³ m⁻⁶)", Qt.AlignLeft | Qt.AlignBottom, 2)
-        self._graphs = {}
+        self.spectrum_plot, self.ratio_plot = _log_plot(_Y_LABELS["flux"]), _log_plot("Data / model")
+        self.graphs = {}
+        self._quantity, self._ranges, self._shown = "flux", None, None
+        self._lay_out()
+        self._place_legend()
+        self._follow_theme()
+
+    def _lay_out(self) -> None:
+        from SciQLopPlots import SciQLopMultiPlotPanel
+
+        # It gives both plots the same energies, one above the other.
+        self._panel = SciQLopMultiPlotPanel(synchronize_x=True, synchronize_time=False)
+        for plot, height in ((self.spectrum_plot, 5), (self.ratio_plot, 2)):
+            self._panel.add_plot(plot)
+            if hasattr(self._panel, "set_plot_stretch"):  # SciQLop 0.14
+                self._panel.set_plot_stretch(plot, height)
+        self.spectrum_plot.x_axis().set_label("")
+        self.spectrum_plot.x_axis().set_tick_labels_visible(False)
+        self.ratio_plot.legend().set_visible(False)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.flux_plot, stretch=2)
-        layout.addWidget(self.psd_plot, stretch=3)
-        self._follow_theme()
+        layout.addWidget(self._panel)
 
     @property
     def curves(self) -> list:
-        return [self._graphs[name] for name in ("floor", "others", *BEST_CURVE_LABELS) if name in self._graphs]
+        return [g for name, g in self.graphs.items() if name not in self.points]
 
     @property
     def points(self) -> dict:
-        return {name: g for name, g in self._graphs.items() if name.endswith(("_used", "_dropped"))}
+        return {name: g for name, g in self.graphs.items() if name.endswith(("used", "dropped"))}
 
     @property
     def used_points(self) -> list:
-        return [g for name, g in self.points.items() if name.endswith("_used")]
+        return [g for name, g in self.points.items() if name.endswith("used")]
+
+    def set_quantity(self, quantity: str) -> None:
+        self._quantity = quantity
+        self.spectrum_plot.y_axis().set_label(_Y_LABELS[quantity])
+        self._place_legend()
+        if self._ranges:
+            self._set_spectrum_range()
+        if self._shown:
+            self.show_record(*self._shown)
 
     def set_ranges(self, ranges: DayRanges) -> None:
         """The same for a whole day: records compare, and a zoom survives stepping through them."""
-        for plot, y_range in ((self.flux_plot, ranges.flux), (self.psd_plot, ranges.f)):
+        self._ranges = ranges
+        for plot in (self.spectrum_plot, self.ratio_plot):
             plot.x_axis().set_range(*ranges.energy)
-            plot.y_axis().set_range(*y_range)
+        self.ratio_plot.y_axis().set_range(*_RATIOS_SHOWN)
+        self._set_spectrum_range()
 
-    def show_record(self, view: RecordView, A: float) -> None:
-        if not self._graphs:
+    def _set_spectrum_range(self) -> None:
+        self.spectrum_plot.y_axis().set_range(*getattr(self._ranges, self._quantity))
+        QTimer.singleShot(_LABELS_DRAWN_AFTER, self, self._align)
+
+    def _align(self) -> None:
+        """The panel aligns its plots as soon as a scale changes, before the new labels have their width.
+        It does it again when a plot is resized."""
+        size = self.ratio_plot.size()
+        QCoreApplication.sendEvent(self.ratio_plot, QResizeEvent(size, size))
+
+    def show_record(self, view: RecordView, A: float, candidate: int = 0) -> None:
+        if not self.graphs:
             self._create_graphs(view.energy)
-        best, others = best_curves(view, A), candidate_totals(view, A)
+        self._shown = (view, A, candidate)
+        self._show_points("", view, view.flux if self._quantity == "flux" else view.f_obs)
+        self._show_points("ratio_", view, measured_over_model(view, A, candidate))
+        self._show_curves(view, A, candidate)
+        self._list_in_legend()
+
+    def _show_points(self, prefix: str, view: RecordView, values: np.ndarray) -> None:
+        for name, mask in (("used", view.used), ("dropped", ~view.used)):
+            points = _where(mask, values)
+            self._set(prefix + name, view.energy, _with_bounds(points, view.flux) if self._has_bars else points)
+
+    def _show_curves(self, view: RecordView, A: float, candidate: int) -> None:
+        energy, curves = model_curves(view, A, candidate)
+        f_per_flux = flux_to_phase_space_density(energy, 1.0, A, 1)
+        if "background" not in curves:
+            curves["floor"] = view.level_flux * f_per_flux
+        unit = f_per_flux if self._quantity == "flux" else 1.0
+        for name in _CURVES:
+            self._set(name, energy, curves.get(name, np.full(len(energy), np.nan)) / unit)
+        self._set("one", energy, np.ones(len(energy)))
         if view.candidates:
-            others[:, CANDIDATE_MODELS.index(view.candidates[0].model)] = np.nan
-        self._set("floor", view.energy, np.full(len(view.energy), view.level_flux))
-        for prefix, measured in (("flux", view.flux), ("f", view.f_obs)):
-            for points, mask in (("used", view.used), ("dropped", ~view.used)):
-                self._set_points(f"{prefix}_{points}", view, _where(mask, measured))
-        self._set("others", view.energy, others)
-        for column, name in enumerate(BEST_CURVE_LABELS):
-            self._set(name, view.energy, best[:, column])
+            self.graphs["total"].set_name(MODEL_LABELS[view.candidates[candidate].model])
 
     def clear(self) -> None:
-        for name, graph in self._graphs.items():
-            energy = np.array([1.0, 2.0])
-            columns = len(CANDIDATE_MODELS) if name == "others" else 3 if self._has_bars(name) else 1
-            graph.set_data(energy, np.squeeze(np.full((2, columns), np.nan)))
+        self._shown = None
+        for name in self.graphs:
+            columns = (3,) if name in self.points and self._has_bars else ()
+            self._set(name, np.array([1.0, 2.0]), np.full((2, *columns), np.nan))
 
-    def _set_points(self, name: str, view: RecordView, values: np.ndarray) -> None:
-        self._set(name, view.energy, _with_bounds(values, view.flux) if self._has_bars(name) else values)
-
-    def _has_bars(self, name: str) -> bool:
-        return name in self.points and hasattr(self.flux_plot, "error_bars")
+    @property
+    def _has_bars(self) -> bool:
+        return hasattr(self.spectrum_plot, "error_bars")
 
     def _set(self, name: str, energy: np.ndarray, values: np.ndarray) -> None:
-        self._graphs[name].set_data(energy, np.ascontiguousarray(values))
+        self.graphs[name].set_data(energy, np.ascontiguousarray(values))
+
+    def _list_in_legend(self) -> None:
+        """Only what is drawn, always in the same order: a curve that comes back would go last."""
+        in_order = [self.graphs[name] for name in ("used", "dropped", *_CURVES)]
+        graphs = [g for g in in_order if hasattr(g, "set_in_legend")]  # SciQLop 0.15
+        for graph in graphs:
+            graph.set_in_legend(False)
+        for graph in filter(_has_values, graphs):
+            graph.set_in_legend(True)
 
     def _create_graphs(self, energy: np.ndarray) -> None:
+        nan = np.full(len(energy), np.nan)
+        for name, (label, color) in reversed(_CURVES.items()):  # the model over its populations
+            self.graphs[name] = self.spectrum_plot.line(energy, nan, [label], [color])
+        self.graphs["one"] = self.ratio_plot.line(energy, nan, ["Model"], [_CURVES["total"][1]])
+        for curve in self.curves:
+            _set_if_possible(curve, "set_gap_threshold", 0)
+            _set_if_possible(curve, "set_line_width", 2)
+        _set_if_possible(self.graphs["total"], "set_line_width", 3)
+        self._create_points(energy)
+
+    def _create_points(self, energy: np.ndarray) -> None:
         from SciQLopPlots import GraphMarkerShape
 
         text = self.palette().color(QPalette.Text)
-        for prefix, plot in (("flux", self.flux_plot), ("f", self.psd_plot)):
-            self._graphs[f"{prefix}_used"] = _points(plot, energy, "Used by the fit", text,
-                                                     GraphMarkerShape.FilledCircle)
-            self._graphs[f"{prefix}_dropped"] = _points(plot, energy, "Below the noise floor", _DROPPED,
-                                                        GraphMarkerShape.Circle)
-        nan = np.full(len(energy), np.nan)
-        self._graphs["floor"] = self.flux_plot.line(energy, nan, ["Noise floor, or fitted background"], [_FLOOR])
-        self._create_model_graphs(energy, nan)
-        for curve in self.curves:
-            _set_if_possible(curve, "set_gap_threshold", 0)
+        for prefix, plot in (("", self.spectrum_plot), ("ratio_", self.ratio_plot)):
+            self.graphs[f"{prefix}used"] = _points(plot, energy, "Used by the fit", text, GraphMarkerShape.FilledCircle)
+            self.graphs[f"{prefix}dropped"] = _points(plot, energy, "Below the noise floor", _GREY,
+                                                      GraphMarkerShape.Circle)
 
-    def _create_model_graphs(self, energy: np.ndarray, nan: np.ndarray) -> None:
-        columns = np.full((len(energy), len(CANDIDATE_MODELS)), np.nan)
-        self._graphs["others"] = self.psd_plot.line(energy, columns, [MODEL_LABELS[m] for m in CANDIDATE_MODELS],
-                                                    [_OTHER] * len(CANDIDATE_MODELS))
-        self._graphs["others"].set_name("Other models")
-        for name in BEST_CURVE_LABELS:
-            label = "Best model, their sum" if name == "total" else name.capitalize()
-            self._graphs[name] = self.psd_plot.line(energy, nan, [label], [_BEST_COLORS[name]])
-        _set_if_possible(self._graphs["total"], "set_line_width", 2)
+    def _place_legend(self) -> None:
+        legend = self.spectrum_plot.legend()
+        if hasattr(legend, "set_alignment"):  # SciQLop 0.15
+            legend.set_alignment(_LEGEND_CORNERS[self._quantity])
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        for plot in (self.flux_plot, self.psd_plot):
-            plot.legend().set_visible(self.height() >= _HEIGHT_WITH_LEGENDS)
+        self.spectrum_plot.legend().set_visible(self.height() >= _HEIGHT_WITH_LEGEND)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -157,13 +216,13 @@ class FitPlots(QWidget):
 
         palette = self.palette()
         dark = palette.color(QPalette.Window).lightnessF() < 0.5
-        for plot in (self.flux_plot, self.psd_plot):
+        for plot in (self.spectrum_plot, self.ratio_plot):
             theme = SciQLopTheme.dark() if dark else SciQLopTheme.light()  # no parent: the plot takes ownership
             theme.set_background(palette.color(QPalette.Base))
             theme.set_foreground(palette.color(QPalette.Text))
             plot.set_theme(theme)
         for graph in self.used_points:
-            graph.set_colors([palette.color(QPalette.Text)] * (3 if hasattr(self.flux_plot, "error_bars") else 1))
-        for plot in (self.flux_plot, self.psd_plot):
+            graph.set_colors([palette.color(QPalette.Text)] * (3 if self._has_bars else 1))
+        for plot in (self.spectrum_plot, self.ratio_plot):
             # After the redraw set_theme asked for, which leaves the points in their previous colour.
             QTimer.singleShot(0, plot, plot.replot)
