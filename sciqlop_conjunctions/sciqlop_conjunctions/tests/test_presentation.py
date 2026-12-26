@@ -128,14 +128,14 @@ def measured(result, fraction=1.0):
 def test_measured_wind_has_its_columns():
     result = measured(find(RADIAL))
     titles = [c.title for c in columns(result, CONDITIONS)]
-    assert titles[-2] == "Measured wind, reference and partner (km/s)"
+    assert titles[-2] == "Measured wind (km/s)"
     row = [cell.text for cell in rows(result, CONDITIONS)[0]]
     assert row[-2] == "401 / 350"
 
 
 def test_little_or_no_measured_wind_is_said():
     assert [c.text for c in rows(measured(find(RADIAL), 0), CONDITIONS)[0]][-2] == "401 / none"
-    assert [c.text for c in rows(measured(find(RADIAL), 0.25), CONDITIONS)[0]][-2] == "401 / 350 (25% of the time)"
+    assert [c.text for c in rows(measured(find(RADIAL), 0.25), CONDITIONS)[0]][-2] == "401 / 350 (25%)"
 
 
 def test_the_angle_with_the_measured_wind_is_shown_and_disagreement_is_noted():
@@ -198,14 +198,14 @@ def test_the_instrument_that_measured_the_wind_is_shown():
         result = measured(find(RADIAL), fraction)
         return rows(replace(result, events=tuple(replace(e, attributes=e.attributes | {
             "partner_measured_wind_instrument": "SPAN-i"}) for e in result.events)), CONDITIONS)[0][-2].text
-    assert shown(1.0) == "401 / 350 (SPAN-i)" and shown(0.25) == "401 / 350 (SPAN-i, 25% of the time)"
+    assert shown(1.0) == "401 / 350 (SPAN-i)" and shown(0.25) == "401 / 350 (SPAN-i, 25%)"
 
 
 def test_the_distances_to_the_sun_are_shown():
     from sciqlop_conjunctions.places import with_places
     result = with_places(find(RADIAL, partners=("A",)), ORBITS.__getitem__)
     titles = [c.title for c in columns(result, CONDITIONS)]
-    cell = rows(result, CONDITIONS)[0][titles.index("Distance to the Sun, reference and partner (AU)")]
+    cell = rows(result, CONDITIONS)[0][titles.index("Distances (AU)")]
     a = result.events[0].attributes
     assert cell.text == f"{a['reference_distance_au']:.2f} / {a['partner_distance_au']:.2f}"
     assert not any("Distance to the Sun" in c.title for c in columns(find(RADIAL), CONDITIONS))
@@ -283,3 +283,12 @@ def test_events_can_be_picked_by_what_they_have_in_common():
 def test_a_copied_cell_is_never_a_formula_nor_several_cells(text, copied):
     from sciqlop_conjunctions.presentation import Cell, as_text
     assert as_text(["t"], [[Cell(text, 0)]]) == f"t\n{copied}"
+
+
+def test_a_partner_without_any_orbit_is_not_hidden_among_the_notes():
+    from dataclasses import replace
+    from sciqlop_conjunctions.presentation import notes
+    result = find(RADIAL, partners=("A", "B"))
+    unknown = {"B": {id: (times, numbers * float("nan")) for id, (times, numbers) in result.curves["B"].items()}}
+    result = replace(result, curves=result.curves | unknown, warnings=("R: no orbit in 2020", "B: no orbit from 2024 to 2025"))
+    assert notes(result, CONDITIONS) == (["B: no orbit from 2024 to 2025"], ["R: no orbit in 2020"])

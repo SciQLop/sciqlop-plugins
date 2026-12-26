@@ -7,7 +7,7 @@ from functools import partial
 from typing import Callable, Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QProgressBar, QPushButton, QScrollArea, QSplitter, QVBoxLayout,
                                QWidget)
 
 from . import catalog
@@ -20,6 +20,7 @@ from .history import History, Remembered, SavedCatalogs
 from .model import ConjunctionError, InvalidSearch, Search, SearchResult
 from .presentation import search_text, summary
 from .results import ResultsView, wind_was_looked_up
+from .widgets import menu_button
 
 log = logging.getLogger(__name__)
 
@@ -46,14 +47,10 @@ class ConjunctionsPanel(QWidget):
         self._has_bodies = False
         self.form = SearchForm(api.conditions)
         self.form.message.connect(self._say)
-        self.recent = QPushButton("Recent searches")
-        self.recent.setMenu(QMenu(self.recent))
-        self.recent.menu().aboutToShow.connect(self._fill_recent)
+        self.recent = menu_button("Recent searches", self._fill_recent, wide=True)
         self.recent.setEnabled(bool(self._history.all()))
-        self.open = QPushButton("Open a catalog")
+        self.open = menu_button("Open a catalog", self._fill_open, wide=True)
         self.open.setToolTip("Shows the events of a catalog saved from here, with the search that found them")
-        self.open.setMenu(QMenu(self.open))
-        self.open.menu().aboutToShow.connect(self._fill_open)
         self.chooser: Optional[CatalogChooser] = None
         self.message = QLabel(textFormat=Qt.PlainText)
         self.message.setWordWrap(True)
@@ -63,13 +60,16 @@ class ConjunctionsPanel(QWidget):
         self.find_button = QPushButton("Find conjunctions")
         self.find_button.setDefault(True)
         self.find_button.clicked.connect(self._find)
-        self.same_cme_button = QPushButton("Find the same CMEs")
+        self.same_cme_button = menu_button("Find the same CMEs", wide=True)
         self.same_cme_button.setToolTip("Every CME seen by the reference and by a partner, from lists of CMEs. Uses your partners and dates; "
                                         "without partners, all the spacecraft that have a list.")
-        self.same_cme_button.clicked.connect(lambda: self._find_same_cme())
-        self.other_list_button = QPushButton(OTHER_LIST)
-        self.other_list_button.setToolTip("Find the same CMEs with a catalog of your choice for those seen by the reference.")
-        self.other_list_button.clicked.connect(self._choose_reference_list)
+        self.same_cme_button.menu().setToolTipsVisible(True)
+        self.usual_lists = self.same_cme_button.menu().addAction("From the usual lists")
+        self.usual_lists.setToolTip("ICMECAT and LineupCAT")
+        self.usual_lists.triggered.connect(lambda: self._find_same_cme())
+        self.other_list = self.same_cme_button.menu().addAction(OTHER_LIST)
+        self.other_list.setToolTip("A catalog of your choice for the CMEs seen by the reference")
+        self.other_list.triggered.connect(self._choose_reference_list)
         self.progress = QProgressBar()
         self.progress.setAccessibleName("Search progress")
         self.cancel_button = QPushButton("Cancel")
@@ -101,10 +101,7 @@ class ConjunctionsPanel(QWidget):
         layout.addWidget(self.message)
         layout.addWidget(self.retry_button)
         layout.addWidget(self.find_button)
-        same_cme = QHBoxLayout()
-        same_cme.addWidget(self.same_cme_button, 1)
-        same_cme.addWidget(self.other_list_button, 1)
-        layout.addLayout(same_cme)
+        layout.addWidget(self.same_cme_button)
         layout.addLayout(running)
         split = QSplitter()
         split.addWidget(left)
@@ -208,7 +205,6 @@ class ConjunctionsPanel(QWidget):
             shown.setFocus()
         hidden.hide()
         self.same_cme_button.setVisible(not searching)
-        self.other_list_button.setVisible(not searching)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
 

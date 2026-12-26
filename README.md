@@ -55,12 +55,13 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
 1. Choose a reference and one or several partners. Type the first letters of a name to find it, or add the usual solar wind
    spacecraft at once.
 2. Choose the period and the conditions. An event is found when all the conditions hold.
-   *Only during* keeps the conjunctions that overlap an event of a catalog, yours or AMDA's, for example a list of CMEs.
-   Type words of its name or folder to find it.
+   *More options* joins events that are close, leaves out short ones, or looks up the measured wind. There too, *Only during* keeps the
+   conjunctions that overlap an event of a catalog, yours or AMDA's, for example a list of CMEs: type words of its name or folder to find it.
 3. *Find conjunctions*. Click an event to see why it was found: the curve, the limit, and the event in blue. A map seen from above
    the Sun shows where the spacecraft are, with their Parker spirals. The sentence above the curve says how far apart they are, and
    the Carrington longitude and rotation where each field line leaves the Sun, to look for its source on a synoptic map.
-   With several events, a timeline shows them over the whole period.
+   With several events, a timeline shows them over the whole period. *View* hides the timeline or the map. *Notes* lists the dates without
+   a known orbit.
 4. *Plot the data* opens a panel with the magnetic field, speed and density of the solar wind at each spacecraft. The length of a
    vector, such as |B|, is in grey. A partner that sees
    the plasma days later is shifted by that time, so the two can be compared. The event is in blue. Rows are
@@ -69,17 +70,17 @@ other, and saves the intervals as a catalog. Needs SciQLop 0.15.
    *Show in a plot panel* sets the time range of one of your own plots instead.
    The measured wind comes after the events, which can already be used: *Skip* it, or *Look up the wind* later.
    An empty plot says whether nothing was measured or CDAWeb does not answer.
-5. Untick the events you do not want, name the catalog and save it. *Tick only* keeps those of one partner, or those that hold with
+5. Untick the events you do not want, name the catalog and save it. *Tick* keeps those of one partner, or those that hold with
    the measured wind.
 
-**The same CME at several spacecraft**: choose a reference and press *Find the same CMEs*. It uses your partners and dates, or, without
+**The same CME at several spacecraft**: choose a reference, then *Find the same CMEs*, *From the usual lists*. It uses your partners and dates, or, without
 partners, all the spacecraft that have a list of CMEs. Each event is a CME of the reference, with its own times and those at the partner.
 The column *Same CME* says how the two are linked:
 
 - *by hand (LineupCAT)*: its authors linked them, for Parker Solar Probe, Solar Orbiter, BepiColombo, Stereo-A and Wind, 2020 to 2024;
 - *possible: arrival time fits*: the CME arrives when one of 300 to 1000 km/s would, give or take 12 h. **About half of these are
   coincidences** (measured from 2020 to 2024, with spacecraft up to 35 degrees apart), so check them: *Plot the data* helps.
-  *Tick only*, *Those linked by hand* leaves them out.
+  *Tick*, *Those linked by hand* leaves them out.
 
 The lists are HELIO4CAST's ICMECAT, one per spacecraft, and LineupCAT. They are public catalogs of CoCat: sign in from the Catalogs pane.
 Their authors ask to be contacted before you publish results made with them.

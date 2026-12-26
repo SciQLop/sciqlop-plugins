@@ -736,11 +736,11 @@ def test_wide_titles_are_on_several_lines(qtbot, panel):
 
 
 def test_a_title_uses_the_width_of_its_column(qtbot):
-    from sciqlop_conjunctions.presentation import Cell
+    from sciqlop_conjunctions.presentation import Cell, Column
     from sciqlop_conjunctions.results import EventTable
     table = EventTable()
     qtbot.addWidget(table)
-    table.show_events(["Measured wind, reference and partner (km/s)"] * 2, [[Cell("401 / 350 (47% of the time)", 1), Cell("401", 1)]])
+    table.show_events([Column("Measured wind, reference and partner (km/s)")] * 2, [[Cell("401 / 350 (47% of the time)", 1), Cell("401", 1)]])
     assert [table.horizontalHeaderItem(c).text().count("\n") for c in (0, 1)] == [1, 4]
 
 
@@ -810,7 +810,7 @@ def test_the_map_shows_where_the_spacecraft_of_the_event_are(qtbot, panel):
 def test_the_map_can_be_hidden_and_stays_so(qtbot, panel):
     fill(panel)
     search(qtbot, panel)
-    panel.results.show_map.click()
+    panel.results.show_map.trigger()
     assert not panel.results.map.isVisible()
     search(qtbot, panel)
     assert not panel.results.map.isVisible() and panel.results.curves.isVisible()
@@ -879,22 +879,27 @@ def test_an_unticked_event_is_not_saved_nor_copied_in_any_order_shown(qtbot, fou
     assert len(QGuiApplication.clipboard().text().splitlines()) == count  # the titles and all but one
 
 
+def tick(results, start):
+    """Chooses what starts so in the menu."""
+    results.tick.menu().aboutToShow.emit()
+    next(a for a in results.tick.menu().actions() if a.text().startswith(start)).trigger()
+
+
 def test_all_events_can_be_ticked_or_unticked_at_once(qtbot, found, in_catalog):
-    assert found.tick_all.isChecked()
-    found.tick_all.click()
+    tick(found, "None")
     assert not any(found.table.item(r, 0).checkState() == Qt.Checked for r in range(found.table.rowCount()))
     qtbot.mouseClick(found.save_bar.save, Qt.LeftButton)
     assert "Tick at least one event" in found.save_bar.message.text() and in_catalog == []
     found.table.item(0, 0).setCheckState(Qt.Checked)
-    assert not found.tick_all.isChecked() and found.save_bar.message.text() == ""
-    found.tick_all.click()
+    assert found.save_bar.message.text() == ""
+    tick(found, f"All ({found.table.rowCount()})")
     assert found.save_bar.save.text() == "Save as catalog"
 
 
 def test_a_new_search_starts_with_every_event_ticked(qtbot, panel, found):
     found.table.item(0, 0).setCheckState(Qt.Unchecked)
     search(qtbot, panel)
-    assert found.tick_all.isChecked() and found.save_bar.save.text() == "Save as catalog"
+    assert len(found.table.ticked()) == found.table.rowCount() and found.save_bar.save.text() == "Save as catalog"
 
 
 def test_the_data_of_the_selected_event_is_plotted(qtbot, found, monkeypatch):
@@ -1041,9 +1046,9 @@ def test_a_single_event_needs_no_timeline(qtbot, panel):
 
 def test_the_list_of_partners_takes_no_room_when_empty(qtbot, panel):
     partners = panel.form.partners
-    assert not partners._list.isVisible() and not partners._remove.isVisible()
+    assert not partners._list.isVisible()
     partners.add("Solar Orbiter")
-    assert partners._list.isVisible() and partners._remove.isVisible()
+    assert partners._list.isVisible()
     one = partners._list.height()
     partners.add("Parker Solar Probe")
     qtbot.waitUntil(lambda: partners._list.height() > one)
@@ -1064,11 +1069,11 @@ def test_any_or_all_is_only_asked_with_several_partners(panel):
 
 def test_a_warning_is_more_than_a_color(qtbot):
     """The theme gives every cell of the selected row the same color."""
-    from sciqlop_conjunctions.presentation import Cell
+    from sciqlop_conjunctions.presentation import Cell, Column
     from sciqlop_conjunctions.results import EventTable
     table = EventTable()
     qtbot.addWidget(table)
-    table.show_events(["a", "b"], [[Cell("1", 1), Cell("17.7", 17.7, "Outside the limit")]])
+    table.show_events([Column("a"), Column("b")], [[Cell("1", 1), Cell("17.7", 17.7, "Outside the limit")]])
     assert (table.item(0, 0).text(), table.item(0, 1).text()) == ("1", "⚠ 17.7")
 
 
@@ -1162,14 +1167,14 @@ def test_only_some_events_can_be_ticked_at_once(qtbot, panel):
     fill(panel, ("Solar Orbiter", "Parker Solar Probe"), stop="2026-01-01")
     search(qtbot, panel)
     results = panel.results
-    menu = results.tick_only.menu()
+    menu = results.tick.menu()
     menu.aboutToShow.emit()
     wanted = [i for i, e in enumerate(results.result.events) if e.partners == ("Solar Orbiter",)]
     assert 0 < len(wanted) < len(results.result.events)
     action = next(a for a in menu.actions() if a.text() == f"With Solar Orbiter ({len(wanted)})")
     results.table.item(0, 0).setCheckState(Qt.Unchecked)
     action.trigger()
-    assert results.table.ticked() == wanted and not results.tick_all.isChecked()
+    assert results.table.ticked() == wanted
     assert results.save_bar.save.text() == f"Save {len(wanted)} of {len(results.result.events)} events"
     assert results.timeline.ticked == set(wanted)
 
@@ -1177,7 +1182,9 @@ def test_only_some_events_can_be_ticked_at_once(qtbot, panel):
 def test_there_is_nothing_to_choose_among_alike_events(qtbot, panel):
     fill(panel, start="2024-05-01", stop="2024-08-01")
     search(qtbot, panel)
-    assert not panel.results.tick_only.isVisible()
+    menu = panel.results.tick.menu()
+    menu.aboutToShow.emit()
+    assert [a.text() for a in menu.actions() if not a.isSeparator()] == [f"All ({panel.results.table.rowCount()})", "None"]
 
 
 HTML = "<b>x</b><img src='file:///etc/hostname'>"
@@ -1281,8 +1288,8 @@ def test_every_button_fits_in_a_small_window(qtbot, panel):
     fill(panel, ("Solar Orbiter", "Parker Solar Probe"), stop="2026-01-01")
     search(qtbot, panel)
     result = panel.results
-    assert result.tick_only.isVisible() and result.look_up_wind.isVisible() and result.show_timeline.isVisible()
-    assert result.minimumSizeHint().width() <= 820  # what a window of 1280 leaves to the results
+    assert result.tick.isVisible() and result.look_up_wind.isVisible() and result.view.isVisible() and result.show_in_plot.isVisible()
+    assert result.minimumSizeHint().width() <= 620  # beside the form, in half of a wide screen
 
 
 def test_a_lonely_curve_is_not_covered_by_its_name(qtbot, panel):
@@ -1292,3 +1299,97 @@ def test_a_lonely_curve_is_not_covered_by_its_name(qtbot, panel):
     fill(panel, ("Parker Solar Probe",))
     search(qtbot, panel)
     assert panel.results.curves.plots[0].legend().is_visible()
+
+
+def test_each_partner_can_be_removed_on_its_line(qtbot, panel):
+    partners = panel.form.partners
+    for name in ("Solar Orbiter", "Parker Solar Probe"):
+        partners.add(name)
+    qtbot.mouseClick(partners.remove_buttons()["Solar Orbiter"], Qt.LeftButton)
+    assert partners.names() == ["Parker Solar Probe"]
+    assert "Parker Solar Probe" in partners.remove_buttons()["Parker Solar Probe"].accessibleName()
+
+
+def test_the_delete_key_removes_the_selected_partners(qtbot, panel):
+    partners = panel.form.partners
+    partners.add("Solar Orbiter"), partners.add("Parker Solar Probe")
+    partners._list.setCurrentRow(1)
+    partners._list.setFocus()
+    qtbot.keyClick(partners._list, Qt.Key_Delete)
+    assert partners.names() == ["Solar Orbiter"]
+
+
+def test_rare_options_are_folded_and_those_in_use_are_counted(qtbot, panel):
+    form = panel.form
+    assert form.merge_gap.isHidden() is False and not form.merge_gap.isVisible() and not form.during.isVisible()
+    assert form.more.text() == "More options"
+    qtbot.mouseClick(form.more, Qt.LeftButton)
+    assert all(w.isVisible() for w in (form.during, form.merge_gap, form.min_duration, form.measured_wind))
+    form.merge_gap.setValue(2)
+    form.measured_wind.setChecked(True)
+    assert form.more.text() == "More options (2 in use)"
+
+
+def test_an_option_brought_back_by_a_search_is_counted(panel):
+    fill(panel)
+    asked = panel.form.search().model_copy(update={"during": "In memory//CMEs", "min_duration": 3600.0})
+    panel.form.show_search(asked)
+    assert panel.form.more.text() == "More options (2 in use)"
+
+
+def test_a_condition_shows_its_first_sentence_and_the_rest_when_asked(panel):
+    help = panel.form.conditions[0].help
+    assert help.shown() == "Same direction seen from the Sun, latitude included."
+    help.linkActivated.emit("more")
+    assert help.shown() == RADIAL_ALIGNMENT.description
+    help.linkActivated.emit("less")
+    assert "170" not in help.shown()
+
+
+def test_the_help_of_a_contributed_condition_is_not_read_as_html(qtbot):
+    from sciqlop_conjunctions.form import ConditionBox
+    box = ConditionBox(Condition("x.y", "Mine", HTML, "Angle", "deg", Limit(max=1), RADIAL_ALIGNMENT.evaluate))
+    qtbot.addWidget(box)
+    assert box.help.shown() == HTML and "<b>" not in box.help.text() and "<a" not in box.help.text()
+
+
+def test_only_what_changes_the_result_is_said_at_once(qtbot, panel, found):
+    from dataclasses import replace
+    notes = ("JUICE: no orbit from 2020-12-25 to 2023-04-14", "Parker Solar Probe: no orbit from 2030-01-01 to 2030-12-25")
+    lost = "could not get the orbit of Mars: 3DView does not answer"
+    asked = found.result.search.model_copy(update={"partners": (*found.result.search.partners, "Mars")})
+    panel.results.show_result(replace(found.result, search=asked, warnings=(lost, *notes)), {c.id: c for c in BUILTIN})
+    assert found.notice.text() == lost and found.notes.text() == "2 notes"
+    found.notes.click()
+    assert found.notice.text() == "\n".join((lost, *notes)) and found.notes.text() == "Hide 2 notes"
+    found.notes.click()
+    assert found.notice.text() == lost
+
+
+def test_a_single_note_needs_no_click(panel, found):
+    from dataclasses import replace
+    panel.results.show_result(replace(found.result, warnings=("JUICE: no orbit in 2020",)), {c.id: c for c in BUILTIN})
+    assert found.notice.text() == "JUICE: no orbit in 2020" and not found.notes.isVisible()
+    panel.results.show_result(replace(found.result, warnings=()), {c.id: c for c in BUILTIN})
+    assert not found.notice.isVisible() and not found.notes.isVisible()
+
+
+def test_short_titles_are_explained_and_copied_in_full(found):
+    titles = [c.title for c in found.table.columns_shown]
+    at = titles.index("Distances (AU)")
+    full = "Distance to the Sun, reference and partner (AU)"
+    assert full in found.table.horizontalHeaderItem(at).toolTip()
+    found.save_bar.copy.click()
+    assert QGuiApplication.clipboard().text().splitlines()[0].split("\t")[at] == full
+
+
+def test_no_condition_makes_the_form_scroll_sideways(qtbot, panel):
+    for condition in panel.form.offered_conditions():
+        panel.form.add_condition(condition.id)
+    panel.form.more.click()
+    fill(panel)
+    left = panel.find_button.parentWidget()
+    margins = left.layout().contentsMargins()
+    room = left.minimumWidth() - margins.left() - margins.right() - left.style().pixelMetric(QStyle.PM_ScrollBarExtent)
+    qtbot.wait(50)  # for the new boxes to be laid out
+    assert max(panel.form.minimumSizeHint().width(), *(box.minimumSizeHint().width() for box in panel.form.conditions)) <= room

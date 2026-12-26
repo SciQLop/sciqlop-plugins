@@ -5,8 +5,6 @@ import pytest
 
 pytest.importorskip("SciQLop")
 
-from PySide6.QtCore import Qt
-
 from sciqlop_conjunctions.cme import SAME_CME
 from sciqlop_conjunctions.conditions import RADIAL_ALIGNMENT
 
@@ -38,7 +36,7 @@ def panel(qtbot, provider):  # noqa: F811
 
 
 def ask(qtbot, panel):
-    qtbot.mouseClick(panel.same_cme_button, Qt.LeftButton)
+    panel.usual_lists.trigger()
     qtbot.waitUntil(lambda: not panel.searching, timeout=8000)
 
 
@@ -170,7 +168,7 @@ def test_the_names_of_the_lists_can_be_read(qtbot, panel):
 
 
 def pick(qtbot, panel, path):
-    qtbot.mouseClick(panel.other_list_button, Qt.LeftButton)
+    panel.other_list.trigger()
     panel.chooser.chosen.emit(path)
     panel.chooser.close()
     qtbot.waitUntil(lambda: not panel.searching, timeout=8000)
@@ -195,13 +193,13 @@ def test_a_reference_without_a_usual_list_can_be_used(qtbot, panel):
     mine = save("In memory//mine", (120, 135))
     panel.form.reference.setEditText("JUICE")
     ask(qtbot, panel)
-    assert panel.other_list_button.text().rstrip("…") in panel.message.text()
+    assert panel.other_list.text().rstrip("…") in panel.message.text()
     pick(qtbot, panel, mine)
     assert panel._api.searches[0].reference == "JUICE" and len(panel.results.result.events) == 1
 
 
 def test_choosing_a_list_needs_a_reference(qtbot, panel):
-    qtbot.mouseClick(panel.other_list_button, Qt.LeftButton)
+    panel.other_list.trigger()
     assert "reference" in panel.message.text() and panel.chooser is None
 
 

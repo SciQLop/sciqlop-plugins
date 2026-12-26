@@ -12,7 +12,7 @@ from pydantic_core import PydanticUndefined
 from PySide6.QtCore import QDateTime, QEvent, QObject, Qt, QTimer, QTimeZone, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QDateTimeEdit, QDoubleSpinBox, QFormLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QToolButton, QVBoxLayout, QWidget)
 
 from . import catalog, cme
@@ -22,6 +22,7 @@ from .model import Condition, ConditionUse, InvalidSearch, Limit, Search, from_e
 from .orbits import unknown_body
 from .measurements import SPEED_PRODUCTS
 from .presentation import explain, unit_of
+from .widgets import Help, link_button, menu_button
 
 Coverage = Mapping[str, tuple[datetime, datetime]]
 _HOUR = 3600.0
@@ -68,12 +69,6 @@ class _BodyBox(QComboBox):
 
 def _period_text(coverage: tuple[datetime, datetime]) -> str:
     return f"{coverage[0]:%Y-%m-%d} to {coverage[1]:%Y-%m-%d}"
-
-
-def _wrapped(text: str) -> QLabel:
-    label = QLabel(text)
-    label.setWordWrap(True)
-    return label
 
 
 _Built = tuple[QWidget, Callable[[], dict[str, Any]], Callable[[Any], None]]
@@ -269,6 +264,7 @@ class ConditionBox(QGroupBox):
         self.minimum = self._limit_edit("at least", condition.default_limit.min)
         self.maximum = self._limit_edit("at most", condition.default_limit.max)
         self._fields = {name: _Field(name, info) for name, info in condition.params.model_fields.items()}
+        self.help = Help(condition.description)
         self.remove = QToolButton(text="Remove", autoRaise=True)
         self.remove.setAccessibleName(f"Remove the condition {condition.label}")
         self.remove.clicked.connect(self.removed)
@@ -282,12 +278,10 @@ class ConditionBox(QGroupBox):
 
     def _lay_out(self) -> None:
         top = QHBoxLayout()
-        top.addWidget(_wrapped(self.condition.description), 1)
+        top.addWidget(self.help, 1)
         top.addWidget(self.remove, 0, Qt.AlignTop)
         fields = _form_layout()
-        quantity, unit = self.condition.quantity, self.condition.unit
-        fields.addRow(f"{quantity} at least", _with_unit(self.minimum, unit))
-        fields.addRow(f"{quantity} at most", _with_unit(self.maximum, unit))
+        fields.addRow(self.condition.quantity, self._limits_row())
         for field in self._fields.values():
             if isinstance(field.widget, _Lists):  # as wide as the box, for the names to be read
                 fields.addRow(QLabel(field.title))
@@ -297,6 +291,14 @@ class ConditionBox(QGroupBox):
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addLayout(fields)
+
+    def _limits_row(self) -> QWidget:
+        row = QWidget()
+        layout = QHBoxLayout(row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for widget in (self.minimum, QLabel("to"), self.maximum, *([QLabel(self.condition.unit)] if self.condition.unit else [])):
+            layout.addWidget(widget, 1 if isinstance(widget, QLineEdit) else 0)
+        return row
 
     def field(self, name: str) -> QWidget:
         return self._fields[name].widget
@@ -347,15 +349,11 @@ class PartnerList(QWidget):
         self._list = QListWidget()
         self._list.setAccessibleName("Partners")
         self._list.setSelectionMode(QListWidget.ExtendedSelection)
-        self._remove = QToolButton(text="Remove selected")
-        self._remove.clicked.connect(self._remove_selected)
-        self._list.itemSelectionChanged.connect(self._show_remove)
         QShortcut(QKeySequence.Delete, self._list, self._remove_selected, context=Qt.WidgetShortcut)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        for widget in (self.entry, self._list, self._remove):
+        for widget in (self.entry, self._list):
             layout.addWidget(widget)
-        self._show_remove()
         self.changed.connect(self._fit_list)
         self._fit_list()
 
@@ -363,7 +361,6 @@ class PartnerList(QWidget):
         """No room for nobody, then a line each up to a limit."""
         count = self._list.count()
         self._list.setVisible(count > 0)
-        self._remove.setVisible(count > 0)
         if count:
             self._list.setFixedHeight(min(count, _LINES_SHOWN) * self._list.sizeHintForRow(0) + 2 * self._list.frameWidth() + 4)
 
@@ -385,11 +382,31 @@ class PartnerList(QWidget):
         if name is None:
             raise unknown_body(typed.strip(), self._bodies)
         if name not in self.names():
-            item = QListWidgetItem(name)
+            item = QListWidgetItem()
             item.setToolTip(f"Orbit known from {_period_text(self._bodies[name])}")
             item.setData(Qt.UserRole, name)
+            item.setData(Qt.AccessibleTextRole, name)
+            line = self._line(name, item)
+            item.setSizeHint(line.sizeHint())
             self._list.addItem(item)
+            self._list.setItemWidget(item, line)
         self.changed.emit()
+
+    def _line(self, name: str, item: QListWidgetItem) -> QWidget:
+        line = QWidget()
+        remove = QToolButton(text="×", autoRaise=True)
+        remove.setAccessibleName(f"Remove {name}")
+        remove.setToolTip(f"Remove {name}")
+        remove.clicked.connect(lambda: self._take([item]))
+        layout = QHBoxLayout(line)
+        layout.setContentsMargins(6, 0, 2, 0)
+        layout.addWidget(QLabel(name, textFormat=Qt.PlainText), 1)
+        layout.addWidget(remove)
+        return line
+
+    def remove_buttons(self) -> dict[str, QToolButton]:
+        items = (self._list.item(i) for i in range(self._list.count()))
+        return {item.data(Qt.UserRole): self._list.itemWidget(item).findChild(QToolButton) for item in items}
 
     def clear(self) -> None:
         self._list.clear()
@@ -410,12 +427,12 @@ class PartnerList(QWidget):
             self.refused.emit(str(e))
 
     def _remove_selected(self) -> None:
-        for item in self._list.selectedItems():
+        self._take(self._list.selectedItems())
+
+    def _take(self, items: list[QListWidgetItem]) -> None:
+        for item in items:
             self._list.takeItem(self._list.row(item))
         self.changed.emit()
-
-    def _show_remove(self) -> None:
-        self._remove.setEnabled(bool(self._list.selectedItems()))
 
 
 def _moment(name: str) -> QDateTimeEdit:
@@ -447,6 +464,7 @@ class SearchForm(QWidget):
         self._bodies: Coverage = {}
         self.conditions: list[ConditionBox] = []
         self.reference = _body_box("Reference")
+        self.reference.lineEdit().setPlaceholderText("Type the name of a spacecraft")
         self.reference.editTextChanged.connect(self._show_coverage)
         self._coverage = QLabel()
         self.partners = PartnerList()
@@ -466,18 +484,24 @@ class SearchForm(QWidget):
         self.measured_wind.setToolTip("Adds to each event the median speed measured at each spacecraft, from hourly data "
                                       "on CDAWeb (or SPAN-i when Parker Solar Probe has none), and how much of the "
                                       "event was measured")
-        self.usual_partners = QPushButton("Add the solar wind spacecraft")
+        self.more = QToolButton(autoRaise=True, checkable=True, toolButtonStyle=Qt.ToolButtonTextBesideIcon)
+        self.more.toggled.connect(self._fold)
+        self.during.changed.connect(self._count_options)
+        self.merge_gap.valueChanged.connect(self._count_options)
+        self.min_duration.valueChanged.connect(self._count_options)
+        self.measured_wind.toggled.connect(self._count_options)
+        self.usual_partners = link_button("Add the solar wind spacecraft")
         self.usual_partners.setToolTip("Those that could measure the wind in the chosen period, among "
                                        + ", ".join(_USUAL_PARTNERS))
         self.usual_partners.clicked.connect(self._add_usual_partners)
-        self.all_dates = QPushButton("All dates with known orbits")
+        self.all_dates = link_button("All dates with known orbits")
         self.all_dates.clicked.connect(self._choose_all_dates)
         self._boxes = QVBoxLayout()
-        self._add_condition = QPushButton("Add a condition")
-        self._add_condition.setMenu(QMenu(self._add_condition))
-        self._show_coverage("")
-        self._add_condition.menu().aboutToShow.connect(self._fill_menu)
+        self._add_condition = menu_button("Add a condition", self._fill_menu, wide=True)
         self._lay_out()
+        self._show_coverage("")
+        self._fold(False)
+        self._count_options()
         today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         self.set_period(today - timedelta(days=365), today)
         self.add_condition(RADIAL_ALIGNMENT.id)
@@ -492,18 +516,32 @@ class SearchForm(QWidget):
         who.addRow("From (UTC)", self.start)
         who.addRow("To (UTC)", self.stop)
         who.addRow("", self.all_dates)
-        who.addRow("Only during", self.during)
         self._show_match()
+        self._options = QWidget()
         events = _form_layout()
+        events.setContentsMargins(0, 0, 0, 0)
+        self._options.setLayout(events)
+        events.addRow("Only during", self.during)
         events.addRow("Join events closer than", self.merge_gap)
         events.addRow("Ignore events shorter than", self.min_duration)
         events.addRow(self.measured_wind)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 9, 4, 9)
         layout.addLayout(who)
         layout.addLayout(self._boxes)
         layout.addWidget(self._add_condition)
-        layout.addLayout(events)
+        layout.addWidget(self.more, 0, Qt.AlignLeft)
+        layout.addWidget(self._options)
         layout.addStretch(1)
+
+    def _fold(self, open: bool) -> None:
+        self.more.setArrowType(Qt.DownArrow if open else Qt.RightArrow)
+        self._options.setVisible(open)
+
+    def _count_options(self, *_) -> None:
+        """Folded, they still change what is found."""
+        used = sum(map(bool, (self.during.path(), self.merge_gap.value(), self.min_duration.value(), self.measured_wind.isChecked())))
+        self.more.setText(f"More options ({used} in use)" if used else "More options")
 
     def set_bodies(self, bodies: Coverage) -> None:
         self._bodies = bodies
@@ -564,7 +602,8 @@ class SearchForm(QWidget):
 
     def _show_coverage(self, name: str) -> None:
         known = self._bodies.get(_known_name(name, self._bodies))
-        self._coverage.setText(f"Orbit known from {_period_text(known)}" if known else "Type a name to find a spacecraft")
+        self._coverage.setText(f"Orbit known from {_period_text(known)}" if known else "")
+        self._who.setRowVisible(self._coverage, known is not None)
 
     def offered_conditions(self) -> list[Condition]:
         used = {box.condition.id for box in self.conditions}

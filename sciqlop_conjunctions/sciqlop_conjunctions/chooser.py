@@ -184,6 +184,7 @@ class _ElidedButton(QPushButton):
 
 class CatalogField(QWidget):
     """The chosen catalog, or none."""
+    changed = Signal()
 
     def __init__(self, paths: Callable[[], list[str]], title: str, nothing: str, hint: str = "",
                  parent: Optional[QWidget] = None):
@@ -210,6 +211,7 @@ class CatalogField(QWidget):
         self.button.setAccessibleName(f"{self._title}: {shown}")
         self.button.setToolTip(self._hint if path is None else _tooltip(path))
         self.clear.setVisible(path is not None)
+        self.changed.emit()
 
     def _open(self) -> None:
         self.chooser = CatalogChooser(self._paths(), title=self._title, verb="Choose", hint=self._hint, current=self._path,

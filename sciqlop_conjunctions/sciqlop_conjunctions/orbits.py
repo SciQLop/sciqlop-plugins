@@ -1,6 +1,7 @@
 """Where spacecraft are: from 3DView, or on made-up circular orbits."""
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,6 +13,8 @@ from typing import Callable, Collection, Iterable, Mapping, Optional
 import numpy as np
 
 from .model import ConjunctionError, InvalidSearch, OrbitError, OrbitLike, as_utc, from_epoch
+
+log = logging.getLogger(__name__)
 
 AU_KM = 1.495978707e8
 STEP = 600.0  # between the times a search looks at
@@ -25,6 +28,7 @@ Samples = tuple[np.ndarray, np.ndarray]
 Fetch = Callable[[str, float, float, str], Optional[Samples]]
 """(body, start, stop, frame) -> samples, or None when there is nothing."""
 
+_NOTHING_THERE = "No data found"  # how 3DView says that it has no orbit at these dates, even some that it announces
 _NO_SAMPLES: Samples = (np.empty(0), np.empty((0, 3)))
 
 
@@ -79,6 +83,14 @@ def epoch(iso: str) -> float:
     return as_utc(datetime.fromisoformat(iso.replace("Z", "+00:00"))).timestamp()
 
 
+def _nothing_there(error: Exception) -> bool:
+    return _NOTHING_THERE in str(error)
+
+
+def _without_address(error: Exception) -> str:
+    return re.sub(r"^Failed to get data with request: .*, got (\d+) HTTP response", r"3DView answered with error \1", str(error), flags=re.DOTALL)
+
+
 def _from_speasy(body: str, start: float, stop: float, frame: str, sampling: float):
     """From 3DView itself: Speasy's proxy gives a point every 10 minutes whatever it is asked, 4 times slower.
     The proxy may still know the orbit when 3DView is down."""
@@ -87,7 +99,9 @@ def _from_speasy(body: str, start: float, stop: float, frame: str, sampling: flo
                   sampling=str(int(sampling)))
     try:
         return get(disable_proxy=True)
-    except Exception:
+    except Exception as e:
+        if _nothing_there(e):
+            return None
         return get()
 
 
@@ -220,7 +234,8 @@ class ThreeDViewOrbits:
         except OrbitError:
             raise
         except Exception as e:
-            raise OrbitError(body, str(e)) from e
+            log.warning("could not get the orbit of %s: %s", body, e)
+            raise OrbitError(body, _without_address(e)) from e
         self._on_chunk()
         return _NO_SAMPLES if samples is None else samples
 

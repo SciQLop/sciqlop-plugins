@@ -306,3 +306,32 @@ def test_only_the_days_of_a_flyby_are_asked_every_10_minutes(monkeypatch):
     assert (hourly, fine) == ("3600", "600") and 29 * DAY < start < 30 * DAY < stop < 31 * DAY
     times = np.arange(0, CHUNK - DAY, STEP / 2)
     assert np.linalg.norm(interpolate(times, samples) - flyby(times), axis=1).max() < 250
+
+
+class _Refused(Exception):
+    pass
+
+
+def _refuses(monkeypatch, message):
+    import speasy
+    asked = []
+
+    def get_data(*args, disable_proxy=False, **kwargs):
+        asked.append(disable_proxy)
+        raise _Refused(f"Failed to get data with request: https://3dview/get?body=Europa Clipper&frame=HCI, got {message}")
+    monkeypatch.setattr(speasy, "get_data", get_data)
+    return asked
+
+
+def test_no_data_for_a_part_of_an_orbit_is_a_hole_and_not_a_failure(monkeypatch):
+    """3DView announces Europa Clipper until 2034, and answers so after 2030."""
+    asked = _refuses(monkeypatch, "400 HTTP response: No data found: Command execution error found: 1:")
+    assert fetch_3dview("Europa Clipper", 0.0, DAY, "HCI") is None
+    assert asked == [True]  # the proxy would only ask 3DView again
+
+
+def test_an_error_is_told_without_its_address(monkeypatch):
+    _refuses(monkeypatch, "500 HTTP response: out of memory")
+    with pytest.raises(OrbitError) as e:
+        ThreeDViewOrbits(fetch_3dview, {"Europa Clipper": (0.0, 10 * DAY)})("Europa Clipper")(np.array([DAY]), "HCI")
+    assert "https" not in str(e.value) and "500" in str(e.value) and "out of memory" in str(e.value)

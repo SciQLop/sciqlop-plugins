@@ -34,6 +34,11 @@ class Column:
     title: str
     attributes: tuple[str, ...] = ()  # of the event, after the partner's prefix
     cell: Optional[Callable[[Search, Event], Cell]] = None  # for what is not the values of attributes
+    explained: str = ""  # what a short title means
+
+    @property
+    def full_title(self) -> str:
+        return self.explained or self.title
 
 
 def number(value: Any) -> str:
@@ -160,7 +165,7 @@ def _measured_text(event: Event, start: str) -> str:
     if fraction == 0:
         return "none"
     speed, instrument = number(event.attributes[f"{start}_measured_wind_speed"]), event.attributes.get(f"{start}_measured_wind_instrument")
-    details = [*([instrument] if instrument else []), *([f"{fraction:.0%} of the time"] if fraction <= 0.95 else [])]
+    details = [*([instrument] if instrument else []), *([f"{fraction:.0%}"] if fraction <= 0.95 else [])]
     return f"{speed} ({', '.join(details)})" if details else speed
 
 
@@ -172,8 +177,8 @@ def _measured_cell(event: Event, starts: list[str]) -> Cell:
 def _measured_columns(result: SearchResult) -> list[Column]:
     if not any(name.endswith("_measured_fraction") for event in result.events for name in event.attributes):
         return []
-    return [Column("Measured wind, reference and partner (km/s)", cell=lambda search, e: _measured_cell(
-        e, ["reference", *(f"{partner_prefix(search, p)}partner" for p in e.partners)]))]
+    return [Column("Measured wind (km/s)", explained="Measured wind, reference and partner (km/s), and the part of the event measured",
+                   cell=lambda search, e: _measured_cell(e, ["reference", *(f"{partner_prefix(search, p)}partner" for p in e.partners)]))]
 
 
 def _distance_columns(result: SearchResult) -> list[Column]:
@@ -185,7 +190,7 @@ def _distance_columns(result: SearchResult) -> list[Column]:
         known = distances(search, event)
         return Cell(" / ".join("not known" if d != d else f"{d:.2f}" for d in known), known[0] if known[0] == known[0] else -1.0)
     known = any(name.endswith("_distance_au") for event in result.events for name in event.attributes)
-    return [Column("Distance to the Sun, reference and partner (AU)", cell=cell)] if known else []
+    return [Column("Distances (AU)", cell=cell, explained="Distance to the Sun, reference and partner (AU)")] if known else []
 
 
 def columns(result: SearchResult, conditions: Conditions) -> list[Column]:
@@ -363,6 +368,20 @@ def closest_approaches(result: SearchResult, conditions: Conditions) -> list[str
                               partner, *curves[use.id])
             for use in result.search.conditions for partner, curves in result.curves.items()
             if np.isfinite(curves[use.id][1]).any()]
+
+
+def _left_out(result: SearchResult) -> list[str]:
+    """The partners of which nothing is known over the whole period."""
+    def known(partner: str) -> bool:
+        return any(np.isfinite(numbers).any() for _, numbers in result.curves.get(partner, {}).values())
+    return [p for p in result.search.partners if not known(p)]
+
+
+def notes(result: SearchResult, conditions: Conditions) -> tuple[list[str], list[str]]:
+    """What must be read to understand the result, then the rest."""
+    lost = _left_out(result)
+    vital = [w for w in result.warnings if any(partner in w for partner in lost)]
+    return [*vital, *closest_approaches(result, conditions)], [w for w in result.warnings if w not in vital]
 
 
 def explain(error: ValidationError, model: type[BaseModel]) -> str:

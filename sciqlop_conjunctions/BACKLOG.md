@@ -1,7 +1,8 @@
 # Conjunctions plugin: what is left
 
-State on 2026-12-25: 0.1.2 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included). Not released yet: the same CME at
-several spacecraft (`cme.py`, design in `docs/superpowers/specs/2026-12-25-sciqlop-conjunctions-same-cme-design.md`).
+State on 2026-12-26: 0.1.2 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included). Not released yet: the same CME at
+several spacecraft (`cme.py`, design in `docs/superpowers/specs/2026-12-25-sciqlop-conjunctions-same-cme-design.md`), a lighter panel, and
+a fix: a spacecraft whose orbit is missing for a part of the period (Europa Clipper after 2030) was left out of the whole search.
 Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "Conjunctions" in the root `README.md`.
 
 ## Still to check

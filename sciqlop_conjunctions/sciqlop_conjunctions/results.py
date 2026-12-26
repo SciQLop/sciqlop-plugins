@@ -10,9 +10,9 @@ from typing import Iterable, Mapping, Optional
 import numpy as np
 from pydantic import ValidationError
 from PySide6.QtCore import QEvent, Qt, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPalette
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSplitter,
-                               QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QPalette
+from PySide6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSplitter, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from . import catalog, plot_panels
 from .background import Task
@@ -21,9 +21,10 @@ from .footpoints import feet
 from .map import MapView
 from .model import Condition, Event, Search, SearchResult
 from .places import places, wind
-from .presentation import (Cell, about, as_text, as_tooltip, closest_approaches, columns, default_name, explain, field_lines, limit_title,
-                           moments, picks, rows, search_text, separations, summary)
+from .presentation import (Cell, Column, about, as_text, as_tooltip, columns, default_name, explain, field_lines, limit_title, moments,
+                           notes, picks, rows, search_text, separations, summary)
 from .timeline import Timeline
+from .widgets import link_button, menu_button
 
 log = logging.getLogger(__name__)
 
@@ -78,11 +79,14 @@ class EventTable(QTableWidget):
         """As many characters on a line as the longest cell."""
         return "\n".join(wrap(title, max([_TITLE_WIDTH, *(len(cell.text) for cell in cells)])))
 
-    def show_events(self, titles: list[str], cells: list[list[Cell]]) -> None:
+    def show_events(self, columns: list[Column], cells: list[list[Cell]]) -> None:
         self.setSortingEnabled(False)  # sorting while filling would scatter a row's cells
         self.clear()
-        self.setColumnCount(len(titles))
-        self.setHorizontalHeaderLabels([self._on_several_lines(t, [row[c] for row in cells]) for c, t in enumerate(titles)])
+        self.columns_shown = columns
+        self.setColumnCount(len(columns))
+        self.setHorizontalHeaderLabels([self._on_several_lines(column.title, [row[c] for row in cells]) for c, column in enumerate(columns)])
+        for c, column in enumerate(columns):
+            self.horizontalHeaderItem(c).setToolTip(as_tooltip(column.explained) if column.explained else "")
         self.setRowCount(len(cells))
         for r, row in enumerate(cells):
             for c, cell in enumerate(row):
@@ -340,7 +344,7 @@ class ResultsView(QWidget):
         super().__init__(parent)
         self.result: Optional[SearchResult] = None
         self._conditions: Mapping[str, Condition] = {}
-        self._shown: tuple[list[str], list[list[Cell]]] = [], []
+        self._shown: tuple[list[Column], list[list[Cell]]] = [], []
         self.title = QLabel("Choose spacecraft and conditions, then find when they hold.", textFormat=Qt.PlainText)
         self.title.setWordWrap(True)
         self._offered = QWidget()
@@ -351,6 +355,11 @@ class ResultsView(QWidget):
         self.notice = QLabel(textFormat=Qt.PlainText)
         self.notice.setWordWrap(True)
         self.notice.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self._notes: tuple[list[str], list[str]] = [], []
+        self.notes = link_button("")
+        self.notes.setCheckable(True)
+        self.notes.setToolTip("Dates without an orbit or a measurement, and other limits of this search")
+        self.notes.toggled.connect(self._show_notes)
         self.table = EventTable()
         self.table.itemSelectionChanged.connect(self._show_selected)
         self.table.itemChanged.connect(self._follow_ticks)
@@ -362,31 +371,26 @@ class ResultsView(QWidget):
         self.plot_data.clicked.connect(self._plot_data)
         self.look_up_wind = QPushButton("Look up the wind")
         self.look_up_wind.setToolTip("Adds the solar wind speed measured at each spacecraft, and the events it agrees with")
-        self.show_in_plot = QPushButton("Show in a plot panel")
+        self.show_in_plot = menu_button("Show in a plot panel", self._fill_plot_menu)
         self.show_in_plot.setToolTip("Sets the time range of a plot panel to the selected event")
-        self.show_in_plot.setMenu(QMenu(self.show_in_plot))
-        self.show_in_plot.menu().aboutToShow.connect(self._fill_plot_menu)
         self.whole = QPushButton("Whole period")
         self.whole.setToolTip("Shows the curves over the whole search; click an event to come back to it")
-        self.tick_all = QCheckBox("All events", checked=True)
-        self.tick_all.setToolTip("Ticks or unticks every event. Only ticked events are saved and copied")
-        self.tick_all.clicked.connect(self._tick_all)
-        self.tick_only = QPushButton("Tick only")
-        self.tick_only.setToolTip("Ticks a part of the events, by partner or by how sure they are, and unticks the others")
-        self.tick_only.setMenu(QMenu(self.tick_only))
-        self.tick_only.menu().aboutToShow.connect(self._fill_ticks_menu)
+        self.tick = menu_button("Tick", self._fill_ticks_menu)
+        self.tick.setToolTip("Ticks all the events, or a part of them, by partner or by how sure they are. Only ticked events are saved and copied")
+        self.view = menu_button("View")
+        self.view.menu().setToolTipsVisible(True)
         self.about = QLabel(textFormat=Qt.PlainText)
         self.about.setWordWrap(True)
         self.about.setAccessibleName("About the selected event")
         self.about.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.timeline = Timeline()
         self.timeline.chosen.connect(self.table.select_event)
-        self.show_timeline = QCheckBox("Timeline", checked=True)
+        self.show_timeline = self._part("Timeline")
         self.show_timeline.setToolTip("Shows every event over the whole period, a row per partner; click one to select it")
         self.show_timeline.toggled.connect(self._show_or_hide_timeline)
         self.curves = CurvesView()
         self.map = MapView()
-        self.show_map = QCheckBox("Map", checked=True)
+        self.show_map = self._part("Map")
         self.show_map.setToolTip("Shows where the spacecraft of the selected event are, around the Sun")
         self.show_map.toggled.connect(self._show_or_hide_map)
         self.whole.clicked.connect(self.curves.show_everything)
@@ -403,22 +407,34 @@ class ResultsView(QWidget):
         why_and_notes = QVBoxLayout(below)
         why_and_notes.setContentsMargins(0, 0, 0, 0)
         why_and_notes.addWidget(self.about)
+        why_and_notes.addLayout(self._row(self.plot_data, self.show_in_plot, None, self.whole))
         why_and_notes.addWidget(why, 1)
         self._split.addWidget(below)
         self._split.setStretchFactor(1, 2)
         layout = QVBoxLayout(self)
         self._actions = QWidget()
-        actions = QHBoxLayout(self._actions)
-        actions.setContentsMargins(0, 0, 0, 0)
-        for button in (self.tick_all, self.tick_only, self.plot_data, self.look_up_wind, self.show_in_plot, self.whole,
-                       self.show_timeline, self.show_map):
-            actions.addWidget(button)
-        actions.addStretch(1)
+        self._actions.setLayout(self._row(self.tick, self.look_up_wind, None, self.notes, self.view))
         for widget in (self.title, self._offered, self.notice, self._actions, self.timeline, self._split, self.save_bar):
             layout.addWidget(widget, 1 if widget is self._split else 0)
         layout.addStretch(0)  # keeps the title and the examples together at the top
         for widget in (self.notice, self._actions, self.timeline, self._split, self.save_bar):
             widget.hide()
+
+    def _part(self, name: str) -> QAction:
+        """That can be hidden, from the menu."""
+        action = self.view.menu().addAction(name)
+        action.setCheckable(True)
+        action.setChecked(True)
+        return action
+
+    @staticmethod
+    def _row(*widgets: Optional[QWidget]) -> QHBoxLayout:
+        """None pushes the next ones to the right."""
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        for widget in widgets:
+            row.addStretch(1) if widget is None else row.addWidget(widget)
+        return row
 
     def offer(self, examples: list[Example]) -> None:
         """Until something is found."""
@@ -454,21 +470,29 @@ class ResultsView(QWidget):
 
     def _fill(self, result: SearchResult) -> None:
         self.result = result
-        notice = "\n".join([*result.warnings, *closest_approaches(result, self._conditions)])
-        self.notice.setText(notice)
-        self.notice.setVisible(bool(notice))
+        self._notes = notes(result, self._conditions)
+        self._show_notes()
         self.table.blockSignals(True)
-        self._shown = [c.title for c in columns(result, self._conditions)], rows(result, self._conditions)
+        self._shown = columns(result, self._conditions), rows(result, self._conditions)
         self.table.show_events(*self._shown)
         self.table.blockSignals(False)
-        self.tick_only.setVisible(bool(picks(result.events)))
+
+    def _show_notes(self, *_) -> None:
+        """A single one takes no more room than the button."""
+        vital, others = self._notes
+        few = len(others) < 2
+        self.notes.setVisible(not few)
+        self.notes.setText(f"{'Hide ' if self.notes.isChecked() else ''}{len(others)} notes")
+        shown = "\n".join([*vital, *(others if few or self.notes.isChecked() else [])])
+        self.notice.setText(shown)
+        self.notice.setVisible(bool(shown))
 
     def complete(self, result: SearchResult) -> None:
         """The same events, that are better known: what the user did with them meanwhile is kept."""
         ticked, selected, header = self.table.ticked(), self.table.event_index(), self.table.horizontalHeader()
-        sorted_by, order = self._shown[0][header.sortIndicatorSection()], header.sortIndicatorOrder()
+        sorted_by, order = self._shown[0][header.sortIndicatorSection()].title, header.sortIndicatorOrder()
         self._fill(result)
-        self.table.sortByColumn(self._shown[0].index(sorted_by), order)
+        self.table.sortByColumn([c.title for c in self._shown[0]].index(sorted_by), order)
         self.table.tick(ticked)
         self.save_bar.complete(replace(result, events=tuple(result.events[i] for i in ticked)))
         if selected is not None:
@@ -502,13 +526,14 @@ class ResultsView(QWidget):
 
     def _told(self, event: Event) -> str:
         search = self.result.search
-        return " ".join(filter(None, (about(event), separations(places(search, event)), field_lines(list(feet(search, event).values())))))
+        where = " ".join(filter(None, (about(event), separations(places(search, event)))))
+        return "\n".join(filter(None, (where, field_lines(list(feet(search, event).values())))))
 
     def _plot_data(self) -> None:
         event = self.selected()
         if event is None:
             return
-        self.about.setText(f"{self._told(event)} {self._plotted(event)}".strip())
+        self.about.setText(f"{self._told(event)}\n{self._plotted(event)}".strip())
 
     def _plotted(self, event: Event) -> str:
         """Plots the data of an event, and tells what could not be."""
@@ -522,16 +547,16 @@ class ResultsView(QWidget):
             return f"Could not plot the data: {e}"
         return f"Not known at that time: {'; '.join(missing)}." if missing else ""
 
-    def _tick_all(self, ticked: bool) -> None:
-        self._tick(range(len(self.result.events)) if ticked else ())
-
     def _tick(self, wanted: Iterable[int]) -> None:
         self.table.tick(wanted)
         self._follow_ticks()
 
     def _fill_ticks_menu(self) -> None:
-        menu = self.tick_only.menu()
+        menu, everything = self.tick.menu(), tuple(range(len(self.result.events)))
         menu.clear()
+        menu.addAction(f"All ({len(everything)})").triggered.connect(lambda: self._tick(everything))
+        menu.addAction("None").triggered.connect(lambda: self._tick(()))
+        menu.addSeparator()
         for text, those in picks(self.result.events):
             menu.addAction(f"{text} ({len(those)})").triggered.connect(lambda _=False, those=those: self._tick(those))
 
@@ -539,7 +564,6 @@ class ResultsView(QWidget):
         events = self.result.events
         self.timeline.tick(self.table.ticked())
         ticked = [events[i] for i in self.table.ticked()]
-        self.tick_all.setChecked(len(ticked) == len(events))
         self.save_bar.keep_only(replace(self.result, events=tuple(ticked)), len(events))
 
     def _show_or_hide_map(self) -> None:
@@ -551,8 +575,8 @@ class ResultsView(QWidget):
         self.timeline.setVisible(several and self.show_timeline.isChecked())
 
     def _copy(self) -> None:
-        titles, cells = self._shown
-        QGuiApplication.clipboard().setText(as_text(titles, [cells[i] for i in self.table.ticked()]))
+        shown, cells = self._shown
+        QGuiApplication.clipboard().setText(as_text([c.full_title for c in shown], [cells[i] for i in self.table.ticked()]))
 
     def _fill_plot_menu(self) -> None:
         menu, event = self.show_in_plot.menu(), self.selected()
