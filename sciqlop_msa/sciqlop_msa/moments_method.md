@@ -176,7 +176,7 @@ The scales are the same for the whole day, so records can be compared.
 
 χ² tells how well a model follows the points. The error bars tell how precisely the points fix each moment.
 
-1. Each point has its own error: the random number of ions N, and the rounding of its square root on board. Together they are a relative error of 1.15/√N, so 115 % for one ion and 12 % for a hundred.
+1. Each point has its own error: the random number of ions N, and the rounding of its square root on board. Together they are a relative error of 1.15/√N, so 115 % for one ion and 12 % for a hundred. The Inspector draws it on every point (SciQLop 0.15).
 2. When the model misses the points by more than that, the errors are enlarged by the same amount.
 3. These errors are carried through the fit to the density and the temperatures. On simulated spectra the bars agree with the spread of the fits.
 

@@ -63,9 +63,12 @@ class DayRanges:
     f: tuple
 
 
+_ROOM = 4  # the error bar of a single ion is a factor 3.2
+
+
 def _positive_range(values: np.ndarray) -> tuple:
     seen = values[np.isfinite(values) & (values > 0)]
-    return (float(seen.min()) / 2, float(seen.max()) * 2) if len(seen) else (0.1, 10.0)
+    return (float(seen.min()) / _ROOM, float(seen.max()) * _ROOM) if len(seen) else (0.1, 10.0)
 
 
 # A tenth of an ion on each energy step.

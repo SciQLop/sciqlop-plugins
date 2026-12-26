@@ -4,6 +4,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
+from .moments_errors import bounds, measurement_sigma
 from .moments_inspect import BEST_CURVE_LABELS, CANDIDATE_MODELS, MODEL_LABELS, DayRanges, RecordView, best_curves, \
     candidate_totals
 
@@ -42,6 +43,20 @@ def _where(mask: np.ndarray, values: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(np.where(mask & (values > 0), values, np.nan))
 
 
+def _with_bounds(values: np.ndarray, flux: np.ndarray) -> np.ndarray:
+    """Columns: the points, then the two ends of their error bars."""
+    return np.stack([values, *bounds(values, measurement_sigma(flux))], axis=1)
+
+
+def _points(plot, energy: np.ndarray, label: str, color: QColor, marker):
+    nan = np.full(len(energy), np.nan)
+    if not hasattr(plot, "error_bars"):  # SciQLop 0.15
+        return plot.scatter(energy, nan, [label], [color], marker)
+    graph = plot.error_bars(energy, nan, nan, name=label, color=color, cap_width=4.0)
+    graph.set_column_marker_shape(0, marker)
+    return graph
+
+
 class FitPlots(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -57,11 +72,15 @@ class FitPlots(QWidget):
 
     @property
     def curves(self) -> list:
-        return [g for name, g in self._graphs.items() if name not in ("flux_used", "flux_dropped", "f_used", "f_dropped")]
+        return [self._graphs[name] for name in ("floor", "others", *BEST_CURVE_LABELS) if name in self._graphs]
+
+    @property
+    def points(self) -> dict:
+        return {name: g for name, g in self._graphs.items() if name.endswith(("_used", "_dropped"))}
 
     @property
     def used_points(self) -> list:
-        return [self._graphs[name] for name in ("flux_used", "f_used") if name in self._graphs]
+        return [g for name, g in self.points.items() if name.endswith("_used")]
 
     def set_ranges(self, ranges: DayRanges) -> None:
         """The same for a whole day: records compare, and a zoom survives stepping through them."""
@@ -75,11 +94,10 @@ class FitPlots(QWidget):
         best, others = best_curves(view, A), candidate_totals(view, A)
         if view.candidates:
             others[:, CANDIDATE_MODELS.index(view.candidates[0].model)] = np.nan
-        self._set("flux_used", view.energy, _where(view.used, view.flux))
-        self._set("flux_dropped", view.energy, _where(~view.used, view.flux))
         self._set("floor", view.energy, np.full(len(view.energy), view.level_flux))
-        self._set("f_used", view.energy, _where(view.used, view.f_obs))
-        self._set("f_dropped", view.energy, _where(~view.used, view.f_obs))
+        for prefix, measured in (("flux", view.flux), ("f", view.f_obs)):
+            for points, mask in (("used", view.used), ("dropped", ~view.used)):
+                self._set_points(f"{prefix}_{points}", view, _where(mask, measured))
         self._set("others", view.energy, others)
         for column, name in enumerate(BEST_CURVE_LABELS):
             self._set(name, view.energy, best[:, column])
@@ -87,8 +105,14 @@ class FitPlots(QWidget):
     def clear(self) -> None:
         for name, graph in self._graphs.items():
             energy = np.array([1.0, 2.0])
-            shape = (2, len(CANDIDATE_MODELS)) if name == "others" else 2
-            graph.set_data(energy, np.full(shape, np.nan))
+            columns = len(CANDIDATE_MODELS) if name == "others" else 3 if self._has_bars(name) else 1
+            graph.set_data(energy, np.squeeze(np.full((2, columns), np.nan)))
+
+    def _set_points(self, name: str, view: RecordView, values: np.ndarray) -> None:
+        self._set(name, view.energy, _with_bounds(values, view.flux) if self._has_bars(name) else values)
+
+    def _has_bars(self, name: str) -> bool:
+        return name in self.points and hasattr(self.flux_plot, "error_bars")
 
     def _set(self, name: str, energy: np.ndarray, values: np.ndarray) -> None:
         self._graphs[name].set_data(energy, np.ascontiguousarray(values))
@@ -96,13 +120,13 @@ class FitPlots(QWidget):
     def _create_graphs(self, energy: np.ndarray) -> None:
         from SciQLopPlots import GraphMarkerShape
 
-        nan = np.full(len(energy), np.nan)
         text = self.palette().color(QPalette.Text)
         for prefix, plot in (("flux", self.flux_plot), ("f", self.psd_plot)):
-            self._graphs[f"{prefix}_used"] = plot.scatter(energy, nan, ["Used by the fit"], [text],
-                                                          GraphMarkerShape.FilledCircle)
-            self._graphs[f"{prefix}_dropped"] = plot.scatter(energy, nan, ["Below the noise floor"], [_DROPPED],
-                                                             GraphMarkerShape.Circle)
+            self._graphs[f"{prefix}_used"] = _points(plot, energy, "Used by the fit", text,
+                                                     GraphMarkerShape.FilledCircle)
+            self._graphs[f"{prefix}_dropped"] = _points(plot, energy, "Below the noise floor", _DROPPED,
+                                                        GraphMarkerShape.Circle)
+        nan = np.full(len(energy), np.nan)
         self._graphs["floor"] = self.flux_plot.line(energy, nan, ["Noise floor, or fitted background"], [_FLOOR])
         self._create_model_graphs(energy, nan)
         for curve in self.curves:
@@ -139,7 +163,7 @@ class FitPlots(QWidget):
             theme.set_foreground(palette.color(QPalette.Text))
             plot.set_theme(theme)
         for graph in self.used_points:
-            graph.set_colors([palette.color(QPalette.Text)])
+            graph.set_colors([palette.color(QPalette.Text)] * (3 if hasattr(self.flux_plot, "error_bars") else 1))
         for plot in (self.flux_plot, self.psd_plot):
             # After the redraw set_theme asked for, which leaves the points in their previous colour.
             QTimer.singleShot(0, plot, plot.replot)

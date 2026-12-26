@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QApplication
 
 from sciqlop_msa import fit_inspector, moments_compute, moments_inspect
 from sciqlop_msa.flybys import flybys
+from sciqlop_msa.moments_fit import FLUX_PER_ION
+from sciqlop_msa.moments_errors import bounds, measurement_sigma
 from sciqlop_msa.moments_inspect import LoadedDay
 from sciqlop_msa.moments_source import DaySpectra
 from sciqlop_msa.tests.test_moments_compute import _synthetic_day_spectra
@@ -241,7 +243,40 @@ def test_the_plots_follow_a_dark_window(shown):
     QApplication.processEvents()
 
     assert shown.plots.psd_plot.theme().background().name() == "#101020"
-    assert {graph.colors()[0].name() for graph in shown.plots.used_points} == {"#f0f0f0"}
+    assert {color.name() for graph in shown.plots.used_points for color in graph.colors()} == {"#f0f0f0"}
+
+
+def _needs_error_bars(shown):
+    if not hasattr(shown.plots.flux_plot, "error_bars"):
+        pytest.skip("error bars need SciQLop 0.15")
+
+
+def test_the_error_bars_add_nothing_to_the_legends(shown):
+    _needs_error_bars(shown)
+    assert [g.name() for g in shown.plots.points.values()] == ["Used by the fit", "Below the noise floor"] * 2
+
+
+def test_the_bar_of_a_single_ion_fits_in_the_plots(shown):
+    flux = np.array([[FLUX_PER_ION, 100 * FLUX_PER_ION]])
+    ranges = moments_inspect.day_ranges(DaySpectra(time=np.zeros(1), energy=np.array([10.0, 100.0]), flux=flux),
+                                        "h_plus", "30")
+    low, high = bounds(flux, measurement_sigma(flux))
+
+    assert ranges.flux[0] < low.min() and high.max() < ranges.flux[1]
+
+
+@pytest.mark.parametrize("prefix, measured", [("flux", "flux"), ("f", "f_obs")])
+def test_every_point_has_its_error_bar(shown, prefix, measured):
+    _needs_error_bars(shown)
+    view = shown.view_of(shown.record)
+    drawn = {points: np.asarray(shown.plots.points[f"{prefix}_{points}"].data()[1]) for points in ("used", "dropped")}
+
+    for points, mask in (("used", view.used), ("dropped", ~view.used & (view.flux > 0))):
+        value, low, high = drawn[points].T
+        expected = getattr(view, measured)[mask]
+        assert (np.isfinite(value) == mask).all()
+        np.testing.assert_allclose(value[mask], expected)
+        np.testing.assert_allclose((low[mask], high[mask]), bounds(expected, measurement_sigma(view.flux[mask])))
 
 
 def test_a_moment_reads_with_its_error():

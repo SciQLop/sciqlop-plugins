@@ -21,7 +21,7 @@ def test_legends_leave_when_they_would_cover_the_points():
 
 
 class _OldGraph:
-    """A curve of SciQLopPlots 0.36, SciQLop 0.13: no line width, no gap threshold."""
+    """A curve of SciQLopPlots 0.36, SciQLop 0.13: no line width, no gap threshold, no error bars."""
 
     def set_data(self, *_):
         pass
@@ -34,6 +34,7 @@ def test_a_spectrum_is_drawn_by_an_older_sciqlop(monkeypatch):
     from sciqlop_msa.tests.test_fit_inspector import _day
 
     QApplication.instance() or QApplication([])
+    monkeypatch.delattr("SciQLopPlots.SciQLopPlot.error_bars", raising=False)
     widget, day = FitPlots(), _day()
     for plot in (widget.flux_plot, widget.psd_plot):
         for name in ("line", "scatter"):
