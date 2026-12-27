@@ -1,9 +1,7 @@
 # MSA plugin: what is left
 
-State on 2026-12-27: 0.9.1 released and in the app store. The archive has the six flybys, unchanged since April 2026, and nothing
+State on 2026-12-27: 0.9.2 released and in the app store. The archive has the six flybys, unchanged since April 2026, and nothing
 since the arrival at Mercury.
-
-Not released yet: the Fit Inspector shows the points and the model in one plot, and their ratio below.
 
 ## Needs a scientist
 
