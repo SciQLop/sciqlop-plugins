@@ -136,6 +136,20 @@ def test_models_are_read_again_once_vibe_is_there(monkeypatch, tmp_path):
     assert ("Medium", "mistral-medium-3.5") in bk.VibeBackend.model_choices
 
 
+def test_a_vibe_that_names_no_model_is_asked_once(monkeypatch, tmp_path):
+    """Signed out, it names none. Asking takes seconds, and every conversation has a backend of its own."""
+    from SciQLop.components.agents.backend import BackendContext
+    from sciqlop_vibe import backend as bk
+
+    asked = []
+    monkeypatch.setattr(bk, "tool_command", lambda name: f"/ws/.tools/bin/{name}")
+    monkeypatch.setattr(bk, "acp_config_options", lambda command: asked.append(command) or {})
+    bk.VibeBackend.model_choices = bk.fetch_models()  # as load() does
+    for _ in range(3):
+        bk.VibeBackend(BackendContext(main_window=None, tools=[], tempdir=tmp_path, confirm_cb=lambda *a: True))
+    assert len(asked) == 1
+
+
 @pytest.fixture(autouse=True)
 def _no_workspace_tools_unless_a_test_says_so(monkeypatch, tmp_path):
     """Also hides uv's tool folders: a Vibe really installed in ~/.local/bin would be found."""
@@ -145,3 +159,4 @@ def _no_workspace_tools_unless_a_test_says_so(monkeypatch, tmp_path):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(bk.Path, "home", classmethod(lambda cls: tmp_path / "empty-home"))
     monkeypatch.setattr(bk.VibeBackend, "model_choices", list(bk._DEFAULT_MODEL_CHOICES))
+    monkeypatch.setattr(bk, "_asked_for_models", set(), raising=False)

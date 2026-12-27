@@ -29,6 +29,7 @@ COMMAND = "vibe-acp"
 _DEFAULT_MODEL_CHOICES: List[tuple[str, Optional[str]]] = [
     ("Default (Mistral Vibe)", None),
 ]
+_asked_for_models: set[str] = set()  # the Vibe programs asked: a signed-out one names none, and each time takes seconds
 
 
 class VibeBackend(AcpAgentBackend):
@@ -49,7 +50,8 @@ class VibeBackend(AcpAgentBackend):
         # from this constructor and offers the install. Older SciQLop let an exception from
         # here fail every later agent plugin's load(), so stay lenient there; acp_command()
         # is then the gate, at spawn time, and its error shows in the chat.
-        if vibe_acp() is not None and VibeBackend.model_choices == _DEFAULT_MODEL_CHOICES:
+        exe = vibe_acp()
+        if exe is not None and exe not in _asked_for_models:
             VibeBackend.model_choices = fetch_models()  # Vibe arrived after load: just installed
 
 
@@ -89,5 +91,6 @@ def fetch_models() -> List[tuple[str, Optional[str]]]:
         return choices
     if exe is None:
         return choices
+    _asked_for_models.add(exe)
     models = acp_config_options([exe]).get("model", [])
     return choices + [(label, value) for label, value in models if value]
