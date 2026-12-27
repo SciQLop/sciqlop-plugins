@@ -1,7 +1,7 @@
 {
   "name": "Mistral Vibe Chat",
   "version": "0.2.2",
-  "description": "Embedded Mistral Vibe chat dock for SciQLop, powered by the Mistral Vibe CLI over ACP. Delegates auth to the CLI (run `vibe --setup` once).",
+  "description": "Embedded Mistral Vibe chat dock for SciQLop, powered by the Mistral Vibe CLI over ACP. You sign in from the chat; Vibe keeps the sign-in.",
   "authors": [
     {
       "name": "Alexis Jeandet",

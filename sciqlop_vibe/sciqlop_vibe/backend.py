@@ -2,8 +2,8 @@
 
 All transport, tool-serving, streaming, permission and session machinery
 lives in `SciQLop.components.agents.acp`; this module supplies only what is
-Vibe-specific: the `vibe-acp` command and its model list. Auth belongs to the
-CLI: the user runs `vibe --setup` once, nothing to configure in SciQLop.
+Vibe-specific: the `vibe-acp` command and its model list. Vibe keeps the user's
+sign-in; the chat offers it over ACP when Vibe asks for one.
 
 Vibe cannot share the workspace venv (it pins agent-client-protocol and mcp
 versions SciQLop can't use). plugin.json declares it as a workspace tool, which
@@ -41,7 +41,7 @@ class VibeBackend(AcpAgentBackend):
         exe = vibe_acp()
         if exe is None:
             raise RuntimeError("vibe-acp not found: install Mistral Vibe first "
-                               "(`uv tool install --python 3.13 mistral-vibe`, then `vibe --setup`).")
+                               "(`uv tool install --python 3.13 mistral-vibe`), then sign in from the chat.")
         return [exe]
 
     def check_prerequisites(self) -> None:
