@@ -36,6 +36,7 @@ from SciQLop.components.agents.model_capabilities import capabilities_for
 
 from . import sessions as _sessions
 from . import steps
+from . import cli_update
 from .cli_auth import auth_status, is_subscription, login_status
 
 try:
@@ -292,6 +293,8 @@ class ClaudeBackend:
     _main_window = None
     _plan_calls: frozenset = frozenset()
     _subscription: Optional[bool] = None  # None: not looked up yet
+    _updates = 0  # installed since SciQLop started, by any chat
+    _updates_seen = 0
     _sign_in_offered = False  # at the chat's opening; a refused reply offers it again anyway
 
     def __init__(self, ctx: BackendContext):
@@ -320,6 +323,25 @@ class ClaudeBackend:
         self._rate_limits: dict = {}
         self._effort_dirty = False
         self._interrupted = False
+        self._updates_seen = ClaudeBackend._updates
+
+    async def available_update(self) -> Optional[cli_update.Update]:
+        cli = await asyncio.to_thread(resolve_claude_executable)
+        return None if cli is None else await asyncio.to_thread(cli_update.available, cli)
+
+    async def install_update(self) -> None:
+        """Answers in progress go on with the version they started with."""
+        cli = await asyncio.to_thread(resolve_claude_executable)
+        await asyncio.to_thread(cli_update.install, cli, cli == _bundled_cli())
+        ClaudeBackend._updates += 1
+        ClaudeBackend.model_choices = await asyncio.to_thread(fetch_models)
+
+    async def _start_anew_if_needed(self) -> None:
+        """The running program is still the version from before an update; the conversation resumes in the new one."""
+        if self._updates_seen != ClaudeBackend._updates:
+            self._updates_seen = ClaudeBackend._updates
+            await self._disconnect()
+            self._slash_cache = None
 
     async def _ensure_client(self) -> ClaudeSDKClient:
         if self._client is not None:
@@ -369,6 +391,7 @@ class ClaudeBackend:
                 # a pending effort change only takes effect on a fresh client
                 await self._disconnect()
                 self._effort_dirty = False
+            await self._start_anew_if_needed()
             client = await self._ensure_client()
             await client.query(_build_user_stream(prompt, image_paths or []))
             async for message in self._receive_turn(client):
