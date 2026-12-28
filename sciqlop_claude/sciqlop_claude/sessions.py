@@ -283,7 +283,7 @@ def _render_blocks(content, tempdir, TextBlock, ImageBlock, ToolActivityBlock):
             blocks.append(steps.tool_use(
                 str(block.get("name") or ""), block.get("input"), block.get("id") or "", ToolActivityBlock))
         elif btype == "tool_result":
-            blocks.extend(_tool_result_images(block, tempdir, ImageBlock))
+            blocks.extend(tool_result_images(block.get("content"), tempdir, ImageBlock))
         elif btype == "image":
             path = _decode_image(block.get("source"), tempdir)
             if path:
@@ -338,8 +338,7 @@ def _should_skip_user_text(blocks, TextBlock) -> bool:
     return stripped in _SKIP_EXACT or stripped.startswith(_SKIP_PREFIXES)
 
 
-def _tool_result_images(block: dict, tempdir, ImageBlock):
-    content = block.get("content")
+def tool_result_images(content, tempdir, ImageBlock):
     if not isinstance(content, list):
         return []
     out = []

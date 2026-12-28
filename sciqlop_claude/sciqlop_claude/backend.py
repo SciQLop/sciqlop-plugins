@@ -30,7 +30,6 @@ from SciQLop.components.agents.chat import (
     TextBlock,
     ThinkingBlock,
     ToolActivityBlock,
-    write_b64_image,
 )
 from SciQLop.components.agents.model_capabilities import capabilities_for
 
@@ -807,30 +806,12 @@ class ClaudeBackend:
             return blocks
         if isinstance(message, UserMessage):
             for block in _iter_tool_results(message):
-                blocks.extend(self._tool_result_blocks(block))
+                blocks.extend(_sessions.tool_result_images(block.content, self._tempdir, ImageBlock))
                 use_id = getattr(block, "tool_use_id", "") or ""
                 told = steps.told(steps.result_text(block.content), getattr(block, "is_error", False))
                 if use_id not in self._plan_calls and (told["result"] or steps.NEW_CHAT):
                     blocks.append(ToolActivityBlock(tool_use_id=use_id, **told))
         return blocks
-
-    def _tool_result_blocks(self, block) -> List[StreamBlock]:
-        out: List[StreamBlock] = []
-        content = getattr(block, "content", None)
-        if isinstance(content, list):
-            for item in content:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("type") == "image":
-                    path = write_b64_image(
-                        item.get("data"),
-                        item.get("mimeType", "image/png"),
-                        self._tempdir,
-                        prefix="tool",
-                    )
-                    if path:
-                        out.append(ImageBlock(path=path))
-        return out
 
 
 async def _ask_user(confirm, name: str, tool_input: dict, is_sciqlops: bool) -> bool:

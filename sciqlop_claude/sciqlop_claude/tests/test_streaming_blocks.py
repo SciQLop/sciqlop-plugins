@@ -161,3 +161,22 @@ def test_decode_keeps_thinking_and_marks_texts_complete(monkeypatch):
         _Thinking(text="hmm", complete=True),
         _Text(text="## Results", complete=True),
     ]
+
+
+_API_SHAPE = {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "cGl4ZWxz"}}
+_MCP_SHAPE = {"type": "image", "mimeType": "image/jpeg", "data": "cGl4ZWxz"}
+
+
+@pytest.mark.parametrize("picture", [_API_SHAPE, _MCP_SHAPE], ids=["as the CLI sends it", "MCP shape"])
+def test_a_tool_s_picture_shows_while_claude_works(monkeypatch, tmp_path, picture):
+    """It was looked for in the MCP shape only: no picture showed before the conversation was loaded again."""
+    sdk_types = pytest.importorskip("claude_agent_sdk.types")
+    from sciqlop_claude import backend as backend_mod
+
+    monkeypatch.setattr(backend_mod, "ImageBlock", _Image)
+    claude = backend_mod.ClaudeBackend.__new__(backend_mod.ClaudeBackend)
+    claude._tempdir, claude._plan_calls = tmp_path, set()
+    blocks = claude._decode_message(sdk_types.UserMessage(content=[
+        sdk_types.ToolResultBlock(tool_use_id="t1", content=[picture, {"type": "text", "text": "done"}])]))
+    shown = [block.path for block in blocks if isinstance(block, _Image)]
+    assert [open(path, "rb").read() for path in shown] == [b"pixels"] and shown[0].endswith(".jpg")
