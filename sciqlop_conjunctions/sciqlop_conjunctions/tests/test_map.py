@@ -1,7 +1,7 @@
 from itertools import combinations
 
 import pytest
-from PySide6.QtCore import QPointF
+from PySide6.QtCore import QPoint
 from PySide6.QtGui import QColor
 
 from sciqlop_conjunctions.map import MapView
@@ -123,3 +123,40 @@ def test_names_do_not_cover_the_sun(view, away, distance):
     show(view, near_earth("Parker Solar Probe", distance, away), near_earth("Solar Orbiter", 0.9, away))
     sun = view.point(0, 0)
     assert not any(name.contains(sun) for name in view.labels().values())
+
+
+def at_l1(body, away=0.0):
+    return near_earth(body, earth(WHEN).distance - 0.01, away)
+
+
+def is_beside(view, body):
+    name, dot = view.labels()[body], view.position(body)
+    return abs(name.center().y() - dot.y()) < 1 and min(abs(name.left() - dot.x()), abs(name.right() - dot.x())) < 20
+
+
+def test_the_earth_and_a_spacecraft_at_l1_are_named_on_each_side(view):
+    show(view, at_l1("Aditya-L1"), near_earth("Solar Orbiter", 0.75, 8))
+    assert all(is_beside(view, body) for body in ("Aditya-L1", "Solar Orbiter", "Earth"))
+    assert view.links() == {}
+
+
+@pytest.mark.parametrize("bodies", [("Aditya-L1",), ("Aditya-L1", "Earth"), ("Earth", "Aditya-L1")])
+def test_the_earth_is_seen_around_a_spacecraft_at_l1_and_does_not_hide_it(view, bodies):
+    earth_there = earth(WHEN)
+    shown = [earth_there if body == "Earth" else at_l1(body) for body in bodies]
+    colors = {"Earth": QColor("blue"), "Aditya-L1": QColor("red")}
+    view.show_places(shown, Wind(dict.fromkeys(bodies, 400.0), "searched"), colors)
+    image, at = view.grab().toImage(), view.position("Aditya-L1").toPoint()
+    ratio = image.devicePixelRatio()
+    assert image.pixelColor(at * ratio) == QColor("red")
+    assert image.pixelColor((at + QPoint(0, 7)) * ratio).blue() > 200 > image.pixelColor((at + QPoint(0, 7)) * ratio).red()
+
+
+def test_names_away_from_their_dot_are_linked_to_it(view):
+    crowd = [f"Spacecraft {i}" for i in range(6)]
+    show(view, *(at_l1(body) for body in crowd))
+    links = view.links()
+    assert links and set(links) == {body for body in (*crowd, "Earth") if not is_beside(view, body)}
+    for body, link in links.items():
+        assert link.p1() == view.position(body)
+        assert view.labels()[body].adjusted(-1, -1, 1, 1).contains(link.p2())

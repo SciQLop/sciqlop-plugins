@@ -6,6 +6,9 @@ same source on the Sun (`same_source.py`, and `wind_checks.py` for the measured 
 orbit is missing for a part of the period (Europa Clipper after 2030) was left out of the whole search.
 Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "Conjunctions" in the root `README.md`.
 
+Not released yet: on the map, two bodies at the same place (Aditya-L1 and the Earth) are named on each side, a name that had to move is linked to
+its dot, and the Earth no longer hides a spacecraft at L1.
+
 ## Still to check
 
 - [x] The 12 live tests (`CONJUNCTIONS_LIVE=1 pytest -m live`), those that need CDAWeb included: all pass on 2026-12-26, on 0.2.0.
