@@ -1,12 +1,12 @@
 # Conjunctions plugin: what is left
 
-State on 2026-12-26: 0.2.0 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included). New since 0.1.2: the same CME at
+State on 2026-12-28: 0.2.1 released and in the app store, for SciQLop 0.15 (0.15.0.dev0 included). New in 0.2.0: the same CME at
 several spacecraft (`cme.py`, design in `docs/superpowers/specs/2026-12-25-sciqlop-conjunctions-same-cme-design.md`), wind from the
 same source on the Sun (`same_source.py`, and `wind_checks.py` for the measured wind), a lighter panel, and a fix: a spacecraft whose
 orbit is missing for a part of the period (Europa Clipper after 2030) was left out of the whole search.
 Design: `docs/superpowers/specs/2026-12-23-sciqlop-conjunctions-*.md`. Guide: "Conjunctions" in the root `README.md`.
 
-Not released yet: on the map, two bodies at the same place (Aditya-L1 and the Earth) are named on each side, a name that had to move is linked to
+New in 0.2.1: on the map, two bodies at the same place (Aditya-L1 and the Earth) are named on each side, a name that had to move is linked to
 its dot, and the Earth no longer hides a spacecraft at L1.
 
 ## Still to check

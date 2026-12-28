@@ -1,6 +1,6 @@
 {
   "name": "Conjunctions",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Find when spacecraft are aligned, see the same plasma or the same CME, or are magnetically connected, and save it as a catalog",
   "authors": [
     {
