@@ -30,6 +30,7 @@ from .stream_to_variable import variable_to_stream
 from speasy.core.cache import Cacheable
 
 PROVIDER_NAME = "sismo"
+_DATES = ("start_date", "stop_date")
 
 log = logging.getLogger(__name__)
 
@@ -279,14 +280,15 @@ class SismoProvider(DataProvider):
         so `build_inventory` re-registering persisted channels at startup and
         `add_channel` re-registering before `update_inventory` are both safe.
         A changed snapshot (routing, path, bandpass, timeout, ...) re-registers
-        that kind, replacing our wrapper ref.
+        that kind, replacing our wrapper ref. The dates do not count: no product
+        uses them, and the end of a running station is the time it was added.
         """
         try:
             from .virtual_products import KIND_PATHS, register_channel_virtual_products
         except ImportError:
             return
         snapshot = dict(
-            record,
+            {name: value for name, value in record.items() if name not in _DATES},
             path=_absolutize_path(record.get("path")),
             bandpass_min_hz=self._settings.bandpass_min_hz,
             bandpass_max_hz=self._settings.bandpass_max_hz,

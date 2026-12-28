@@ -279,6 +279,21 @@ def test_live_reregistration_is_idempotent(tmp_path, monkeypatch):
     assert len({c for c in calls}) == 3
 
 
+def test_a_running_station_added_again_keeps_its_products(tmp_path, monkeypatch):
+    """It has no end date: it is added with the current time as its end, another one at each click."""
+    monkeypatch.setenv("SCIQLOP_SISMO_INVENTORY_DIR", str(tmp_path))
+    calls = []
+    SismoProvider(vp_factory=lambda *a, **k: object()).add_channel(**_channel_kw(stop_date=_utc(2026, 1, 1)))
+
+    p = SismoProvider(vp_factory=lambda path, *a, **k: calls.append(path) or object())
+    assert len(calls) == 3
+    p.add_channel(**_channel_kw(stop_date=_utc(2026, 1, 2)))
+    assert len(calls) == 3
+    assert p.channels()[0]["stop_date"].startswith("2026-01-02")
+    p.add_channel(**_channel_kw(stop_date=_utc(2026, 1, 3), routing="eida-routing"))
+    assert len(calls) == 6
+
+
 def test_get_data_corrupt_local_file_says_which_file(tmp_path, provider):
     fp = tmp_path / "corrupt.mseed"
     fp.write_bytes(b"this is not a miniseed file" * 100)
