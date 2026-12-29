@@ -223,6 +223,22 @@ def test_a_failing_channel_becomes_an_empty_trace_and_is_reported(qtbot):
     assert failures and "b" in failures[0][0]
 
 
+def test_the_plot_is_busy_from_the_request_to_the_last_data(qtbot):
+    from sciqlop_sismo.waterfall import LiveWaterfall
+
+    jobs, busy = [], []
+    feed = LiveWaterfall(fetch=lambda uid, t0, t1: _variable(t0, t1, 1.0, value=1.0), uids=["a"], sink=lambda *a: None,
+                         run=jobs.append, debounce_ms=0, points=11, show_busy=busy.append)
+    feed.on_range_changed(_Range(0.0, 10.0))
+    qtbot.waitUntil(lambda: len(jobs) == 1, timeout=2000)
+    feed.on_range_changed(_Range(5.0, 15.0))
+    qtbot.waitUntil(lambda: len(jobs) == 2, timeout=2000)
+    jobs[0]()
+    assert busy and all(busy), "an older answer does not end the newer request"
+    jobs[1]()
+    assert busy[-1] is False
+
+
 def test_a_closed_panel_stops_the_feed_instead_of_raising(qtbot):
     calls = []
 

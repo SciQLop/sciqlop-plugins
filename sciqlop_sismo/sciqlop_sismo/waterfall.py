@@ -102,12 +102,14 @@ class LiveWaterfall(QObject):
     def __init__(self, fetch: Callable, uids: Sequence[str], sink: Callable, *,
                  run: Optional[Callable] = None, debounce_ms: int = DEBOUNCE_MS,
                  points: int = DEFAULT_POINTS,
-                 on_failures: Callable[[list[str]], None] = lambda failures: None):
+                 on_failures: Callable[[list[str]], None] = lambda failures: None,
+                 show_busy: Callable[[bool], None] = lambda busy: None):
         super().__init__()
         self._fetch, self._uids, self._sink = fetch, list(uids), sink
         self._run = run or QThreadPool.globalInstance().start
         self._points = points
         self._on_failures = on_failures
+        self._show_busy = show_busy
         self._generation = 0
         self._window = None
         self.stopped = False
@@ -124,6 +126,7 @@ class LiveWaterfall(QObject):
         if self.stopped:
             return
         self._window = (t0, t1)
+        self._show_busy(True)
         self._timer.start()
 
     def _launch(self) -> None:
@@ -145,6 +148,8 @@ class LiveWaterfall(QObject):
     def _deliver(self, generation: int, result) -> None:
         if self.stopped or generation != self._generation:
             return
+        if not self._timer.isActive():
+            self._show_busy(False)
         grid, z, failures = result
         try:
             self._sink(grid, np.arange(len(z)), z)
@@ -191,6 +196,16 @@ def _name_legend_entries(graph, names: list[str]) -> None:
         pass
 
 
+def _busy_marker(graph) -> Callable[[bool], None]:
+    """SciQLop marks the plots it downloads for; these data come from us. No public way to say so."""
+    def show(busy: bool) -> None:
+        try:
+            graph._impl.setProperty("busy", busy)
+        except (AttributeError, RuntimeError):
+            pass  # closed with its panel
+    return show
+
+
 def plot_live_waterfall(panel, rows: Sequence[dict], origin: Optional[tuple[float, float]],
                         fetch: Callable, t0: float, t1: float,
                         on_failures: Callable[[list[str]], None]) -> LiveWaterfall:
@@ -209,7 +224,7 @@ def plot_live_waterfall(panel, rows: Sequence[dict], origin: Optional[tuple[floa
     _label_ticks(plot, tick_labels(names, offsets))
     _name_legend_entries(graph, names)
     feed = LiveWaterfall(fetch=fetch, uids=[waveform_uid(r) for r in rows],
-                         sink=graph.set_data, on_failures=on_failures)
+                         sink=graph.set_data, on_failures=on_failures, show_busy=_busy_marker(graph))
     # Reach-through: user_api exposes no public "time range changed" hook; it
     # wires its own live histograms to this same signal.
     panel._impl.time_range_changed.connect(feed.on_range_changed)

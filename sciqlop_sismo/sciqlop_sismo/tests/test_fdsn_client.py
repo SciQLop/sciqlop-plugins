@@ -165,7 +165,7 @@ def test_channels_without_archived_data_are_dropped():
     client = MagicMock()
     client.get_waveforms_bulk.return_value = Stream([_trace("IU", "ANMO", "00", "BHZ")])
     with patch("sciqlop_sismo.fdsn_client._client_for", return_value=client):
-        kept, dropped = drop_channels_without_data(
+        kept, dropped, unknown = drop_channels_without_data(
             inv, _utc(2025, 3, 28, 6, 15), _utc(2025, 3, 28, 6, 45), routing="iris-federator")
     assert _codes(kept) == [("IU", "ANMO", "00", "BHZ")]
     assert dropped == 2
@@ -194,17 +194,56 @@ def test_no_data_anywhere_drops_everything():
     client = MagicMock()
     client.get_waveforms_bulk.side_effect = FDSNNoDataException("no data")
     with patch("sciqlop_sismo.fdsn_client._client_for", return_value=client):
-        kept, dropped = drop_channels_without_data(
+        kept, dropped, unknown = drop_channels_without_data(
             _inventory(("CB", "LZH", "00", "BHZ")), _utc(2025, 3, 28), _utc(2025, 3, 28, 0, 30),
             routing="iris-federator")
-    assert _codes(kept) == [] and dropped == 1
+    assert _codes(kept) == [] and dropped == 1 and unknown == 0
 
 
 def test_an_empty_search_needs_no_probe():
     from sciqlop_sismo.fdsn_client import drop_channels_without_data
 
     with patch("sciqlop_sismo.fdsn_client._client_for") as cf:
-        kept, dropped = drop_channels_without_data(
+        kept, dropped, unknown = drop_channels_without_data(
             Inventory(networks=[], source="t"), _utc(2025, 3, 28), _utc(2025, 3, 28, 1), routing="IRIS")
     cf.assert_not_called()
-    assert dropped == 0
+    assert dropped == unknown == 0
+
+
+def _many(count, network="IU"):
+    return _inventory(*((network, f"S{i:03}", "00", "BHZ") for i in range(count)))
+
+
+def _check(inv, answer, routing="iris-federator"):
+    from sciqlop_sismo.fdsn_client import drop_channels_without_data
+
+    client = MagicMock()
+    client.get_waveforms_bulk.side_effect = answer
+    with patch("sciqlop_sismo.fdsn_client._client_for", return_value=client):
+        result = drop_channels_without_data(inv, _utc(2025, 3, 28), _utc(2025, 3, 28, 1), routing=routing)
+    return result, [{line[1] for line in call.args[0]} for call in client.get_waveforms_bulk.call_args_list]
+
+
+def test_a_router_that_answers_nothing_does_not_hide_the_channels():
+    """ObsPy's routers answer an empty stream when a data centre times out."""
+    (kept, dropped, unknown), _ = _check(_many(3), lambda bulk: Stream())
+    assert len(_codes(kept)) == 3 and dropped == 0 and unknown == 3
+
+
+def test_availability_is_asked_by_small_groups_and_a_failed_group_is_kept():
+    def answer(bulk):
+        stations = {line[1] for line in bulk}
+        if "S000" in stations:
+            raise TimeoutError("gateway")
+        return Stream([_trace("IU", max(stations), "00", "BHZ")])
+    (kept, dropped, unknown), asked = _check(_many(40), answer)
+    assert len(asked) > 1 and all(len(stations) <= 15 for stations in asked)
+    assert set.union(*asked) == {f"S{i:03}" for i in range(40)}
+    assert unknown == 15 and dropped == 40 - 15 - (len(asked) - 1)
+    assert ("IU", "S000", "00", "BHZ") in _codes(kept)
+
+
+def test_too_many_channels_are_shown_at_once_without_asking():
+    """The archive gave up after 60 s when asked about 806 channels at once."""
+    (kept, dropped, unknown), asked = _check(_many(100), lambda bulk: Stream())
+    assert asked == [] and len(_codes(kept)) == 100 and dropped == 0 and unknown == 100

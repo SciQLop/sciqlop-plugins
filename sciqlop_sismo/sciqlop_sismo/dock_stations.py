@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from .channels import add_channels, channel_row, coverage_text
-from .fdsn_client import drop_channels_without_data, search_stations
+from .fdsn_client import MOST_CHECKED, drop_channels_without_data, search_stations
 from .sortable import SORT_ROLE, sortable_tree_item, sorting_paused
 from .waterfall import order_rows, plot_live_waterfall
 
@@ -99,7 +99,8 @@ def plot_channels(rows: list[dict], kind: str, start: datetime, stop: datetime,
     except ImportError:
         status_sink("SciQLop main-window plot API unavailable")
         return
-    failures = []
+    failures = show_window(panel, start, stop)  # first, or each plot begins by downloading "now"
+    not_plotted = []
     for row in rows:
         path = f"sismo/{row['network']}/{row['station']}/{row['location']}.{row['channel']}/{kind}"
         # By path: the provider keeps raw EasyProvider objects, which panel.plot()
@@ -107,9 +108,9 @@ def plot_channels(rows: list[dict], kind: str, start: datetime, stop: datetime,
         try:
             panel.plot_product(path)
         except Exception as exc:  # noqa: BLE001
-            failures.append(f"{path}: {type(exc).__name__}: {exc}")
-    plotted = len(rows) - len(failures)
-    failures += show_window(panel, start, stop)
+            not_plotted.append(f"{path}: {type(exc).__name__}: {exc}")
+    plotted = len(rows) - len(not_plotted)
+    failures += not_plotted
     summary = f"Plotted {plotted}/{len(rows)} {kind}(s)"
     status_sink(f"{summary}; failed: " + "; ".join(failures) if failures else summary)
 
@@ -122,10 +123,12 @@ def run_station_search(search: Callable, drop: Callable, kwargs: dict,
     if not only_with_data:
         return inv, ""
     try:
-        inv, hidden = drop(inv, kwargs["start_time"], kwargs["end_time"], kwargs["routing"])
+        inv, hidden, unknown = drop(inv, kwargs["start_time"], kwargs["end_time"], kwargs["routing"])
     except Exception as exc:  # noqa: BLE001
         return inv, f"couldn't check data availability: {type(exc).__name__}: {exc}"
-    return inv, f"{hidden} without data hidden" if hidden else ""
+    notes = [f"{hidden} without data hidden"] if hidden else []
+    notes += [f"{unknown} shown without knowing if they have data"] if unknown else []
+    return inv, ", ".join(notes)
 
 
 def with_note(message: str, note: str) -> str:
@@ -196,7 +199,8 @@ class StationsTab(QWidget):
         self.only_with_data_check.setChecked(True)
         self.only_with_data_check.setToolTip(
             "Hide channels whose data centre returns no samples for the window "
-            "(installed, but restricted or never archived)")
+            "(installed, but restricted or never archived). "
+            f"Checked for up to {MOST_CHECKED} channels")
         times.addWidget(self.only_with_data_check)
         self.search_button = QPushButton("Search")
         times.addWidget(self.search_button)

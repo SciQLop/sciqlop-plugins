@@ -7,12 +7,16 @@
 from __future__ import annotations
 
 import copy
+import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Optional, Tuple
 
 from obspy import Inventory, Stream, UTCDateTime
 from obspy.clients.fdsn import Client, RoutingClient
 from obspy.clients.fdsn.header import FDSNNoDataException
+
+log = logging.getLogger(__name__)
 
 _KNOWN_ROUTERS = {"iris-federator", "eida-routing"}
 
@@ -123,25 +127,44 @@ def _keep_channels(inv: Inventory, codes: set) -> Inventory:
     return kept
 
 
-def drop_channels_without_data(inv: Inventory, start: datetime, end: datetime, routing: str,
-                               timeout: float | None = None) -> tuple[Inventory, int]:
-    """(channels that return samples for [start, end], how many were dropped).
+# simplify: beyond, nothing is checked. An archive takes about 15 s for 10 channels and gives up after 60 s.
+MOST_CHECKED, _GROUP, _AT_ONCE = 60, 15, 4
 
-    The station service filters on metadata epochs only: a channel can be "installed"
-    for the window while its data centre serves no samples (restricted or never
-    archived — e.g. most CB channels through the federator). One routed bulk
-    dataselect request is the only check every data centre answers."""
-    codes = _channel_codes(inv)
-    if not codes:
-        return inv, 0
+
+def _codes_with_data(codes: list, start: datetime, end: datetime, routing: str,
+                     timeout: float | None) -> Optional[set]:
+    """Those that return samples, or None when nobody could say: a router answers nothing at all
+    for a data centre that is down or too slow."""
     bulk = [(*code, _to_utc(a), _to_utc(b)) for code in codes for a, b in _probe_windows(start, end)]
     try:
         stream = _client_for(routing, timeout=timeout).get_waveforms_bulk(bulk)
     except FDSNNoDataException:
-        stream = Stream()
-    with_data = {(tr.stats.network, tr.stats.station, tr.stats.location, tr.stats.channel)
-                 for tr in stream}
-    return _keep_channels(inv, with_data), len(set(codes) - with_data)
+        return set()
+    except Exception:  # noqa: BLE001 — a group that fails must not hide its channels, nor the other groups
+        log.warning("could not check which of %d channels have data", len(codes), exc_info=True)
+        return None
+    if len(stream) == 0 and is_router(routing):
+        return None
+    return {(tr.stats.network, tr.stats.station, tr.stats.location, tr.stats.channel) for tr in stream}
+
+
+def drop_channels_without_data(inv: Inventory, start: datetime, end: datetime, routing: str,
+                               timeout: float | None = None) -> tuple[Inventory, int, int]:
+    """(channels worth showing, how many were dropped, how many are shown without knowing).
+
+    The station service filters on metadata epochs only: a channel can be "installed"
+    for the window while its data centre serves no samples (restricted or never
+    archived — e.g. most CB channels through the federator). Routed bulk dataselect
+    requests are the only check every data centre answers."""
+    codes = _channel_codes(inv)
+    if len(codes) > MOST_CHECKED:
+        return inv, 0, len(codes)
+    groups = [codes[i:i + _GROUP] for i in range(0, len(codes), _GROUP)]
+    with ThreadPoolExecutor(_AT_ONCE) as pool:
+        answers = list(pool.map(lambda group: _codes_with_data(group, start, end, routing, timeout), groups))
+    unknown = {code for group, answer in zip(groups, answers) if answer is None for code in group}
+    kept = unknown.union(*(answer for answer in answers if answer is not None))
+    return _keep_channels(inv, kept), len(set(codes) - kept), len(unknown)
 
 
 def search_events(

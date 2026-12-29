@@ -26,7 +26,7 @@ def fake_inventory():
 def _no_availability_probe():
     """The "Only with data" check is on by default and would hit the network:
     pass inventories through untouched unless a test patches it itself."""
-    passthrough = lambda inv, *a, **k: (inv, 0)  # noqa: E731
+    passthrough = lambda inv, *a, **k: (inv, 0, 0)  # noqa: E731
     with patch("sciqlop_sismo.dock_stations.drop_channels_without_data", side_effect=passthrough), \
          patch("sciqlop_sismo.dock_events.drop_channels_without_data", side_effect=passthrough):
         yield
@@ -299,6 +299,20 @@ def test_plot_waveform_plots_registered_channels_by_path(qtbot, dock, fake_inven
     assert panel.plotted == ["sismo/G/SSB/00.HHZ/waveform"]
 
 
+def test_the_searched_window_is_set_before_plotting_so_that_nothing_else_is_downloaded(
+        qtbot, dock, fake_inventory):
+    tab = dock.stations_tab
+    _search_and_select_first_channel(qtbot, tab, fake_inventory)
+    panel = _SciQLopLikePanel()
+    windows, plot = [], panel.plot_product
+    panel.zoom_limit_seconds = 0
+    panel.plot_product = lambda path: windows.append(panel.time_range) or plot(path)
+    with patch("sciqlop_sismo.dock_stations._create_plot_panel", return_value=panel), \
+         patch("sciqlop_sismo.dock_stations._time_range", side_effect=lambda a, b: (a, b)):
+        qtbot.mouseClick(tab.plot_waveform_button, _Qt_LeftButton())
+    assert windows == [tuple(t.timestamp() for t in tab.picked_window())]
+
+
 def test_a_failed_plot_is_reported_not_covered_by_a_success_message(qtbot, dock, fake_inventory, mock_provider):
     tab = dock.stations_tab
     _search_and_select_first_channel(qtbot, tab, fake_inventory)
@@ -532,7 +546,7 @@ def _find_stations_near_event(qtbot, dock, fake_catalog, inventory):
 def _keep_only(station):
     def drop(inv, start, end, routing, timeout=None):
         kept = inv.select(station=station)
-        return kept, sum(len(s) for n in inv for s in n) - sum(len(s) for n in kept for s in n)
+        return kept, sum(len(s) for n in inv for s in n) - sum(len(s) for n in kept for s in n), 0
     return drop
 
 
@@ -745,7 +759,14 @@ def test_dates_are_written_year_first(dock):
             assert picker.displayFormat() == "yyyy-MM-dd HH:mm"
 
 
+def test_channels_nobody_could_check_are_shown_and_counted():
+    from sciqlop_sismo.dock_stations import run_station_search
+    kwargs = dict(start_time=0, end_time=1, routing="IRIS")
+    _, note = run_station_search(lambda **k: "inv", lambda *a: ("inv", 2, 5), kwargs, True)
+    assert note == "2 without data hidden, 5 shown without knowing if they have data"
+
+
 def test_nothing_hidden_is_not_worth_a_note():
     from sciqlop_sismo.dock_stations import run_station_search
     kwargs = dict(start_time=0, end_time=1, routing="IRIS")
-    assert run_station_search(lambda **k: "inv", lambda *a: ("inv", 0), kwargs, True) == ("inv", "")
+    assert run_station_search(lambda **k: "inv", lambda *a: ("inv", 0, 0), kwargs, True) == ("inv", "")
